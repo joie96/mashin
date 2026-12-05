@@ -6,6 +6,7 @@ import '../../app/theme/app_theme.dart';
 import '../core/core_events.dart';
 import '../core/core_models.dart';
 import '../shared/context_menu/context_menu_controller.dart';
+import '../shared/context_menu/context_menu_mobile.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_image.dart';
 import 'playback_seek_slider.dart';
@@ -122,7 +123,7 @@ class _PlayerBarOverlayMobileState extends State<PlayerBarOverlayMobile> {
       return Future<void>.value();
     }
 
-    return const AppContextMenuController().showMobileDialog(
+    return const MobileContextMenuPresenter().showMobileDialog(
       context: context,
       title: 'Zu Wiedergabeliste hinzufügen',
       actions: controller.playlists

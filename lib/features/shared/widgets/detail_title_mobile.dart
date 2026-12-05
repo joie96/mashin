@@ -1,6 +1,5 @@
+import 'detail_provider_switcher_mobile.dart';
 import 'package:flutter/material.dart';
-
-import 'detail_provider_switcher.dart';
 
 class MobileDetailTitle extends StatelessWidget {
   const MobileDetailTitle({
@@ -12,14 +11,14 @@ class MobileDetailTitle extends StatelessWidget {
 
   final String title;
   final TextStyle? style;
-  final DetailProviderSwitcher? providerSwitcher;
+  final DetailProviderSwitcherMobile? providerSwitcher;
 
   // Title and provider layout.
   @override
   Widget build(BuildContext context) {
     final double sideWidth = providerSwitcher == null
         ? 0
-        : DetailProviderSwitcher.mobileWidth + 8;
+        : DetailProviderSwitcherMobile.width + 8;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),

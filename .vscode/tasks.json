@@ -20,7 +20,7 @@
 			"problemMatcher": []
 		},
 		{
-			"label": "Build Release: Android arm64",
+			"label": "Build Release: Android Mobile arm64",
 			"type": "shell",
 			"command": "& '${workspaceFolder}/scripts/build_release.ps1' -Platforms android-arm64",
 			"group": "build",
@@ -29,6 +29,13 @@
 				"focus": true,
 				"panel": "dedicated"
 			},
+			"problemMatcher": []
+		},
+		{
+			"label": "Build Release: Android TV arm64",
+			"type": "shell",
+			"command": "& '${workspaceFolder}/scripts/build_release.ps1' -Platforms android-tv-arm64",
+			"group": "build",
 			"problemMatcher": []
 		},
 		{
@@ -58,7 +65,7 @@
 		{
 			"label": "Build Release: All Platforms",
 			"type": "shell",
-			"command": "& '${workspaceFolder}/scripts/build_release.ps1' -Platforms windows-x64,windows-arm64,android-arm64",
+			"command": "& '${workspaceFolder}/scripts/build_release.ps1' -Platforms windows-x64,windows-arm64,android-arm64,android-tv-arm64",
 			"group": "build",
 			"presentation": {
 				"reveal": "always",
@@ -70,7 +77,7 @@
 		{
 			"label": "Build Release & Publish: All Platforms",
 			"type": "shell",
-			"command": "& '${workspaceFolder}/scripts/build_release.ps1' -Platforms windows-x64,windows-arm64,android-arm64 -Publish",
+			"command": "& '${workspaceFolder}/scripts/build_release.ps1' -Platforms windows-x64,windows-arm64,android-arm64,android-tv-arm64 -Publish",
 			"group": "build",
 			"presentation": {
 				"reveal": "always",

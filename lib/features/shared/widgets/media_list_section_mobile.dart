@@ -1,3 +1,7 @@
+import 'media_item_provider_icon.dart';
+import 'media_formatting.dart';
+import 'media_playback.dart';
+import 'media_artwork.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -7,9 +11,6 @@ import '../../core/core_bridge.dart';
 import '../../core/core_events.dart';
 import '../../core/core_models.dart';
 import '../selection/mobile_section_selection.dart';
-import 'detail_provider_switcher.dart';
-import 'media_list_section_desktop.dart';
-import 'media_table_section_desktop.dart';
 import 'media_track_row_skeleton.dart';
 import 'mobile_section_header.dart';
 
@@ -355,7 +356,7 @@ class _MobileListTrackTile extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(8, 6, 0, 6),
                   child: Row(
                     children: [
-                      MediaTableCover(
+                      MediaArtwork(
                         coverUrl: track.imageUriForSize(80),
                         fallbackIcon: Icons.music_note_outlined,
                         size: 52,

@@ -6,6 +6,7 @@ import '../core/core_bridge.dart';
 import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
+import '../shared/context_menu/context_menu_mobile.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_row_section_mobile.dart';
 import '../shared/widgets/media_table_section_mobile.dart';
@@ -165,7 +166,7 @@ class _FavoritesScreenMobileState extends State<FavoritesScreenMobile> {
   }
 
   Future<void> _showTrackMenu(Track track) {
-    return const AppContextMenuController().showContextMenu(
+    return const MobileContextMenuPresenter().showContextMenu(
       context: context,
       actions: _buildTrackMenuActions(track),
     );
@@ -282,7 +283,7 @@ class _FavoritesScreenMobileState extends State<FavoritesScreenMobile> {
           label: allFavorite
               ? 'Aus Favoriten entfernen'
               : 'Zu Favoriten hinzufügen',
-            clearsSelectionOnSuccess: allFavorite,
+          clearsSelectionOnSuccess: allFavorite,
           icon: allFavorite
               ? Icons.favorite_outlined
               : Icons.favorite_border_outlined,
@@ -297,7 +298,7 @@ class _FavoritesScreenMobileState extends State<FavoritesScreenMobile> {
   }
 
   Future<void> _showSelectionMenu<T extends MediaItem>(List<T> items) {
-    return const AppContextMenuController().showContextMenu(
+    return const MobileContextMenuPresenter().showContextMenu(
       context: context,
       actions: _buildSelectionMenuActions(items),
     );

@@ -7,6 +7,7 @@ import '../core/core_models.dart';
 import '../core/core_bridge.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
+import '../shared/context_menu/context_menu_desktop.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_list_section_desktop.dart';
 import '../shared/widgets/media_row_section_desktop.dart';
@@ -179,7 +180,7 @@ class _HomeScreenDesktopState extends State<HomeScreenDesktop> {
   }
 
   Future<void> _showItemMenu(MediaItem item, {BuildContext? anchorContext}) {
-    return const AppContextMenuController().showContextMenu(
+    return const DesktopContextMenuPresenter().showContextMenu(
       context: context,
       anchorContext: anchorContext,
       actions: _buildItemMenuActions(<MediaItem>[item]),
@@ -187,7 +188,7 @@ class _HomeScreenDesktopState extends State<HomeScreenDesktop> {
   }
 
   Future<void> _showItemMenuAtPosition(MediaItem item, Offset globalPosition) {
-    return const AppContextMenuController().showContextMenu(
+    return const DesktopContextMenuPresenter().showContextMenu(
       context: context,
       globalPosition: globalPosition,
       actions: _buildItemMenuActions(<MediaItem>[item]),
@@ -200,7 +201,7 @@ class _HomeScreenDesktopState extends State<HomeScreenDesktop> {
     Offset? globalPosition,
   }) async {
     if (items.isEmpty) return;
-    await const AppContextMenuController().showContextMenu(
+    await const DesktopContextMenuPresenter().showContextMenu(
       context: context,
       globalPosition: globalPosition,
       actions: _buildItemMenuActions(items),

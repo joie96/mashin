@@ -1,5 +1,9 @@
+import 'media_item_provider_icon.dart';
+import 'media_formatting.dart';
+import 'media_provider_icon.dart';
+import 'media_section_header.dart';
+import 'media_playback.dart';
 import 'package:flutter/material.dart';
-import 'detail_provider_switcher.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'dart:math' as math;
@@ -2385,26 +2389,6 @@ String _mediaTypeLabel(String? rawType) {
     default:
       return rawType ?? '-';
   }
-}
-
-String firstArtistName(List<Artist> artists) {
-  if (artists.isEmpty) {
-    return '-';
-  }
-
-  return artists.first.name;
-}
-
-String formatDuration(int seconds) {
-  if (seconds <= 0) {
-    return '0:00';
-  }
-
-  final duration = Duration(seconds: seconds);
-  final minutes = duration.inMinutes;
-  final remainingSeconds = duration.inSeconds % 60;
-
-  return '$minutes:${remainingSeconds.toString().padLeft(2, '0')}';
 }
 
 String _providerLabelFromId(String providerOrDomain) {

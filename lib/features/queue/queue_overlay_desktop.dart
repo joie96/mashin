@@ -7,6 +7,7 @@ import '../core/core_bridge.dart';
 import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
+import '../shared/context_menu/context_menu_desktop.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_table_section_desktop.dart';
 import '../shared/widgets/media_image.dart';
@@ -145,7 +146,7 @@ class _QueueOverlayDesktopState extends State<QueueOverlayDesktop> {
     if (controller == null) {
       return Future<void>.value();
     }
-    return const AppContextMenuController().showContextMenu(
+    return const DesktopContextMenuPresenter().showContextMenu(
       context: context,
       actions: controller.playlists
           .map(
@@ -276,7 +277,7 @@ class _QueueOverlayDesktopState extends State<QueueOverlayDesktop> {
           label: areAllFavorites
               ? 'Aus Favoriten entfernen'
               : 'Zu Favoriten hinzufügen',
-            clearsSelectionOnSuccess: areAllFavorites,
+          clearsSelectionOnSuccess: areAllFavorites,
           icon: areAllFavorites
               ? Icons.favorite_outlined
               : Icons.favorite_border_outlined,
@@ -292,7 +293,7 @@ class _QueueOverlayDesktopState extends State<QueueOverlayDesktop> {
     BuildContext? anchorContext,
     Offset? globalPosition,
   }) {
-    return const AppContextMenuController().showContextMenu(
+    return const DesktopContextMenuPresenter().showContextMenu(
       context: context,
       anchorContext: anchorContext,
       globalPosition: globalPosition,

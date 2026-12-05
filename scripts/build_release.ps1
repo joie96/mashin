@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('windows-x64', 'windows-arm64', 'android-arm64')]
+    [ValidateSet('windows-x64', 'windows-arm64', 'android-arm64', 'android-tv-arm64')]
     [ValidateNotNullOrEmpty()]
     [string[]]$Platforms,
     [switch]$Publish
@@ -8,8 +8,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $Platforms = @($Platforms | ForEach-Object { $_.ToLowerInvariant() } | Select-Object -Unique)
-if ($Publish -and $Platforms.Count -ne 3) {
-    throw 'Publishing requires all platforms: windows-x64, windows-arm64,android-arm64. Use the Build Release & Publish: All Platforms task.'
+$productionPlatforms = @('windows-x64', 'windows-arm64', 'android-arm64', 'android-tv-arm64')
+if ($Publish -and ($Platforms.Count -ne $productionPlatforms.Count -or @($productionPlatforms | Where-Object { $_ -notin $Platforms }).Count -gt 0)) {
+    throw "Publishing requires all platforms: $($productionPlatforms -join ', '). Use the Build Release & Publish: All Platforms task."
 }
 $workspaceRoot = Split-Path -Parent $PSScriptRoot
 $metadata = Get-Content (Join-Path $workspaceRoot 'release.json') -Raw | ConvertFrom-Json
@@ -51,7 +52,7 @@ function Invoke-WindowsReleaseBuild([string]$Architecture, [pscustomobject]$Rele
     $flutterRoot = Split-Path -Parent (Split-Path -Parent (Get-Command flutter -ErrorAction Stop).Source)
     & flutter precache --windows | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Flutter Windows artifact download failed.' }
-    & flutter build windows --release --config-only "--build-name=$($Release.Version)" "--build-number=$($Release.WindowsBuildNumber)" | Out-Host
+    & flutter build windows --release --config-only --target lib/main_desktop.dart "--build-name=$($Release.Version)" "--build-number=$($Release.WindowsBuildNumber)" | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Flutter Windows configuration failed.' }
     $cache = Get-ChildItem "$workspaceRoot/build/windows/*/CMakeCache.txt" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $cache) { throw 'Flutter CMake configuration is missing.' }
@@ -175,7 +176,8 @@ function Get-ReleaseNotes(
 }
 
 # Release prerequisites and sequential platform builds share one metadata snapshot.
-if ('android-arm64' -in $Platforms) {
+$shouldBuildAndroid = [bool]($Platforms -like 'android-*')
+if ($shouldBuildAndroid) {
     $keystore = Join-Path $HOME '.keys/mashin-release.jks'
     if (-not (Test-Path $keystore -PathType Leaf)) {
         throw 'Android release keystore is missing: $HOME/.keys/mashin-release.jks.'
@@ -225,7 +227,7 @@ try {
             if ($LASTEXITCODE -ne 0) { throw 'Could not create the release tag.' }
         }
     }
-    if ('android-arm64' -in $Platforms) {
+    if ($shouldBuildAndroid) {
         $storePassword = Read-Host 'Android keystore password' -AsSecureString
         if ($storePassword.Length -eq 0) { throw 'Android keystore password must not be empty.' }
         $keyPassword = Read-Host 'Android key password (Enter uses the keystore password)' -AsSecureString
@@ -236,13 +238,20 @@ try {
     foreach ($platform in $Platforms) {
         Write-Host "Building $($metadata.Version)+$($metadata.BuildNumber) for $platform"
         $outputDirectory = Join-Path $workspaceRoot "build/releases/$($metadata.Tag)/$platform"
+        $uiTarget = switch ($platform) {
+            'android-arm64' { 'mobile' }
+            'android-tv-arm64' { 'tv' }
+            default { 'desktop' }
+        }
         $nativeTarget = switch ($platform) {
             'windows-x64' { 'WindowsX64' }
             'windows-arm64' { 'WindowsArm64' }
             'android-arm64' { 'AndroidArm64' }
         }
-        & (Join-Path $PSScriptRoot 'build_mashin_engine/build_mashin_engine.ps1') -Profile Release -PlatformSelection $nativeTarget
-        if ($LASTEXITCODE -ne 0) { throw "Native release build failed for $platform." }
+        if ($nativeTarget) {
+            & (Join-Path $PSScriptRoot 'build_mashin_engine/build_mashin_engine.ps1') -Profile Release -PlatformSelection $nativeTarget
+            if ($LASTEXITCODE -ne 0) { throw "Native release build failed for $platform." }
+        }
         New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
         if ($platform.StartsWith('windows-')) {
             $architecture = $platform.Substring('windows-'.Length)
@@ -261,15 +270,15 @@ try {
                 $env:MASHIN_ANDROID_KEYSTORE_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($storePointer)
                 $env:MASHIN_ANDROID_KEY_ALIAS = 'mashin'
                 $env:MASHIN_ANDROID_KEY_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($keyPointer)
-                & flutter build apk --release --target-platform android-arm64 "--build-name=$($metadata.Version)" "--build-number=$($metadata.BuildNumber)"
-                if ($LASTEXITCODE -ne 0) { throw 'Android release build failed.' }
+                & flutter build apk --release --flavor $uiTarget --target "lib/main_$uiTarget.dart" --target-platform android-arm64 "--build-name=$($metadata.Version)" "--build-number=$($metadata.BuildNumber)"
+                if ($LASTEXITCODE -ne 0) { throw "Android $uiTarget release build failed." }
             } finally {
                 foreach ($name in $signingEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $signingEnvironment[$name]) }
                 if ($storePointer -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($storePointer) }
                 if ($keyPointer -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($keyPointer) }
             }
-            $artifact = Join-Path $outputDirectory "Mashin-$($metadata.Version)-android-arm64.apk"
-            Copy-Item (Join-Path $workspaceRoot 'build/app/outputs/flutter-apk/app-release.apk') $artifact -Force
+            $artifact = Join-Path $outputDirectory "Mashin-$($metadata.Version)-$uiTarget-android-arm64.apk"
+            Copy-Item (Join-Path $workspaceRoot "build/app/outputs/flutter-apk/app-$uiTarget-release.apk") $artifact -Force
             $artifacts = @($artifact)
         }
         $commit = & git rev-parse HEAD
@@ -285,6 +294,7 @@ try {
                 buildNumber = $metadata.BuildNumber
                 channel = $metadata.Channel
                 target = $platform
+                uiTarget = $uiTarget
                 commit = $commit
                 isDirty = [bool]$changes
                 file = [IO.Path]::GetFileName($artifact)

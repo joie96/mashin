@@ -1,3 +1,4 @@
+import '../shared/widgets/detail_provider_switcher_mobile.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -7,12 +8,12 @@ import '../core/core_bridge.dart';
 import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
+import '../shared/context_menu/context_menu_mobile.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_row_section_mobile.dart';
 import '../shared/widgets/media_table_section_mobile.dart';
 import '../shared/widgets/media_image.dart';
 import 'album_detail_controller.dart';
-import '../shared/widgets/detail_provider_switcher.dart';
 import '../shared/widgets/detail_title_mobile.dart';
 import '../shared/detail_page_lifecycle.dart';
 
@@ -192,7 +193,7 @@ class _AlbumDetailPageMobileState extends State<AlbumDetailPageMobile>
           label: allFavorite
               ? 'Aus Favoriten entfernen'
               : 'Zu Favoriten hinzufügen',
-            clearsSelectionOnSuccess: allFavorite,
+          clearsSelectionOnSuccess: allFavorite,
           icon: allFavorite
               ? Icons.favorite_outlined
               : Icons.favorite_border_outlined,
@@ -224,7 +225,7 @@ class _AlbumDetailPageMobileState extends State<AlbumDetailPageMobile>
   }
 
   Future<void> _showSelectionMenu(List<MediaItem> items) {
-    return const AppContextMenuController().showContextMenu(
+    return const MobileContextMenuPresenter().showContextMenu(
       context: context,
       actions: _buildItemMenuActions(items.first, items),
     );
@@ -251,7 +252,7 @@ class _AlbumDetailPageMobileState extends State<AlbumDetailPageMobile>
       label: _controller.isAlbumFavorite
           ? 'Aus Favoriten entfernen'
           : 'Zu Favoriten hinzufügen',
-        clearsSelectionOnSuccess: _controller.isAlbumFavorite,
+      clearsSelectionOnSuccess: _controller.isAlbumFavorite,
       icon: _controller.isAlbumFavorite
           ? Icons.favorite_outlined
           : Icons.favorite_border_outlined,
@@ -339,7 +340,7 @@ class _AlbumDetailPageMobileState extends State<AlbumDetailPageMobile>
                       title: _controller.albumName,
                       style: Theme.of(context).textTheme.headlineSmall
                           ?.copyWith(fontWeight: FontWeight.bold),
-                      providerSwitcher: DetailProviderSwitcher(
+                      providerSwitcher: DetailProviderSwitcherMobile(
                         selection: _controller.sectionProvider,
                         item: album,
                         isLoading: _controller.isLoadingSections,
@@ -384,7 +385,7 @@ class _AlbumDetailPageMobileState extends State<AlbumDetailPageMobile>
                         onTap: album == null
                             ? null
                             : () => unawaited(
-                                const AppContextMenuController()
+                                const MobileContextMenuPresenter()
                                     .showContextMenu(
                                       context: context,
                                       actions: _buildHeaderMenu(album),

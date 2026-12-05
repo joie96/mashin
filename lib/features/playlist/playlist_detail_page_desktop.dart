@@ -1,3 +1,5 @@
+import '../shared/widgets/media_section_header.dart';
+import '../shared/widgets/detail_provider_switcher_desktop.dart';
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -8,13 +10,13 @@ import '../core/core_bridge.dart';
 import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
+import '../shared/context_menu/context_menu_desktop.dart';
 import '../shared/selection/selection_controller.dart';
 import '../shared/detail_page_lifecycle.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_table_section_desktop.dart';
 import '../shared/widgets/media_image.dart';
 import 'playlist_detail_controller.dart';
-import '../shared/widgets/detail_provider_switcher.dart';
 import 'playlist_name_dialog.dart';
 
 /// Desktop playlist detail page with a shared scroll area for header and tracks.
@@ -362,7 +364,7 @@ class _PlaylistDetailPageDesktopState extends State<PlaylistDetailPageDesktop>
   }
 
   Future<void> _showItemMenu(MediaItem item, {BuildContext? anchorContext}) {
-    return const AppContextMenuController().showContextMenu(
+    return const DesktopContextMenuPresenter().showContextMenu(
       context: context,
       anchorContext: anchorContext,
       actions: _buildItemMenuActions(item),
@@ -374,7 +376,7 @@ class _PlaylistDetailPageDesktopState extends State<PlaylistDetailPageDesktop>
     Offset position, [
     List<Track> selectedTracks = const <Track>[],
   ]) {
-    return const AppContextMenuController().showContextMenu(
+    return const DesktopContextMenuPresenter().showContextMenu(
       context: context,
       globalPosition: position,
       actions: _buildItemMenuActions(item, selectedTracks),
@@ -386,7 +388,7 @@ class _PlaylistDetailPageDesktopState extends State<PlaylistDetailPageDesktop>
     if (playlist == null) {
       return;
     }
-    await const AppContextMenuController().showContextMenu(
+    await const DesktopContextMenuPresenter().showContextMenu(
       context: context,
       anchorContext: anchorKey.currentContext,
       actions: _buildHeaderMenuActions(playlist),
@@ -475,7 +477,7 @@ class _PlaylistDetailPageDesktopState extends State<PlaylistDetailPageDesktop>
                           const SizedBox(width: 8),
                           if (!_controller.isPrivatePlaylist)
                             Flexible(
-                              child: DetailProviderSwitcher(
+                              child: DetailProviderSwitcherDesktop(
                                 selection: _controller.sectionProvider,
                                 item: playlist,
                                 isLoading:

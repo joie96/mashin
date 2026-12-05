@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'settings_screen.dart';
 
 import '../../app/theme/app_theme.dart';
 import '../core/core_models.dart';
@@ -6,6 +7,21 @@ import 'settings_info_view.dart';
 import 'settings_log_view.dart';
 
 class SettingsScreenMobile extends StatelessWidget {
+  static Widget fromPresentation(SettingsPresentation presentation) =>
+      SettingsScreenMobile(
+        accentColorContent: presentation.accentColorContent,
+        cacheContent: presentation.cacheContent,
+        musicAssistantUrl: presentation.musicAssistantUrl,
+        onLogout: presentation.onLogout,
+        themePreference: presentation.themePreference,
+        logLevel: presentation.logLevel,
+        onThemeChanged: presentation.onThemeChanged,
+        onLogLevelChanged: presentation.onLogLevelChanged,
+        shouldShowMultiDeviceButton: presentation.shouldShowMultiDeviceButton,
+        onMultiDeviceButtonVisibilityChanged:
+            presentation.onMultiDeviceButtonVisibilityChanged,
+      );
+
   const SettingsScreenMobile({
     super.key,
     required this.cacheContent,

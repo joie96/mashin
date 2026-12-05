@@ -1,17 +1,19 @@
+import 'media_item_provider_icon.dart';
+import 'media_provider_icon.dart';
+import 'media_playback.dart';
+import 'media_artwork.dart';
 import 'dart:math' as math;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import '../selection/mobile_section_selection.dart'
     show MobileSelectionCheckBox;
-import 'detail_provider_switcher.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../../core/core_bridge.dart';
 import '../../core/core_events.dart';
 import '../../core/core_models.dart';
 import '../selection/selection_controller.dart';
-import 'media_table_section_desktop.dart';
 import 'media_track_row_skeleton.dart';
 import 'mobile_section_header.dart';
 
@@ -24,7 +26,7 @@ class MediaTableSectionMobile<T> extends StatefulWidget {
   final int maxItemsPerPage;
   final bool enableSelection;
   final int? currentItemIndex;
-  final DesktopRowAction<T>? onRowTap;
+  final void Function(T item, int index)? onRowTap;
   final ValueChanged<List<T>>? onSelectionChanged;
   final ValueChanged<List<T>>? onSelectionMenuTap;
   final MashinCoreBridgeApi coreBridge;
@@ -1188,7 +1190,7 @@ class _DeferredMobileTableCoverState extends State<_DeferredMobileTableCover> {
         Scrollable.recommendDeferredLoadingForContext(context);
     if (hasCover && !shouldDefer) _hasStartedCoverLoading = true;
 
-    return MediaTableCover(
+    return MediaArtwork(
       coverUrl: shouldDefer ? null : widget.coverUrl,
       fallbackIcon: widget.fallbackIcon,
       size: 52,

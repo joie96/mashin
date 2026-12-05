@@ -1,3 +1,7 @@
+import 'media_item_provider_icon.dart';
+import 'media_formatting.dart';
+import 'media_section_header.dart';
+import 'media_playback.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -10,7 +14,6 @@ import '../../core/core_bridge.dart';
 import '../../core/core_events.dart';
 import '../../core/core_models.dart';
 import '../selection/selection_controller.dart';
-import 'detail_provider_switcher.dart';
 import 'media_link_text.dart';
 import 'media_table_section_desktop.dart';
 import 'media_track_row_skeleton.dart';
@@ -1314,26 +1317,4 @@ bool _isValidPlayable(MediaItem item) {
   return item.canPlay &&
       item.itemId.trim().isNotEmpty &&
       item.provider.trim().isNotEmpty;
-}
-
-Color accentColorFromText(String text) {
-  final String normalized = text.trim();
-  if (normalized.isEmpty) {
-    return const Color(0xFF7CA8FF);
-  }
-
-  final int hash = _stableTextHash('121212:$normalized');
-  final double hue = (hash & 0xFFFF) % 360;
-  final double saturation = 0.56 + (((hash >> 16) & 0xFF) / 255 * 0.16);
-  final double lightness = 0.50 + (((hash >> 24) & 0xFF) / 255 * 0.12);
-  return HSLColor.fromAHSL(1, hue, saturation, lightness).toColor();
-}
-
-int _stableTextHash(String text) {
-  int hash = 2166136261;
-  for (final int unit in text.codeUnits) {
-    hash ^= unit;
-    hash = (hash * 16777619) & 0xFFFFFFFF;
-  }
-  return hash;
 }

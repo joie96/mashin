@@ -13,9 +13,9 @@ import '../../features/core/core_bridge.dart';
 import 'update_channel.dart';
 
 enum UpdateTarget {
-  windowsX64('windows-x64.msi'),
-  windowsArm64('windows-arm64.msi'),
-  androidArm64('android-arm64.apk');
+  windowsX64('desktop-windows-x64.msi'),
+  windowsArm64('desktop-windows-arm64.msi'),
+  androidArm64('mobile-android-arm64.apk');
 
   const UpdateTarget(this.assetSuffix);
 

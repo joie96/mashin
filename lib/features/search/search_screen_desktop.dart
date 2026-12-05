@@ -7,6 +7,7 @@ import '../core/core_bridge.dart';
 import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
+import '../shared/context_menu/context_menu_desktop.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_row_section_desktop.dart';
 import '../shared/widgets/media_table_section_desktop.dart';
@@ -410,7 +411,7 @@ class _SearchScreenDesktopState extends State<SearchScreenDesktop> {
     Offset? globalPosition,
     required List<ContextMenuAction> actions,
   }) {
-    return const AppContextMenuController().showContextMenu(
+    return const DesktopContextMenuPresenter().showContextMenu(
       context: context,
       anchorContext: anchorContext,
       globalPosition: globalPosition,

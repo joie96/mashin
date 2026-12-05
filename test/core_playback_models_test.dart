@@ -1,3 +1,4 @@
+import 'package:mashin/features/shared/widgets/media_playback.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart' hide RepeatMode;

@@ -47,6 +47,17 @@ endfunction()
 
 # Flutter library and tool build rules.
 set(FLUTTER_MANAGED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/flutter")
+function(require_desktop_entrypoint)
+  include("${FLUTTER_MANAGED_DIR}/ephemeral/generated_config.cmake")
+  list(FILTER FLUTTER_TOOL_ENVIRONMENT INCLUDE REGEX "^FLUTTER_TARGET=")
+  string(REGEX REPLACE "^FLUTTER_TARGET=" "" entrypoint "${FLUTTER_TOOL_ENVIRONMENT}")
+  string(REPLACE "\\" "/" entrypoint "${entrypoint}")
+  get_filename_component(entrypoint "${entrypoint}" ABSOLUTE BASE_DIR "${PROJECT_DIR}")
+  if(NOT entrypoint STREQUAL "${PROJECT_DIR}/lib/main_desktop.dart")
+    message(FATAL_ERROR "Build Mashin for Windows with --target lib/main_desktop.dart.")
+  endif()
+endfunction()
+require_desktop_entrypoint()
 add_subdirectory(${FLUTTER_MANAGED_DIR})
 
 # Application build; see runner/CMakeLists.txt.

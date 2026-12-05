@@ -1,7 +1,8 @@
+import 'media_item_provider_icon.dart';
+import 'media_playback.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'detail_provider_switcher.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../../core/core_bridge.dart';
@@ -9,7 +10,6 @@ import '../../core/core_models.dart';
 import '../../core/core_events.dart';
 import '../selection/mobile_section_selection.dart';
 import 'media_image.dart';
-import 'media_table_section_desktop.dart';
 import 'mobile_section_header.dart';
 
 class MediaSlideSectionMobile<T> extends StatefulWidget {

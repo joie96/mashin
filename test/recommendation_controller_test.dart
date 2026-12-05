@@ -1,3 +1,5 @@
+import 'package:mashin/features/shared/widgets/media_item_provider_icon.dart';
+import 'package:mashin/features/shared/widgets/media_section_header.dart';
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -18,13 +20,14 @@ import 'package:mashin/features/home/home_controller.dart';
 import 'package:mashin/features/home/home_screen_desktop.dart';
 import 'package:mashin/features/home/home_screen_mobile.dart';
 import 'package:mashin/features/shared/context_menu/context_menu_controller.dart';
+import 'package:mashin/features/shared/context_menu/context_menu_desktop.dart';
+import 'package:mashin/features/shared/widgets/media_artwork.dart';
 import 'package:mashin/features/shared/selection/selection_controller.dart';
 import 'package:mashin/features/shared/selection/mobile_section_selection.dart';
 import 'package:mashin/features/shared/widgets/media_list_section_desktop.dart';
 import 'package:mashin/features/shared/widgets/desktop_item_action.dart';
 import 'package:mashin/features/shared/widgets/media_list_section_mobile.dart';
 import 'package:mashin/features/shared/widgets/media_link_text.dart';
-import 'package:mashin/features/shared/widgets/detail_provider_switcher.dart';
 import 'package:mashin/features/shared/widgets/media_row_section_desktop.dart';
 import 'package:mashin/features/shared/widgets/media_row_section_mobile.dart';
 import 'package:mashin/features/shared/widgets/media_slide_section_desktop.dart';
@@ -165,15 +168,15 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          final referenceCover = tester.widget<MediaTableCover>(
-            find.byType(MediaTableCover).first,
+          final referenceCover = tester.widget<MediaArtwork>(
+            find.byType(MediaArtwork).first,
           );
           final referenceDecoration =
               tester
                       .widget<Ink>(
                         find
                             .ancestor(
-                              of: find.byType(MediaTableCover).at(1),
+                              of: find.byType(MediaArtwork).at(1),
                               matching: find.byType(Ink),
                             )
                             .first,
@@ -203,10 +206,16 @@ void main() {
           );
           await tester.pumpAndSettle();
           for (var index = 0; index < tracks.length; index++) {
-            final coverFinder = find.byType(MediaTableCover).at(index);
-            final cover = tester.widget<MediaTableCover>(coverFinder);
-            expect(cover.size, referenceCover.size);
-            expect(cover.radius, referenceCover.radius);
+            final coverFinder = find
+                .byType(isMobile ? MediaArtwork : MediaTableCover)
+                .at(index);
+            final (size, radius) = switch (tester.widget(coverFinder)) {
+              MediaArtwork(:final size, :final radius) => (size, radius),
+              MediaTableCover(:final size, :final radius) => (size, radius),
+              _ => throw StateError('Expected a track cover'),
+            };
+            expect(size, referenceCover.size);
+            expect(radius, referenceCover.radius);
             final rowFinder = find
                 .ancestor(of: coverFinder, matching: find.byType(Material))
                 .first;
@@ -311,7 +320,7 @@ void main() {
                 body: Builder(
                   builder: (context) {
                     void showMenu() => unawaited(
-                      const AppContextMenuController().showContextMenu(
+                      const DesktopContextMenuPresenter().showContextMenu(
                         context: context,
                         globalPosition: const Offset(100, 100),
                         actions: [
@@ -1229,7 +1238,7 @@ void main() {
                                     (event.buttons & kSecondaryMouseButton) !=
                                         0) {
                                   unawaited(
-                                    const AppContextMenuController()
+                                    const DesktopContextMenuPresenter()
                                         .showContextMenu(
                                           context: pageContext,
                                           globalPosition: event.position,
@@ -1252,7 +1261,7 @@ void main() {
                                         onPressed: () {
                                           if (trigger == 'custom') {
                                             unawaited(
-                                              const AppContextMenuController()
+                                              const DesktopContextMenuPresenter()
                                                   .showCustomContextMenu(
                                                     context: pageContext,
                                                     anchorContext:
@@ -1268,7 +1277,7 @@ void main() {
                                             );
                                           } else {
                                             unawaited(
-                                              const AppContextMenuController()
+                                              const DesktopContextMenuPresenter()
                                                   .showContextMenu(
                                                     context: pageContext,
                                                     anchorContext:
@@ -2165,7 +2174,7 @@ void main() {
               expectedHeight,
             );
             expect(
-              find.byType(MediaTableCover),
+              find.byType(isMobile ? MediaArtwork : MediaTableCover),
               !isLoading && isTrackSection ? findsOneWidget : findsNothing,
             );
             if (isLoading && isTrackSection) {
@@ -2891,9 +2900,9 @@ void main() {
       expect(fourth, findsOneWidget);
       final cover = find.descendant(
         of: fourth,
-        matching: find.byType(MediaTableCover),
+        matching: find.byTooltip('Abspielen'),
       );
-      tester.widget<MediaTableCover>(cover).onPlayTap!();
+      await tester.tap(cover);
       await tester.pumpAndSettle();
       expect(bridge.playedItems, tracks.skip(3).toList());
       expect(tester.takeException(), isNull);
@@ -3001,9 +3010,13 @@ void main() {
             same(track),
           );
           expect(
-            tester
-                .widget<MediaTableCover>(find.byType(MediaTableCover))
-                .coverUrl,
+            isMobile
+                ? tester
+                      .widget<MediaArtwork>(find.byType(MediaArtwork))
+                      .coverUrl
+                : tester
+                      .widget<MediaTableCover>(find.byType(MediaTableCover))
+                      .coverUrl,
             track.imageUriForSize(80),
           );
           await tester.tap(find.byTooltip('Weitere Optionen'));
@@ -3011,11 +3024,16 @@ void main() {
           expect(tester.takeException(), isNull);
         }
         expect(menuCount, 3);
-        expect(openCount, 3);
-        expect(bridge.playedItems, isEmpty);
-        tester
-            .widget<MediaTableCover>(find.byType(MediaTableCover))
-            .onPlayTap!();
+        expect(openCount, isMobile ? 0 : 3);
+        expect(bridge.playedItems, isMobile ? [track] : isEmpty);
+        bridge.playedItems = const [];
+        if (isMobile) {
+          await tester.tap(find.byTooltip('Abspielen'));
+        } else {
+          tester
+              .widget<MediaTableCover>(find.byType(MediaTableCover))
+              .onPlayTap!();
+        }
         await tester.pumpAndSettle();
         expect(bridge.playedItems, [track]);
       },

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'settings_screen.dart';
 
 import '../../app/theme/app_theme.dart';
 import '../core/core_models.dart';
@@ -34,6 +35,20 @@ InputDecoration _desktopSettingsFieldDecoration({
 );
 
 class SettingsScreenDesktop extends StatelessWidget {
+  static Widget fromPresentation(SettingsPresentation presentation) =>
+      SettingsScreenDesktop(
+        accentColorContent: presentation.accentColorContent,
+        cacheContent: presentation.cacheContent,
+        musicAssistantUrl: presentation.musicAssistantUrl,
+        themePreference: presentation.themePreference,
+        logLevel: presentation.logLevel,
+        onThemeChanged: presentation.onThemeChanged,
+        onLogLevelChanged: presentation.onLogLevelChanged,
+        shouldShowMultiDeviceButton: presentation.shouldShowMultiDeviceButton,
+        onMultiDeviceButtonVisibilityChanged:
+            presentation.onMultiDeviceButtonVisibilityChanged,
+      );
+
   const SettingsScreenDesktop({
     super.key,
     required this.cacheContent,

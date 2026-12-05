@@ -1,8 +1,8 @@
+import 'media_formatting.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/core_models.dart';
-import 'media_list_section_desktop.dart' show accentColorFromText;
 
 const _moodStyles = <String, ({IconData icon, double hue})>{
   'relax': (icon: Symbols.self_improvement, hue: 155),
@@ -24,9 +24,9 @@ MoodPlaylistCover? buildMoodPlaylistCover(Playlist playlist) {
   final moodKey = playlist.itemId.substring(prefix.length);
   final style = _moodStyles[moodKey];
   if (style == null) return null;
-  final accent = HSLColor.fromColor(accentColorFromText(moodKey))
-      .withHue(style.hue)
-      .toColor();
+  final accent = HSLColor.fromColor(
+    accentColorFromText(moodKey),
+  ).withHue(style.hue).toColor();
   return MoodPlaylistCover(icon: style.icon, accentColor: accent);
 }
 

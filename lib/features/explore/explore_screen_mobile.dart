@@ -7,6 +7,7 @@ import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../core/core_userdata.dart';
 import '../shared/context_menu/context_menu_controller.dart';
+import '../shared/context_menu/context_menu_mobile.dart';
 import '../shared/widgets/media_list_section_mobile.dart';
 import '../shared/widgets/media_row_section_mobile.dart';
 import '../shared/widgets/mood_playlist_cover.dart';
@@ -119,7 +120,7 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
     final areAllFavorites = items.every((item) => item.favorite);
     final tracks = items.whereType<Track>().toList(growable: false);
     final userData = widget.userDataController;
-    await const AppContextMenuController().showContextMenu(
+    await const MobileContextMenuPresenter().showContextMenu(
       context: context,
       anchorContext: anchor,
       globalPosition: position,
@@ -186,7 +187,7 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
           label: areAllFavorites
               ? 'Aus Favoriten entfernen'
               : 'Zu Favoriten hinzufügen',
-            clearsSelectionOnSuccess: areAllFavorites,
+          clearsSelectionOnSuccess: areAllFavorites,
           icon: areAllFavorites ? Icons.favorite : Icons.favorite_border,
           isEnabled: userData != null,
           onSelected: () async {

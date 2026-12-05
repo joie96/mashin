@@ -2,7 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mashin/app/shell/app_shell.dart';
+import 'package:go_router/go_router.dart';
+import 'package:mashin/app/navigation/app_router.dart';
+import 'package:mashin/app/session/app_session_controller.dart';
+import 'package:mashin/app/shell/desktop_shell.dart';
 import 'package:mashin/app/theme/app_theme.dart';
 import 'package:mashin/features/core/core_bridge.dart';
 import 'package:mashin/features/core/core_events.dart';
@@ -40,7 +43,81 @@ class _CurrentTrackFavoritesBridge extends Fake implements MashinCoreBridgeApi {
   };
 }
 
+class _DesktopShellSession extends Fake implements AppSessionController {
+  _DesktopShellSession(this.coreEvents);
+
+  @override
+  final MashinCoreBridgeEvents coreEvents;
+  @override
+  UserData? get userDataController => null;
+  @override
+  ThemePreference get themePreference => ThemePreference.light;
+  @override
+  bool get shouldShowMultiDeviceButton => true;
+  @override
+  void addListener(VoidCallback listener) {}
+  @override
+  void removeListener(VoidCallback listener) {}
+}
+
 void main() {
+  testWidgets('narrow Windows layouts keep desktop navigation in a drawer', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final events = MashinCoreBridgeEvents(
+      coreBridge: _CurrentTrackFavoritesBridge(),
+    );
+    final session = _DesktopShellSession(events);
+    final navigatorKey = GlobalKey<NavigatorState>();
+    final observer = ShellNavigationObserver();
+    final router = GoRouter(
+      initialLocation: AppRoutes.home,
+      routes: [
+        ShellRoute(
+          navigatorKey: navigatorKey,
+          observers: [observer],
+          builder: (context, state, child) => DesktopShell(
+            session: session,
+            navigatorKey: navigatorKey,
+            navigationObserver: observer,
+            child: child,
+          ),
+          routes: [
+            GoRoute(
+              path: AppRoutes.home,
+              builder: (context, state) => const Text('Desktop home'),
+            ),
+            GoRoute(
+              path: AppRoutes.explore,
+              builder: (context, state) => const Text('Desktop explore'),
+            ),
+          ],
+        ),
+      ],
+    );
+    addTearDown(observer.dispose);
+    addTearDown(events.dispose);
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp.router(theme: AppTheme.light(), routerConfig: router),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(DesktopShell), findsOneWidget);
+    expect(find.text('Desktop home'), findsOneWidget);
+    await tester.tap(find.byTooltip('Navigation öffnen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Entdecken'));
+    await tester.pumpAndSettle();
+    expect(find.text('Desktop explore'), findsOneWidget);
+    expect(find.text('Entdecken'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final isQueueOverlay in [false, true]) {
     testWidgets(
       'desktop current track favorite updates without playback changes, queue=$isQueueOverlay',

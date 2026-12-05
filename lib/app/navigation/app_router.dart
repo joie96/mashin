@@ -4,24 +4,11 @@ import 'package:go_router/go_router.dart';
 import '../../features/core/core_models.dart';
 import '../../features/shared/item_provider_selection.dart';
 import '../../features/shared/detail_page_lifecycle.dart';
-import '../../features/album/album_detail_page.dart';
-import '../../features/artist/artist_detail_page.dart';
 import '../../features/auth/login_screen.dart';
-import '../../features/explore/explore_screen.dart';
-import '../../features/favorites/favorites_screen.dart';
-import '../../features/home/home_screen.dart';
-import '../../features/playlist/playlist_detail_page.dart';
-import '../../features/playlist/playlists_page.dart';
-import '../../features/search/search_screen.dart';
-import '../../features/settings/settings_screen.dart';
-import '../layout/layout_utils.dart';
+import '../../features/core/core_bridge.dart';
+import '../../features/core/core_events.dart';
+import '../../features/core/core_userdata.dart';
 import '../session/app_session_controller.dart';
-import '../shell/app_shell.dart';
-
-final GlobalKey<NavigatorState> _shellNavigatorKey =
-    GlobalKey<NavigatorState>();
-final ShellNavigationObserver _shellNavigationObserver =
-    ShellNavigationObserver();
 
 enum AppSection { home, explore, favorites, playlists, search, settings }
 
@@ -127,220 +114,276 @@ abstract final class AppRoutes {
   }
 }
 
-class AppRouter {
-  AppRouter(this.session)
-    : router = GoRouter(
-        initialLocation: AppRoutes.home,
-        refreshListenable: session,
-        redirect: (BuildContext context, GoRouterState state) {
-          final String location = state.uri.path;
-          if (session.isLoading) {
-            return location == '/loading' ? null : '/loading';
-          }
-          if (!session.isAuthenticated || session.userDataController == null) {
-            return location == '/login' ? null : '/login';
-          }
-          if (location == '/loading' || location == '/login') {
-            return AppRoutes.home;
-          }
-          return null;
-        },
-        routes: <RouteBase>[
-          GoRoute(
-            path: '/loading',
-            builder: (BuildContext context, GoRouterState state) =>
-                const Scaffold(
-                  body: Center(child: CircularProgressIndicator()),
-                ),
-          ),
-          GoRoute(
-            path: '/login',
-            builder: (BuildContext context, GoRouterState state) => Scaffold(
-              body: SafeArea(
-                child: LayoutBuilder(
-                  builder: (context, constraints) => SingleChildScrollView(
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        minHeight: constraints.maxHeight,
-                      ),
-                      child: LoginScreen(
-                        initialBaseUrl: session.baseUrl,
-                        initialUsername: session.username,
-                        onSubmit: session.login,
-                      ),
-                    ),
+typedef ShellBuilder =
+    Widget Function({
+      required AppSessionController session,
+      required GlobalKey<NavigatorState> navigatorKey,
+      required ShellNavigationObserver navigationObserver,
+      required Widget child,
+    });
+
+typedef LibraryPageBuilder =
+    Widget Function({
+      required MashinCoreBridgeApi coreBridge,
+      required MashinCoreBridgeEvents coreEvents,
+      required UserData userDataController,
+      required ValueChanged<Artist> onOpenArtist,
+      required ValueChanged<Album> onOpenAlbum,
+      required ValueChanged<Playlist> onOpenPlaylist,
+    });
+
+typedef SearchPageBuilder =
+    Widget Function({
+      required MashinCoreBridgeApi coreBridge,
+      required MashinCoreBridgeEvents coreEvents,
+      required UserData userDataController,
+      required String query,
+      required ValueChanged<Artist> onOpenArtist,
+      required ValueChanged<Album> onOpenAlbum,
+      required ValueChanged<Playlist> onOpenPlaylist,
+    });
+
+typedef PlaylistsPageBuilder =
+    Widget Function({
+      required MashinCoreBridgeApi coreBridge,
+      required MashinCoreBridgeEvents coreEvents,
+      required UserData userDataController,
+      required ValueChanged<Playlist> onOpenPlaylist,
+    });
+
+typedef DetailPageBuilder =
+    Widget Function({
+      required MashinCoreBridgeApi coreBridge,
+      required MashinCoreBridgeEvents coreEvents,
+      required String itemId,
+      required String providerInstanceIdOrDomain,
+      required UserData userDataController,
+      required ValueChanged<Artist> onOpenArtist,
+      required ValueChanged<Album> onOpenAlbum,
+    });
+
+typedef PlaylistDetailPageBuilder =
+    Widget Function({
+      required MashinCoreBridgeApi coreBridge,
+      required MashinCoreBridgeEvents coreEvents,
+      required String itemId,
+      required String providerInstanceIdOrDomain,
+      required UserData userDataController,
+      required ValueChanged<Artist> onOpenArtist,
+      required ValueChanged<Album> onOpenAlbum,
+      required VoidCallback onPlaylistDeleted,
+    });
+
+GoRouter createAppRouter(
+  AppSessionController session, {
+  required ShellBuilder buildShell,
+  required LibraryPageBuilder buildHome,
+  required LibraryPageBuilder buildExplore,
+  required LibraryPageBuilder buildFavorites,
+  required PlaylistsPageBuilder buildPlaylists,
+  required SearchPageBuilder buildSearch,
+  required Widget Function(AppSessionController) buildSettings,
+  required DetailPageBuilder buildArtist,
+  required DetailPageBuilder buildAlbum,
+  required PlaylistDetailPageBuilder buildPlaylist,
+  Widget Function(Widget) wrapPage = _identityPage,
+}) {
+  final shellNavigatorKey = GlobalKey<NavigatorState>();
+  final shellNavigationObserver = ShellNavigationObserver()
+    ..log = session.coreBridge.log;
+  return GoRouter(
+    initialLocation: AppRoutes.home,
+    refreshListenable: session,
+    redirect: (BuildContext context, GoRouterState state) {
+      final String location = state.uri.path;
+      if (session.isLoading) {
+        return location == '/loading' ? null : '/loading';
+      }
+      if (!session.isAuthenticated || session.userDataController == null) {
+        return location == '/login' ? null : '/login';
+      }
+      if (location == '/loading' || location == '/login') {
+        return AppRoutes.home;
+      }
+      return null;
+    },
+    routes: <RouteBase>[
+      GoRoute(
+        path: '/loading',
+        builder: (BuildContext context, GoRouterState state) =>
+            const Scaffold(body: Center(child: CircularProgressIndicator())),
+      ),
+      GoRoute(
+        path: '/login',
+        builder: (BuildContext context, GoRouterState state) => Scaffold(
+          body: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                  child: LoginScreen(
+                    initialBaseUrl: session.baseUrl,
+                    initialUsername: session.username,
+                    onSubmit: session.login,
                   ),
                 ),
               ),
             ),
           ),
-          ShellRoute(
-            navigatorKey: _shellNavigatorKey,
-            observers: <NavigatorObserver>[
-              _shellNavigationObserver..log = session.coreBridge.log,
-              detailPageRouteObserver,
-            ],
-            builder:
-                (BuildContext context, GoRouterState state, Widget child) =>
-                    AppShell(
-                      session: session,
-                      navigatorKey: _shellNavigatorKey,
-                      navigationObserver: _shellNavigationObserver,
-                      child: child,
-                    ),
-            routes: <RouteBase>[
-              GoRoute(
-                path: AppRoutes.home,
-                builder: (BuildContext context, GoRouterState state) =>
-                    ShellBackScope(
-                      child: HomeScreen(
-                        coreBridge: session.coreBridge,
-                        coreEvents: session.coreEvents,
-                        userDataController: session.userDataController,
-                        onOpenArtist: (Artist artist) =>
-                            context.push(AppRoutes.artist(artist)),
-                        onOpenAlbum: (Album album) =>
-                            context.push(AppRoutes.album(album)),
-                        onOpenPlaylist: (Playlist playlist) =>
-                            context.push(AppRoutes.playlist(playlist)),
-                      ),
-                    ),
+        ),
+      ),
+      ShellRoute(
+        navigatorKey: shellNavigatorKey,
+        observers: <NavigatorObserver>[
+          shellNavigationObserver,
+          detailPageRouteObserver,
+        ],
+        builder: (BuildContext context, GoRouterState state, Widget child) =>
+            buildShell(
+              session: session,
+              navigatorKey: shellNavigatorKey,
+              navigationObserver: shellNavigationObserver,
+              child: child,
+            ),
+        routes: <RouteBase>[
+          GoRoute(
+            path: AppRoutes.home,
+            builder: (BuildContext context, GoRouterState state) => wrapPage(
+              buildHome(
+                coreBridge: session.coreBridge,
+                coreEvents: session.coreEvents,
+                userDataController: session.userDataController!,
+                onOpenArtist: (Artist artist) =>
+                    context.push(AppRoutes.artist(artist)),
+                onOpenAlbum: (Album album) =>
+                    context.push(AppRoutes.album(album)),
+                onOpenPlaylist: (Playlist playlist) =>
+                    context.push(AppRoutes.playlist(playlist)),
               ),
-              GoRoute(
-                path: AppRoutes.explore,
-                builder: (BuildContext context, GoRouterState state) =>
-                    ShellBackScope(
-                      child: ExploreScreen(
-                        coreBridge: session.coreBridge,
-                        coreEvents: session.coreEvents,
-                        userDataController: session.userDataController,
-                        onOpenArtist: (Artist artist) =>
-                            context.push(AppRoutes.artist(artist)),
-                        onOpenAlbum: (Album album) =>
-                            context.push(AppRoutes.album(album)),
-                        onOpenPlaylist: (Playlist playlist) =>
-                            context.push(AppRoutes.playlist(playlist)),
-                      ),
-                    ),
+            ),
+          ),
+          GoRoute(
+            path: AppRoutes.explore,
+            builder: (BuildContext context, GoRouterState state) => wrapPage(
+              buildExplore(
+                coreBridge: session.coreBridge,
+                coreEvents: session.coreEvents,
+                userDataController: session.userDataController!,
+                onOpenArtist: (Artist artist) =>
+                    context.push(AppRoutes.artist(artist)),
+                onOpenAlbum: (Album album) =>
+                    context.push(AppRoutes.album(album)),
+                onOpenPlaylist: (Playlist playlist) =>
+                    context.push(AppRoutes.playlist(playlist)),
               ),
-              GoRoute(
-                path: AppRoutes.favorites,
-                builder: (BuildContext context, GoRouterState state) =>
-                    ShellBackScope(
-                      child: FavoritesScreen(
-                        coreBridge: session.coreBridge,
-                        coreEvents: session.coreEvents,
-                        userDataController: session.userDataController!,
-                        onOpenArtist: (Artist artist) =>
-                            context.push(AppRoutes.artist(artist)),
-                        onOpenAlbum: (Album album) =>
-                            context.push(AppRoutes.album(album)),
-                        onOpenPlaylist: (Playlist playlist) =>
-                            context.push(AppRoutes.playlist(playlist)),
-                      ),
-                    ),
+            ),
+          ),
+          GoRoute(
+            path: AppRoutes.favorites,
+            builder: (BuildContext context, GoRouterState state) => wrapPage(
+              buildFavorites(
+                coreBridge: session.coreBridge,
+                coreEvents: session.coreEvents,
+                userDataController: session.userDataController!,
+                onOpenArtist: (Artist artist) =>
+                    context.push(AppRoutes.artist(artist)),
+                onOpenAlbum: (Album album) =>
+                    context.push(AppRoutes.album(album)),
+                onOpenPlaylist: (Playlist playlist) =>
+                    context.push(AppRoutes.playlist(playlist)),
               ),
-              GoRoute(
-                path: AppRoutes.playlists,
-                builder: (BuildContext context, GoRouterState state) =>
-                    ShellBackScope(
-                      child: PlaylistsPage(
-                        coreBridge: session.coreBridge,
-                        coreEvents: session.coreEvents,
-                        userDataController: session.userDataController!,
-                        onOpenPlaylist: (Playlist playlist) =>
-                            context.push(AppRoutes.playlist(playlist)),
-                      ),
-                    ),
+            ),
+          ),
+          GoRoute(
+            path: AppRoutes.playlists,
+            builder: (BuildContext context, GoRouterState state) => wrapPage(
+              buildPlaylists(
+                coreBridge: session.coreBridge,
+                coreEvents: session.coreEvents,
+                userDataController: session.userDataController!,
+                onOpenPlaylist: (Playlist playlist) =>
+                    context.push(AppRoutes.playlist(playlist)),
               ),
-              GoRoute(
-                path: AppRoutes.search,
-                builder: (BuildContext context, GoRouterState state) =>
-                    ShellBackScope(
-                      child: SearchScreen(
-                        coreBridge: session.coreBridge,
-                        coreEvents: session.coreEvents,
-                        userDataController: session.userDataController,
-                        desktopSearchDriven: !isCompactLayout(context),
-                        desktopSearchQuery:
-                            state.uri.queryParameters['q'] ?? '',
-                        onOpenArtist: (Artist artist) =>
-                            context.push(AppRoutes.artist(artist)),
-                        onOpenAlbum: (Album album) =>
-                            context.push(AppRoutes.album(album)),
-                        onOpenPlaylist: (Playlist playlist) =>
-                            context.push(AppRoutes.playlist(playlist)),
-                      ),
-                    ),
+            ),
+          ),
+          GoRoute(
+            path: AppRoutes.search,
+            builder: (BuildContext context, GoRouterState state) => wrapPage(
+              buildSearch(
+                coreBridge: session.coreBridge,
+                coreEvents: session.coreEvents,
+                userDataController: session.userDataController!,
+                query: state.uri.queryParameters['q'] ?? '',
+                onOpenArtist: (Artist artist) =>
+                    context.push(AppRoutes.artist(artist)),
+                onOpenAlbum: (Album album) =>
+                    context.push(AppRoutes.album(album)),
+                onOpenPlaylist: (Playlist playlist) =>
+                    context.push(AppRoutes.playlist(playlist)),
               ),
-              GoRoute(
-                path: AppRoutes.settings,
-                builder: (BuildContext context, GoRouterState state) =>
-                    ShellBackScope(child: SettingsScreen(session: session)),
+            ),
+          ),
+          GoRoute(
+            path: AppRoutes.settings,
+            builder: (BuildContext context, GoRouterState state) =>
+                wrapPage(buildSettings(session)),
+          ),
+          GoRoute(
+            path: '/artist/:provider/:itemId',
+            parentNavigatorKey: shellNavigatorKey,
+            builder: (BuildContext context, GoRouterState state) => wrapPage(
+              buildArtist(
+                coreBridge: session.coreBridge,
+                coreEvents: session.coreEvents,
+                itemId: state.pathParameters['itemId']!,
+                providerInstanceIdOrDomain: state.pathParameters['provider']!,
+                userDataController: session.userDataController!,
+                onOpenArtist: (Artist artist) =>
+                    context.push(AppRoutes.artist(artist)),
+                onOpenAlbum: (Album album) =>
+                    context.push(AppRoutes.album(album)),
               ),
-              GoRoute(
-                path: '/artist/:provider/:itemId',
-                parentNavigatorKey: _shellNavigatorKey,
-                builder: (BuildContext context, GoRouterState state) =>
-                    ShellBackScope(
-                      child: ArtistDetailPage(
-                        coreBridge: session.coreBridge,
-                        coreEvents: session.coreEvents,
-                        itemId: state.pathParameters['itemId']!,
-                        providerInstanceIdOrDomain:
-                            state.pathParameters['provider']!,
-                        userDataController: session.userDataController,
-                        onOpenArtist: (Artist artist) =>
-                            context.push(AppRoutes.artist(artist)),
-                        onOpenAlbum: (Album album) =>
-                            context.push(AppRoutes.album(album)),
-                      ),
-                    ),
+            ),
+          ),
+          GoRoute(
+            path: '/album/:provider/:itemId',
+            parentNavigatorKey: shellNavigatorKey,
+            builder: (BuildContext context, GoRouterState state) => wrapPage(
+              buildAlbum(
+                coreBridge: session.coreBridge,
+                coreEvents: session.coreEvents,
+                itemId: state.pathParameters['itemId']!,
+                providerInstanceIdOrDomain: state.pathParameters['provider']!,
+                userDataController: session.userDataController!,
+                onOpenArtist: (Artist artist) =>
+                    context.push(AppRoutes.artist(artist)),
+                onOpenAlbum: (Album album) =>
+                    context.push(AppRoutes.album(album)),
               ),
-              GoRoute(
-                path: '/album/:provider/:itemId',
-                parentNavigatorKey: _shellNavigatorKey,
-                builder: (BuildContext context, GoRouterState state) =>
-                    ShellBackScope(
-                      child: AlbumDetailPage(
-                        coreBridge: session.coreBridge,
-                        coreEvents: session.coreEvents,
-                        itemId: state.pathParameters['itemId']!,
-                        providerInstanceIdOrDomain:
-                            state.pathParameters['provider']!,
-                        userDataController: session.userDataController,
-                        onOpenArtist: (Artist artist) =>
-                            context.push(AppRoutes.artist(artist)),
-                        onOpenAlbum: (Album album) =>
-                            context.push(AppRoutes.album(album)),
-                      ),
-                    ),
+            ),
+          ),
+          GoRoute(
+            path: '/playlist/:provider/:itemId',
+            parentNavigatorKey: shellNavigatorKey,
+            builder: (BuildContext context, GoRouterState state) => wrapPage(
+              buildPlaylist(
+                coreBridge: session.coreBridge,
+                coreEvents: session.coreEvents,
+                itemId: state.pathParameters['itemId']!,
+                providerInstanceIdOrDomain: state.pathParameters['provider']!,
+                userDataController: session.userDataController!,
+                onOpenArtist: (Artist artist) =>
+                    context.push(AppRoutes.artist(artist)),
+                onOpenAlbum: (Album album) =>
+                    context.push(AppRoutes.album(album)),
+                onPlaylistDeleted: context.pop,
               ),
-              GoRoute(
-                path: '/playlist/:provider/:itemId',
-                parentNavigatorKey: _shellNavigatorKey,
-                builder: (BuildContext context, GoRouterState state) =>
-                    ShellBackScope(
-                      child: PlaylistDetailPage(
-                        coreBridge: session.coreBridge,
-                        coreEvents: session.coreEvents,
-                        itemId: state.pathParameters['itemId']!,
-                        providerInstanceIdOrDomain:
-                            state.pathParameters['provider']!,
-                        userDataController: session.userDataController,
-                        onOpenArtist: (Artist artist) =>
-                            context.push(AppRoutes.artist(artist)),
-                        onOpenAlbum: (Album album) =>
-                            context.push(AppRoutes.album(album)),
-                        onPlaylistDeleted: context.pop,
-                      ),
-                    ),
-              ),
-            ],
+            ),
           ),
         ],
-      );
-
-  final AppSessionController session;
-  final GoRouter router;
+      ),
+    ],
+  );
 }
+
+Widget _identityPage(Widget page) => page;

@@ -1,3 +1,5 @@
+import '../shared/widgets/media_section_header.dart';
+import '../shared/widgets/detail_provider_switcher_desktop.dart';
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -8,13 +10,13 @@ import '../core/core_bridge.dart';
 import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
+import '../shared/context_menu/context_menu_desktop.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_row_section_desktop.dart';
 import '../shared/widgets/media_table_section_desktop.dart';
 import '../shared/widgets/media_image.dart';
 import 'artist_detail_controller.dart';
 import 'artist_detail_section.dart';
-import '../shared/widgets/detail_provider_switcher.dart';
 import '../shared/detail_page_lifecycle.dart';
 
 /// Desktop artist detail page: header with cover/name/actions, description and
@@ -287,7 +289,7 @@ class _ArtistDetailPageDesktopState extends State<ArtistDetailPageDesktop>
   }
 
   Future<void> _showItemMenu(MediaItem item, {BuildContext? anchorContext}) {
-    return const AppContextMenuController().showContextMenu(
+    return const DesktopContextMenuPresenter().showContextMenu(
       context: context,
       anchorContext: anchorContext,
       actions: _buildItemMenuActions(item),
@@ -299,7 +301,7 @@ class _ArtistDetailPageDesktopState extends State<ArtistDetailPageDesktop>
     Offset globalPosition, [
     List<Track> selectedTracks = const <Track>[],
   ]) {
-    return const AppContextMenuController().showContextMenu(
+    return const DesktopContextMenuPresenter().showContextMenu(
       context: context,
       globalPosition: globalPosition,
       actions: _buildItemMenuActions(item, selectedTracks),
@@ -307,7 +309,7 @@ class _ArtistDetailPageDesktopState extends State<ArtistDetailPageDesktop>
   }
 
   Future<void> _showHeaderMenu(Artist artist, {BuildContext? anchorContext}) {
-    return const AppContextMenuController().showContextMenu(
+    return const DesktopContextMenuPresenter().showContextMenu(
       context: context,
       anchorContext: anchorContext,
       actions: _buildHeaderMenuActions(artist),
@@ -554,7 +556,7 @@ class _ArtistDetailPageDesktopState extends State<ArtistDetailPageDesktop>
                                 if (artist != null) ...<Widget>[
                                   const SizedBox(width: 8),
                                   Flexible(
-                                    child: DetailProviderSwitcher(
+                                    child: DetailProviderSwitcherDesktop(
                                       selection: _controller.sectionProvider,
                                       item: artist,
                                       isLoading:

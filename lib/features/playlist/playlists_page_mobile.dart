@@ -6,6 +6,7 @@ import '../core/core_bridge.dart';
 import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
+import '../shared/context_menu/context_menu_mobile.dart';
 import '../shared/selection/selection_controller.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_table_section_mobile.dart';
@@ -123,7 +124,7 @@ class _PlaylistsPageMobileState extends State<PlaylistsPageMobile> {
   }
 
   Future<void> _showSelectionMenu(List<Playlist> playlists) {
-    return const AppContextMenuController().showContextMenu(
+    return const MobileContextMenuPresenter().showContextMenu(
       context: context,
       actions: _buildMenuActions(playlists),
     );

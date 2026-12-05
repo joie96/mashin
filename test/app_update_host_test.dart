@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:mashin/app/updates/app_update_dialog.dart';
 import 'package:mashin/app/updates/app_update_service.dart';
+import 'package:mashin/app/updates/update_channel.dart';
 import 'package:pub_semver/pub_semver.dart';
 
 class _UpdateService extends Fake implements AppUpdateService {
@@ -46,13 +50,54 @@ Widget _app({
 AppUpdate _update() => AppUpdate(
   version: Version.parse('0.0.2-beta.5'),
   notes: 'Release notes',
-  fileName: 'Mashin-0.0.2-beta.5-android-arm64.apk',
+  fileName: 'Mashin-0.0.2-beta.5-mobile-android-arm64.apk',
   downloadUrl: Uri.https('github.com', '/installer.apk'),
   checksumUrl: Uri.https('github.com', '/installer.apk.sha256'),
   size: 100,
 );
 
 void main() {
+  test('selects the installer for the requested release target', () async {
+    const installers = {
+      UpdateTarget.androidArm64: 'Mashin-1.1.0-mobile-android-arm64.apk',
+      UpdateTarget.windowsX64: 'Mashin-1.1.0-desktop-windows-x64.msi',
+      UpdateTarget.windowsArm64: 'Mashin-1.1.0-desktop-windows-arm64.msi',
+    };
+    const otherPackages = [
+      'Mashin-1.1.0-tv-android-arm64.apk',
+      'Mashin-1.1.0-desktop-windows-x64-portable.zip',
+      'Mashin-1.1.0-desktop-windows-arm64-portable.zip',
+    ];
+    final release = jsonEncode([
+      {
+        'tag_name': 'v1.1.0',
+        'assets': [
+          for (final package in [...otherPackages, ...installers.values])
+            for (final name in [package, '$package.sha256'])
+              {
+                'name': name,
+                'browser_download_url':
+                    'https://github.com/joie96/mashin/releases/download/v1.1.0/$name',
+                'size': 100,
+              },
+        ],
+      },
+    ]);
+    final service = AppUpdateService(
+      createClient: () => MockClient((_) async => http.Response(release, 200)),
+    );
+
+    for (final installer in installers.entries) {
+      final update = await service.findUpdate(
+        currentVersion: Version(1, 0, 0),
+        target: installer.key,
+        channel: UpdateChannel.stable,
+      );
+      expect(update?.fileName, installer.value);
+      expect(update?.checksumUrl.pathSegments.last, '${installer.value}.sha256');
+    }
+  });
+
   testWidgets('waits for startup readiness and checks only once', (
     tester,
   ) async {

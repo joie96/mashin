@@ -1,9 +1,11 @@
+import 'media_item_provider_icon.dart';
+import 'media_section_header.dart';
+import 'media_playback.dart';
 import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'detail_provider_switcher.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../../core/core_bridge.dart';

@@ -1,3 +1,4 @@
+import '../shared/widgets/detail_provider_switcher_mobile.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -7,13 +8,13 @@ import '../core/core_bridge.dart';
 import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
+import '../shared/context_menu/context_menu_mobile.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_row_section_mobile.dart';
 import '../shared/widgets/media_table_section_mobile.dart';
 import '../shared/widgets/media_image.dart';
 import 'artist_detail_controller.dart';
 import 'artist_detail_section.dart';
-import '../shared/widgets/detail_provider_switcher.dart';
 import '../shared/widgets/detail_title_mobile.dart';
 import '../shared/detail_page_lifecycle.dart';
 
@@ -199,7 +200,7 @@ class _ArtistDetailPageMobileState extends State<ArtistDetailPageMobile>
           label: allFavorite
               ? 'Aus Favoriten entfernen'
               : 'Zu Favoriten hinzufügen',
-            clearsSelectionOnSuccess: allFavorite,
+          clearsSelectionOnSuccess: allFavorite,
           icon: allFavorite
               ? Icons.favorite_outlined
               : Icons.favorite_border_outlined,
@@ -268,21 +269,21 @@ class _ArtistDetailPageMobileState extends State<ArtistDetailPageMobile>
   }
 
   Future<void> _showItemMenu(MediaItem item) {
-    return const AppContextMenuController().showContextMenu(
+    return const MobileContextMenuPresenter().showContextMenu(
       context: context,
       actions: _buildItemMenuActions(item),
     );
   }
 
   Future<void> _showSelectionMenu(List<MediaItem> items) {
-    return const AppContextMenuController().showContextMenu(
+    return const MobileContextMenuPresenter().showContextMenu(
       context: context,
       actions: _buildItemMenuActions(items.first, items),
     );
   }
 
   Future<void> _showHeaderMenu(Artist artist) {
-    return const AppContextMenuController().showContextMenu(
+    return const MobileContextMenuPresenter().showContextMenu(
       context: context,
       actions: _buildHeaderMenuActions(artist),
     );
@@ -494,7 +495,7 @@ class _ArtistDetailPageMobileState extends State<ArtistDetailPageMobile>
           title: _controller.artistName,
           providerSwitcher: artist == null
               ? null
-              : DetailProviderSwitcher(
+              : DetailProviderSwitcherMobile(
                   selection: _controller.sectionProvider,
                   item: artist,
                   isLoading: _controller.isSelectingProvider,

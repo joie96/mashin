@@ -47,6 +47,15 @@ android {
         versionName = flutter.versionName
     }
 
+    flavorDimensions += "ui"
+    productFlavors {
+        create("mobile") { dimension = "ui" }
+        create("tv") {
+            dimension = "ui"
+            applicationIdSuffix = ".tv"
+        }
+    }
+
     signingConfigs {
         create("release") {
             if (hasReleaseSigning) {
@@ -67,9 +76,9 @@ android {
 }
 
 dependencies {
-    implementation("androidx.media3:media3-common:1.11.1")
-    implementation("androidx.media3:media3-session:1.11.1")
-    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    add("mobileImplementation", "androidx.media3:media3-common:1.11.1")
+    add("mobileImplementation", "androidx.media3:media3-session:1.11.1")
+    add("mobileImplementation", "androidx.security:security-crypto:1.1.0-alpha06")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16.1")
 }
@@ -96,8 +105,24 @@ val validateReleaseSigning = tasks.register("validateReleaseSigning") {
 }
 
 tasks.configureEach {
-    if (name == "preReleaseBuild") {
+    if (name == "preMobileReleaseBuild" || name == "preTvReleaseBuild") {
         dependsOn(validateReleaseSigning)
+    }
+    val uiTarget = when {
+        name.startsWith("compileFlutterBuildMobile") -> "mobile"
+        name.startsWith("compileFlutterBuildTv") -> "tv"
+        else -> null
+    }
+    if (uiTarget != null) {
+        val entrypoint = providers.gradleProperty("target")
+        val projectDirectory = rootProject.projectDir.parentFile
+        doFirst {
+            val expected = projectDirectory.resolve("lib/main_$uiTarget.dart").canonicalFile
+            val actual = entrypoint.orNull?.let { projectDirectory.resolve(it).canonicalFile }
+            check(actual == expected) {
+                "Build $uiTarget with --flavor $uiTarget --target lib/main_$uiTarget.dart."
+            }
+        }
     }
     // Resource-backed host tests consume the Flutter asset-copy task's output.
     if (name.startsWith("package") && name.endsWith("UnitTestForUnitTest")) {

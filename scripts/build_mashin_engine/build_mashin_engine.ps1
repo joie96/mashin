@@ -84,12 +84,13 @@ function Build-WindowsEngine([string]$target) {
 
 function Build-AndroidEngine {
     if ($Action -eq 'Test') { throw 'Run Rust unit tests on a Windows host target, not through cargo ndk.' }
-    $cargoArguments = @('ndk', '-t', 'arm64-v8a', '-P', '26', '-o', (Join-Path $workspaceRoot 'android/app/src/main/jniLibs'), 'build')
+    $jniDirectory = Join-Path $workspaceRoot 'android/app/src/mobile/jniLibs'
+    $cargoArguments = @('ndk', '-t', 'arm64-v8a', '-P', '26', '-o', $jniDirectory, 'build')
     if ($isRelease) {
         $cargoArguments += '--release'
     }
     $ffmpegRoot = Invoke-EngineCargo 'aarch64-linux-android' $cargoArguments
-    $destinationDirectory = Join-Path $workspaceRoot 'android/app/src/main/jniLibs/arm64-v8a'
+    $destinationDirectory = Join-Path $jniDirectory 'arm64-v8a'
     $configuration = Get-Content (Join-Path $ffmpegDirectory 'ffmpeg.json') -Raw | ConvertFrom-Json
     foreach ($name in $configuration.libraries) {
         Copy-Item (Join-Path $ffmpegRoot "lib/lib$name.so") $destinationDirectory -Force

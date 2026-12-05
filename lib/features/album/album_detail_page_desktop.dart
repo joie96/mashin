@@ -1,3 +1,5 @@
+import '../shared/widgets/media_section_header.dart';
+import '../shared/widgets/detail_provider_switcher_desktop.dart';
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -8,13 +10,13 @@ import '../core/core_bridge.dart';
 import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
+import '../shared/context_menu/context_menu_desktop.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_link_text.dart';
 import '../shared/widgets/media_row_section_desktop.dart';
 import '../shared/widgets/media_table_section_desktop.dart';
 import '../shared/widgets/media_image.dart';
 import 'album_detail_controller.dart';
-import '../shared/widgets/detail_provider_switcher.dart';
 import '../shared/detail_page_lifecycle.dart';
 
 class AlbumDetailPageDesktop extends StatefulWidget {
@@ -272,7 +274,7 @@ class _AlbumDetailPageDesktopState extends State<AlbumDetailPageDesktop>
   }
 
   Future<void> _showItemMenu(MediaItem item, {BuildContext? anchorContext}) {
-    return const AppContextMenuController().showContextMenu(
+    return const DesktopContextMenuPresenter().showContextMenu(
       context: context,
       anchorContext: anchorContext,
       actions: _buildItemMenuActions(item),
@@ -284,7 +286,7 @@ class _AlbumDetailPageDesktopState extends State<AlbumDetailPageDesktop>
     Offset position, [
     List<Track> selectedTracks = const <Track>[],
   ]) {
-    return const AppContextMenuController().showContextMenu(
+    return const DesktopContextMenuPresenter().showContextMenu(
       context: context,
       globalPosition: position,
       actions: _buildItemMenuActions(item, selectedTracks),
@@ -494,7 +496,7 @@ class _AlbumDetailPageDesktopState extends State<AlbumDetailPageDesktop>
                           ),
                           const SizedBox(width: 8),
                           Flexible(
-                            child: DetailProviderSwitcher(
+                            child: DetailProviderSwitcherDesktop(
                               selection: _controller.sectionProvider,
                               item: album,
                               isLoading:
@@ -567,7 +569,7 @@ class _AlbumDetailPageDesktopState extends State<AlbumDetailPageDesktop>
                               onTap: album == null
                                   ? null
                                   : () => unawaited(
-                                      const AppContextMenuController()
+                                      const DesktopContextMenuPresenter()
                                           .showContextMenu(
                                             context: context,
                                             anchorContext: _headerMenuAnchorKey

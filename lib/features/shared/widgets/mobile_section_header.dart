@@ -1,8 +1,7 @@
+import 'media_section_header.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-
-import 'media_table_section_desktop.dart';
 
 class MobileSectionHeader extends StatelessWidget {
   static const double _separatorGap = 16;

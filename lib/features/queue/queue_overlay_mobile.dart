@@ -5,6 +5,7 @@ import '../core/core_bridge.dart';
 import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
+import '../shared/context_menu/context_menu_mobile.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_table_section_mobile.dart';
 
@@ -258,7 +259,7 @@ class _QueueOverlayMobileState extends State<QueueOverlayMobile> {
           label: areAllFavorites
               ? 'Aus Favoriten entfernen'
               : 'Zu Favoriten hinzufügen',
-            clearsSelectionOnSuccess: areAllFavorites,
+          clearsSelectionOnSuccess: areAllFavorites,
           icon: areAllFavorites
               ? Icons.favorite_outlined
               : Icons.favorite_border_outlined,
@@ -269,7 +270,7 @@ class _QueueOverlayMobileState extends State<QueueOverlayMobile> {
   }
 
   Future<void> _showSelectionMenu(List<QueueItem> items) {
-    return const AppContextMenuController().showContextMenu(
+    return const MobileContextMenuPresenter().showContextMenu(
       context: context,
       actions: _buildMenuActions(items),
     );

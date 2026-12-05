@@ -7,6 +7,8 @@ import 'package:mashin/app/theme/app_theme.dart';
 import 'package:mashin/features/core/core_bridge.dart';
 import 'package:mashin/features/core/core_models.dart';
 import 'package:mashin/features/settings/settings_screen.dart';
+import 'package:mashin/features/settings/settings_screen_desktop.dart';
+import 'package:mashin/features/settings/settings_screen_mobile.dart';
 
 class _StartupBridge extends Fake implements MashinCoreBridge {
   final settings = Completer<SessionSettings>();
@@ -88,6 +90,7 @@ Widget _app(Widget child) => MaterialApp(
 );
 
 Widget _settings(_CacheBridge bridge) => SettingsEditor(
+  buildPresentation: SettingsScreenMobile.fromPresentation,
   coreBridge: bridge,
   musicAssistantUrl: 'https://music.example',
   settings: const SessionSettingsUpdate(
@@ -148,6 +151,9 @@ void main() {
         await tester.pumpWidget(
           _app(
             SettingsEditor(
+              buildPresentation: width == 1200
+                  ? SettingsScreenDesktop.fromPresentation
+                  : SettingsScreenMobile.fromPresentation,
               coreBridge: _CacheBridge(),
               musicAssistantUrl: 'https://music.example',
               settings: const SessionSettingsUpdate(
@@ -320,6 +326,9 @@ void main() {
       await tester.pumpWidget(
         _app(
           SettingsEditor(
+            buildPresentation: width == 1200
+                ? SettingsScreenDesktop.fromPresentation
+                : SettingsScreenMobile.fromPresentation,
             coreBridge: _CacheBridge(),
             musicAssistantUrl: 'https://music.example',
             settings: const SessionSettingsUpdate(
@@ -425,6 +434,9 @@ void main() {
       await tester.pumpWidget(
         _app(
           SettingsEditor(
+            buildPresentation: width == 1200
+                ? SettingsScreenDesktop.fromPresentation
+                : SettingsScreenMobile.fromPresentation,
             coreBridge: bridge,
             musicAssistantUrl: 'https://music.example',
             settings: const SessionSettingsUpdate(

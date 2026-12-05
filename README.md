@@ -21,7 +21,9 @@ select your Music Assistant user. No Last.fm login or ListenBrainz scrobbler is
 required. Personal recommendations appear on Home; charts, genre discovery,
 artist radios, moods and decades appear on Explore.
 
-Supported targets: Windows x64/ARM64 and Android ARM64.
+Release targets: Windows Desktop (x64/ARM64), Android Mobile (ARM64), and
+Android TV (ARM64). The TV app currently runs offline; see
+[UI targets](scripts/README.md#ui-targets).
 
 ## Android Auto
 

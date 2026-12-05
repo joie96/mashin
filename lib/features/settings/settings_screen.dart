@@ -2,21 +2,39 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../app/layout/layout_utils.dart';
 import '../../app/session/app_session_controller.dart';
 import '../core/core_bridge.dart';
 import '../core/core_models.dart';
 import 'accent_color_settings.dart';
-import 'settings_screen_desktop.dart';
-import 'settings_screen_mobile.dart';
+
+typedef SettingsPresentation = ({
+  Widget accentColorContent,
+  Widget cacheContent,
+  String musicAssistantUrl,
+  VoidCallback? onLogout,
+  ThemePreference themePreference,
+  LogLevelPreference logLevel,
+  ValueChanged<ThemePreference> onThemeChanged,
+  ValueChanged<LogLevelPreference> onLogLevelChanged,
+  bool shouldShowMultiDeviceButton,
+  ValueChanged<bool> onMultiDeviceButtonVisibilityChanged,
+});
+
+typedef SettingsPresentationBuilder = Widget Function(SettingsPresentation);
 
 class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key, required this.session});
+  const SettingsScreen({
+    super.key,
+    required this.session,
+    required this.buildPresentation,
+  });
 
   final AppSessionController session;
+  final SettingsPresentationBuilder buildPresentation;
 
   @override
   Widget build(BuildContext context) => SettingsEditor(
+    buildPresentation: buildPresentation,
     coreBridge: session.coreBridge,
     musicAssistantUrl: session.baseUrl,
     settings: SessionSettingsUpdate(
@@ -33,6 +51,7 @@ class SettingsScreen extends StatelessWidget {
 class SettingsEditor extends StatefulWidget {
   const SettingsEditor({
     super.key,
+    required this.buildPresentation,
     required this.coreBridge,
     required this.musicAssistantUrl,
     required this.settings,
@@ -40,6 +59,7 @@ class SettingsEditor extends StatefulWidget {
     required this.onLogout,
   });
 
+  final SettingsPresentationBuilder buildPresentation;
   final MashinCoreBridgeApi coreBridge;
   final String musicAssistantUrl;
   final SessionSettingsUpdate settings;
@@ -185,7 +205,7 @@ class _SettingsEditorState extends State<SettingsEditor> {
     context,
   ).showSnackBar(SnackBar(content: Text(message)));
 
-  // Responsive presentation with shared settings across tabs and layouts.
+  // Presentation shares the same settings and persistence across build targets.
   @override
   Widget build(BuildContext context) {
     final accentColorContent = AccentColorSettings(
@@ -193,33 +213,18 @@ class _SettingsEditorState extends State<SettingsEditor> {
       onChanged: (value) =>
           setState(() => _saveSettings(_settings.copyWith(accentColor: value))),
     );
-    final screen = isCompactLayout(context)
-        ? SettingsScreenMobile(
-            accentColorContent: accentColorContent,
-            cacheContent: _buildCacheContent(),
-            musicAssistantUrl: widget.musicAssistantUrl,
-            onLogout: _isLoggingOut ? null : _logout,
-            themePreference: _settings.themePreference,
-            logLevel: _settings.logLevel,
-            onThemeChanged: _saveTheme,
-            onLogLevelChanged: _saveLogLevel,
-            shouldShowMultiDeviceButton: _settings.shouldShowMultiDeviceButton,
-            onMultiDeviceButtonVisibilityChanged:
-                _saveMultiDeviceButtonVisibility,
-          )
-        : SettingsScreenDesktop(
-            accentColorContent: accentColorContent,
-            cacheContent: _buildCacheContent(),
-            musicAssistantUrl: widget.musicAssistantUrl,
-            themePreference: _settings.themePreference,
-            logLevel: _settings.logLevel,
-            onThemeChanged: _saveTheme,
-            onLogLevelChanged: _saveLogLevel,
-            shouldShowMultiDeviceButton: _settings.shouldShowMultiDeviceButton,
-            onMultiDeviceButtonVisibilityChanged:
-                _saveMultiDeviceButtonVisibility,
-          );
-    return screen;
+    return widget.buildPresentation((
+      accentColorContent: accentColorContent,
+      cacheContent: _buildCacheContent(),
+      musicAssistantUrl: widget.musicAssistantUrl,
+      onLogout: _isLoggingOut ? null : _logout,
+      themePreference: _settings.themePreference,
+      logLevel: _settings.logLevel,
+      onThemeChanged: _saveTheme,
+      onLogLevelChanged: _saveLogLevel,
+      shouldShowMultiDeviceButton: _settings.shouldShowMultiDeviceButton,
+      onMultiDeviceButtonVisibilityChanged: _saveMultiDeviceButtonVisibility,
+    ));
   }
 
   // Cache rows inherit the section spacing and indentation of each layout.

@@ -104,7 +104,7 @@ try {
 } finally {
     $hash.Dispose()
 }
-$output = Join-Path $OutputDirectory "Mashin-$($metadata.Version)-windows-$Architecture.msi"
+$output = Join-Path $OutputDirectory "Mashin-$($metadata.Version)-desktop-windows-$Architecture.msi"
 $arguments = @('build', (Join-Path $PSScriptRoot 'Mashin.wxs'), $payloadSource,
     '-arch', $Architecture, '-culture', 'de-DE', '-ext', 'WixToolset.UI.wixext/5.0.2',
     '-loc', (Join-Path $PSScriptRoot 'Mashin.de-DE.wxl'),
@@ -121,7 +121,7 @@ try {
 } finally { Pop-Location }
 Write-Host "Created $output"
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-$portableOutput = Join-Path $OutputDirectory "Mashin-$($metadata.Version)-windows-$Architecture-portable.zip"
+$portableOutput = Join-Path $OutputDirectory "Mashin-$($metadata.Version)-desktop-windows-$Architecture-portable.zip"
 $archiveStream = [IO.File]::Open($portableOutput, [IO.FileMode]::Create)
 try {
     $archive = [IO.Compression.ZipArchive]::new($archiveStream, [IO.Compression.ZipArchiveMode]::Create, $true)

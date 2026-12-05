@@ -2,26 +2,34 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Debug (Android)",
+      "name": "Debug (Android Mobile)",
       "type": "dart",
       "request": "launch",
-      "program": "lib/main.dart",
-      "toolArgs": ["--dart-define=MASHIN_LOG_LEVEL=debug"],
+      "program": "lib/main_mobile.dart",
+      "toolArgs": ["--flavor", "mobile", "--dart-define=MASHIN_LOG_LEVEL=debug"],
       "preLaunchTask": "Rust Mashin Engine: Android arm64 Debug"
     },
     {
-      "name": "Debug (Android, Trace)",
+      "name": "Debug (Android Mobile, Trace)",
       "type": "dart",
       "request": "launch",
-      "program": "lib/main.dart",
-      "toolArgs": ["--dart-define=MASHIN_LOG_LEVEL=trace"],
+      "program": "lib/main_mobile.dart",
+      "toolArgs": ["--flavor", "mobile", "--dart-define=MASHIN_LOG_LEVEL=trace"],
       "preLaunchTask": "Rust Mashin Engine: Android arm64 Debug"
+    },
+    {
+      "name": "Debug (Android TV)",
+      "type": "dart",
+      "request": "launch",
+      "program": "lib/main_tv.dart",
+      "toolArgs": ["--flavor", "tv"]
     },
     {
       "name": "Debug (Windows x64)",
       "type": "dart",
       "request": "launch",
-      "program": "lib/main.dart",
+      "program": "lib/main_desktop.dart",
+      "deviceId": "windows",
       "toolArgs": ["--dart-define=MASHIN_LOG_LEVEL=debug"],
       "preLaunchTask": "Rust Mashin Engine: Windows x64 Debug"
     },
@@ -29,7 +37,8 @@
       "name": "Debug (Windows x64, Trace)",
       "type": "dart",
       "request": "launch",
-      "program": "lib/main.dart",
+      "program": "lib/main_desktop.dart",
+      "deviceId": "windows",
       "toolArgs": ["--dart-define=MASHIN_LOG_LEVEL=trace"],
       "preLaunchTask": "Rust Mashin Engine: Windows x64 Debug"
     },
@@ -37,7 +46,8 @@
       "name": "Debug (Windows arm64)",
       "type": "dart",
       "request": "launch",
-      "program": "lib/main.dart",
+      "program": "lib/main_desktop.dart",
+      "deviceId": "windows",
       "toolArgs": ["--dart-define=MASHIN_LOG_LEVEL=debug"],
       "preLaunchTask": "Rust Mashin Engine: Windows arm64 Debug"
     },
@@ -45,7 +55,8 @@
       "name": "Debug (Windows arm64, Trace)",
       "type": "dart",
       "request": "launch",
-      "program": "lib/main.dart",
+      "program": "lib/main_desktop.dart",
+      "deviceId": "windows",
       "toolArgs": ["--dart-define=MASHIN_LOG_LEVEL=trace"],
       "preLaunchTask": "Rust Mashin Engine: Windows arm64 Debug"
     }

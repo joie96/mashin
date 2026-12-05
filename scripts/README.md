@@ -25,17 +25,44 @@ as FFmpeg sources and Flutter artifacts are downloaded and cached as needed.
 
 ## Build
 
+### UI targets
+
+Each app is built from a separate Dart entrypoint. Window dimensions adapt the
+layout within the selected UI; they never choose a different UI target.
+
+| Target | Development command |
+| --- | --- |
+| Windows desktop | `flutter run -d windows --target lib/main_desktop.dart` |
+| Android mobile | `flutter run --flavor mobile --target lib/main_mobile.dart` |
+| Android TV | `flutter run --flavor tv --target lib/main_tv.dart` |
+
+The equivalent debug configurations are available in VS Code. Select an Android
+TV device or emulator for TV. The TV app currently runs offline, with D-pad focus and two
+placeholder views. It installs beside mobile as `com.joie96.mashin.tv` and does
+not contain the Android mobile playback host or native engine libraries.
+The TV debug manifest also exposes a standard launcher for `flutter run`;
+the release launcher is Leanback-only.
+For a standalone TV test APK, use `flutter build apk --debug --flavor tv --target lib/main_tv.dart`.
+Run Android host unit tests with `./android/gradlew.bat -p android -Ptarget=lib/main_mobile.dart :app:testMobileDebugUnitTest`.
+
+Keep the entrypoint's transitive imports free of other UI targets; the
+[UI target test](../test/ui_build_targets_test.dart) checks this. Future
+target-specific assets must be scoped separately from shared Flutter assets.
+
+### Release builds
+
 Run from the repository root, selecting one or more platforms:
 
 ```powershell
 ./scripts/build_release.ps1 -Platforms windows-arm64
 ./scripts/build_release.ps1 -Platforms windows-x64,android-arm64
 ./scripts/build_release.ps1 -Platforms windows-x64,windows-arm64,android-arm64
-./scripts/build_release.ps1 -Platforms windows-x64,windows-arm64,android-arm64 -Publish
+./scripts/build_release.ps1 -Platforms android-tv-arm64
+./scripts/build_release.ps1 -Platforms windows-x64,windows-arm64,android-arm64,android-tv-arm64 -Publish
 ```
 
 Equivalent VS Code tasks: `Build Release: <platform>`, `Build Release: All Platforms`
-and `Build Release & Publish: All Platforms`.
+and `Build Release & Publish: All Platforms`. Both all-platform tasks include TV.
 
 Android signing uses `$HOME/.keys/mashin-release.jks`, alias `mashin`. Passwords
 are prompted securely; an empty key password reuses the keystore password.
@@ -45,9 +72,19 @@ Outputs: `build/releases/v<VERSION>/<PLATFORM>/`, containing Windows MSI/portabl
 ZIP or Android APK, SHA-256 checksums and JSON metadata. Builds run sequentially
 and stop on failure. Do not run builds concurrently in one checkout.
 
+| Target | Package names |
+| --- | --- |
+| Windows Desktop | `Mashin-<VERSION>-desktop-windows-<ARCH>.msi`, `Mashin-<VERSION>-desktop-windows-<ARCH>-portable.zip` |
+| Android Mobile | `Mashin-<VERSION>-mobile-android-arm64.apk` |
+| Android TV | `Mashin-<VERSION>-tv-android-arm64.apk` |
+
+Install the first release with these names manually when upgrading from a
+version that searches for the old filenames. Later updates use the new names.
+
 ## Publish
 
-`-Publish` requires all three platforms, GitHub CLI
+`-Publish` requires all four targets (`windows-x64`, `windows-arm64`,
+`android-arm64`, `android-tv-arm64`), GitHub CLI
 authentication (`gh auth login`) and Git push access. Existing releases/drafts and
 conflicting tags are rejected. The script tags the source commit, builds, pushes
 the tag and uploads packages/checksums to a draft before publishing. JSON metadata
