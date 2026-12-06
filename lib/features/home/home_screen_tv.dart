@@ -60,7 +60,10 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
       ) {
         final tiles = items.map(tile).toList();
         return (
-          section: buildShelf(title: title, items: tiles),
+          section: KeyedSubtree(
+            key: ValueKey(title),
+            child: buildShelf(title: title, items: tiles),
+          ),
           openingSlide: items.firstOrNull is Track
               ? MediaSlideSectionTv(title: title, items: tiles)
               : null,

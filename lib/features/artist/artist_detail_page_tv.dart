@@ -127,7 +127,10 @@ class _ArtistDetailPageTvState extends State<ArtistDetailPageTv>
                 ),
               ),
             ])
-              Padding(padding: const EdgeInsets.only(left: 16), child: section),
+              if (section is TvSliverSection)
+                section
+              else
+                Padding(padding: const EdgeInsets.only(left: 16), child: section),
           ],
         );
       },

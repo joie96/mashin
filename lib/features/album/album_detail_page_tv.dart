@@ -139,7 +139,10 @@ class _AlbumDetailPageTvState extends State<AlbumDetailPageTv>
                   maxDetailLines: 0,
                 ),
             ])
-              Padding(padding: const EdgeInsets.only(left: 16), child: section),
+              if (section is TvSliverSection)
+                section
+              else
+                Padding(padding: const EdgeInsets.only(left: 16), child: section),
           ],
         );
       },

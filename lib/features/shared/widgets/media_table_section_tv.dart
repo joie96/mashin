@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/core_models.dart';
@@ -7,7 +8,7 @@ import 'media_formatting.dart';
 import 'media_playback.dart';
 import 'media_section_tv.dart';
 
-class MediaTableSectionTv extends StatelessWidget {
+class MediaTableSectionTv extends TvSliverSection {
   const MediaTableSectionTv({
     super.key,
     required this.title,
@@ -22,26 +23,49 @@ class MediaTableSectionTv extends StatelessWidget {
   final TvSelectionActions? buildAdditionalSelectionActions;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    spacing: 8,
-    children: [
-      Text(title, style: Theme.of(context).textTheme.titleLarge),
-      if (items.isEmpty)
-        const Text('Keine Einträge verfügbar')
-      else
-        Focus(
-          canRequestFocus: false,
-          onKeyEvent: _moveBetweenRows,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final (index, track) in items.indexed)
-                _buildTrackRow(track, index),
-            ],
+  State<MediaTableSectionTv> createState() => _MediaTableSectionTvState();
+}
+
+class _MediaTableSectionTvState extends State<MediaTableSectionTv> {
+  static const _rowExtent = 56.0;
+  final _rowFocus = <int, _TrackRowFocusNode>{};
+  int? _pendingRow;
+
+  @override
+  void dispose() {
+    for (final node in _rowFocus.values) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus: false,
+    includeSemantics: false,
+    onKeyEvent: _moveBetweenRows,
+    child: SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              widget.title,
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
           ),
         ),
-    ],
+        if (widget.items.isEmpty)
+          const SliverToBoxAdapter(child: Text('Keine Einträge verfügbar'))
+        else
+          SliverFixedExtentList.builder(
+            itemExtent: _rowExtent,
+            itemCount: widget.items.length,
+            itemBuilder: (_, index) =>
+                _buildTrackRow(widget.items[index], index),
+          ),
+      ],
+    ),
   );
 
   // At table boundaries the page handles the jump to the adjacent section.
@@ -58,14 +82,42 @@ class MediaTableSectionTv extends StatelessWidget {
       _ => 0,
     };
     if (direction == 0) return KeyEventResult.ignored;
-    final rows = table.traversalDescendants.toList()
-      ..sort((first, second) => first.rect.top.compareTo(second.rect.top));
-    final current = rows.indexWhere((row) => row.hasPrimaryFocus);
-    final target = current + direction;
-    if (current < 0 || target < 0 || target >= rows.length) {
+    final current = FocusManager.instance.primaryFocus;
+    if (current is! _TrackRowFocusNode) return KeyEventResult.ignored;
+    final target = current.index + direction;
+    if (target < 0 || target >= widget.items.length) {
       return KeyEventResult.ignored;
     }
-    final row = rows[target];
+    if (_pendingRow == target) return KeyEventResult.handled;
+    final row = _rowFocus[target];
+    if (row?.context != null) {
+      _focusRow(row!, direction);
+    } else {
+      final currentContext = current.context!;
+      final render = currentContext.findRenderObject()!;
+      final viewport = RenderAbstractViewport.of(render);
+      final position = Scrollable.of(currentContext).position;
+      final alignment = direction > 0 ? 1.0 : 0.0;
+      final offset =
+          viewport.getOffsetToReveal(render, alignment).offset +
+          direction * _rowExtent;
+      _pendingRow = target;
+      position.jumpTo(
+        offset.clamp(position.minScrollExtent, position.maxScrollExtent),
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _pendingRow = null;
+        final mountedRow = _rowFocus[target];
+        if (current.hasPrimaryFocus && mountedRow?.context != null) {
+          _focusRow(mountedRow!, direction);
+        }
+      });
+    }
+    return KeyEventResult.handled;
+  }
+
+  void _focusRow(FocusNode row, int direction) {
     row.requestFocus();
     Scrollable.ensureVisible(
       row.context!,
@@ -74,18 +126,20 @@ class MediaTableSectionTv extends StatelessWidget {
           ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
           : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
     );
-    return KeyEventResult.handled;
   }
 
   Widget _buildTrackRow(Track track, int index) {
-    final tile = buildTile(track);
+    final tile = widget.buildTile(track);
     final year = track.album?.year;
     final artists = track.artists.map((artist) => artist.name).join(', ');
     return TvMediaCard(
       key: ValueKey((track.provider, track.itemId, index)),
       item: tile,
-      buildAdditionalSelectionActions: buildAdditionalSelectionActions,
-      onOpen: tile.openFromTrackContainer(playbackOrderFrom(items, index)),
+      focusNode: _rowFocus.putIfAbsent(index, () => _TrackRowFocusNode(index)),
+      buildAdditionalSelectionActions: widget.buildAdditionalSelectionActions,
+      onOpen: tile.openFromTrackContainer(
+        playbackOrderFrom(widget.items, index),
+      ),
       artworkSize: 36,
       isHorizontal: true,
       hasIdleBackground: false,
@@ -133,4 +187,10 @@ class MediaTableSectionTv extends StatelessWidget {
     maxLines: 1,
     overflow: TextOverflow.ellipsis,
   );
+}
+
+class _TrackRowFocusNode extends FocusNode {
+  _TrackRowFocusNode(this.index);
+
+  final int index;
 }

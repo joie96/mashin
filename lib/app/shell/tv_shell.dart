@@ -31,7 +31,7 @@ class TvShell extends StatefulWidget {
   State<TvShell> createState() => _TvShellState();
 }
 
-class _TvShellState extends State<TvShell> {
+class _TvShellState extends State<TvShell> with SingleTickerProviderStateMixin {
   static const double _collapsedRailWidth = 74;
   static const double _expandedRailWidth = 184;
   static const double _railHorizontalPadding = 10;
@@ -40,8 +40,18 @@ class _TvShellState extends State<TvShell> {
       _collapsedRailWidth - 2 * (_railHorizontalPadding + _railButtonInset);
   static const double _railIconSize = 26;
   static const double _contentGap = 16;
-  static const _railAnimationDuration = Duration(milliseconds: 180);
+  static const _railAnimationDuration = Duration(milliseconds: 240);
 
+  final _isNavigationExpanded = ValueNotifier(false);
+  late final _railAnimation = AnimationController(
+    vsync: this,
+    duration: _railAnimationDuration,
+  );
+  late final _railDisplacement = _railAnimation
+      .drive(CurveTween(curve: Curves.easeInOutCubic))
+      .drive(
+        Tween<double>(begin: 0, end: _expandedRailWidth - _collapsedRailWidth),
+      );
   final _content = FocusScopeNode(debugLabel: 'TV content');
   final _nowPlaying = FocusNode(debugLabel: 'TV now playing');
   final _contentNavigator = GlobalKey<NavigatorState>();
@@ -55,7 +65,6 @@ class _TvShellState extends State<TvShell> {
   final _lastPageFocus = <TvDestination, FocusNode>{};
   FocusNode? _lastDetailFocus;
   TvDestination _destination = TvDestination.home;
-  bool _isNavigationExpanded = false;
   bool _canPopContent = false;
 
   @override
@@ -66,6 +75,8 @@ class _TvShellState extends State<TvShell> {
 
   @override
   void dispose() {
+    _railAnimation.dispose();
+    _isNavigationExpanded.dispose();
     _content.dispose();
     _nowPlaying.dispose();
     for (final page in _pages.values) {
@@ -87,27 +98,41 @@ class _TvShellState extends State<TvShell> {
         () => FocusScopeNode(debugLabel: 'TV ${destination.label} content'),
       );
       _destination = destination;
-      _isNavigationExpanded = false;
     });
-    _scheduleContentFocus(destination);
+    _setNavigationExpanded(false);
+    _scheduleContentFocus(destination, fromStart: true);
   }
 
-  void _scheduleContentFocus(TvDestination destination) {
+  void _scheduleContentFocus(
+    TvDestination destination, {
+    bool fromStart = false,
+  }) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _destination != destination) return;
+      if (fromStart && TvPage.focusFromStart(_pages[destination]!)) return;
       _focusContent();
     });
   }
 
   void _focusNavigation() {
     _rememberContentFocus();
-    setState(() => _isNavigationExpanded = true);
+    _setNavigationExpanded(true);
     _navigation[_destination.index].requestFocus();
   }
 
   void _returnToContent() {
-    setState(() => _isNavigationExpanded = false);
+    _setNavigationExpanded(false);
     _focusContent();
+  }
+
+  void _setNavigationExpanded(bool isExpanded) {
+    if (_isNavigationExpanded.value == isExpanded) return;
+    _isNavigationExpanded.value = isExpanded;
+    if (isExpanded) {
+      _railAnimation.forward();
+    } else {
+      _railAnimation.reverse();
+    }
   }
 
   void _focusContent() {
@@ -126,7 +151,7 @@ class _TvShellState extends State<TvShell> {
     final lastFocus = _lastPageFocus[_destination];
     if (lastFocus != null &&
         lastFocus.canRequestFocus &&
-      !lastFocus.skipTraversal &&
+        !lastFocus.skipTraversal &&
         lastFocus.ancestors.contains(page)) {
       lastFocus.requestFocus();
     } else {
@@ -157,261 +182,319 @@ class _TvShellState extends State<TvShell> {
   @override
   Widget build(BuildContext context) {
     final colors = context.mashinColors;
-    final railBackground = _isNavigationExpanded
-        ? colors.bgSecondary
-        : colors.bgPrimary;
     return Scaffold(
-      body: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SafeArea(
-            right: false,
-            minimum: const EdgeInsets.symmetric(vertical: 12),
-            child: AnimatedContainer(
-              key: const ValueKey('tv-navigation-rail'),
-              width: _isNavigationExpanded
-                  ? _expandedRailWidth
-                  : _collapsedRailWidth,
-              padding: const EdgeInsets.symmetric(
-                horizontal: _railHorizontalPadding,
-              ),
-              duration: _railAnimationDuration,
-              curve: Curves.easeOutCubic,
-              clipBehavior: Clip.hardEdge,
-              decoration: BoxDecoration(color: railBackground),
-              foregroundDecoration: BoxDecoration(
-                border: Border(
-                  right: BorderSide(
-                    color: colors.border.withValues(alpha: 0.15),
+      body: ClipRect(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned.fill(
+              left: MediaQuery.paddingOf(context).left + _collapsedRailWidth,
+              child: AnimatedBuilder(
+                animation: _railDisplacement,
+                builder: (context, child) => Transform.translate(
+                  offset: Offset(_railDisplacement.value, 0),
+                  child: child,
+                ),
+                child: RepaintBoundary(
+                  child: NotificationListener<TvShelfStartNotification>(
+                    onNotification: (_) {
+                      _focusNavigation();
+                      return true;
+                    },
+                    child: _buildContent(),
                   ),
                 ),
               ),
-              child: FocusTraversalGroup(
+            ),
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              child: SafeArea(
+                right: false,
+                minimum: const EdgeInsets.symmetric(vertical: 12),
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     final extent = (constraints.maxHeight / 7).clamp(
                       32.0,
                       56.0,
                     );
-                    return Column(
-                      children: [
-                        for (final destination in TvDestination.values) ...[
-                          if (destination == TvDestination.settings) ...[
-                            const Spacer(),
-                            if (widget.buildNowPlaying case final buildEntry?)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: _railButtonInset,
-                                ),
-                                child: ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                    maxHeight: extent,
-                                  ),
-                                  child: Focus(
-                                    focusNode: _nowPlaying,
-                                    canRequestFocus: false,
-                                    onKeyEvent: (_, event) {
-                                      if (event is KeyUpEvent) {
-                                        return KeyEventResult.ignored;
-                                      }
-                                      switch (event.logicalKey) {
-                                        case LogicalKeyboardKey.arrowUp:
-                                          _navigation[TvDestination
-                                                  .search
-                                                  .index]
-                                              .requestFocus();
-                                        case LogicalKeyboardKey.arrowDown:
-                                          _navigation[TvDestination
-                                                  .settings
-                                                  .index]
-                                              .requestFocus();
-                                        case LogicalKeyboardKey.arrowRight:
-                                          if (event is KeyDownEvent) {
-                                            _returnToContent();
-                                          }
-                                        default:
-                                          return KeyEventResult.ignored;
-                                      }
-                                      return KeyEventResult.handled;
-                                    },
-                                    child: buildEntry(
-                                      _isNavigationExpanded,
-                                      _railIconSlotWidth,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                          SizedBox(
-                            width: double.infinity,
-                            height: extent,
-                            child: Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: _railButtonInset,
-                                vertical: extent > _railIconSlotWidth
-                                    ? (extent - _railIconSlotWidth) / 2
-                                    : 0,
-                              ),
-                              child: Focus(
-                                canRequestFocus: false,
-                                onKeyEvent: (_, event) {
-                                  if (event is KeyUpEvent) {
-                                    return KeyEventResult.ignored;
-                                  }
-                                  if (event.logicalKey ==
-                                      LogicalKeyboardKey.arrowRight) {
-                                    if (event is KeyDownEvent) {
-                                      _returnToContent();
-                                    }
-                                    return KeyEventResult.handled;
-                                  }
-                                  final target = switch (event.logicalKey) {
-                                    LogicalKeyboardKey.arrowUp =>
-                                      destination.index - 1,
-                                    LogicalKeyboardKey.arrowDown =>
-                                      destination.index + 1,
-                                    _ => null,
-                                  };
-                                  if (target == null) {
-                                    return KeyEventResult.ignored;
-                                  }
-                                  final crossesPlayer =
-                                      (destination == TvDestination.search &&
-                                          target ==
-                                              TvDestination.settings.index) ||
-                                      (destination == TvDestination.settings &&
-                                          target == TvDestination.search.index);
-                                  final player = crossesPlayer
-                                      ? _nowPlaying
-                                            .traversalDescendants
-                                            .firstOrNull
-                                      : null;
-                                  if (player != null) {
-                                    player.requestFocus();
-                                  } else if (target >= 0 &&
-                                      target < _navigation.length) {
-                                    _navigation[target].requestFocus();
-                                  }
-                                  return KeyEventResult.handled;
-                                },
-                                child: TextButton(
-                                  key: ValueKey(destination),
-                                  focusNode: _navigation[destination.index],
-                                  onPressed: () => _activate(destination),
-                                  style: ButtonStyle(
-                                    padding: const WidgetStatePropertyAll(
-                                      EdgeInsets.zero,
-                                    ),
-                                    foregroundColor:
-                                        WidgetStateProperty.resolveWith(
-                                          (states) =>
-                                              destination == _destination
-                                              ? colors.onSelection
-                                              : states.contains(
-                                                  WidgetState.focused,
-                                                )
-                                              ? colors.bgPrimary
-                                              : colors.textSecondary,
-                                        ),
-                                    backgroundColor:
-                                        WidgetStateProperty.resolveWith(
-                                          (states) =>
-                                              destination == _destination
-                                              ? colors.selection
-                                              : states.contains(
-                                                  WidgetState.focused,
-                                                )
-                                              ? colors.textPrimary
-                                              : Colors.transparent,
-                                        ),
-                                    side: WidgetStateProperty.resolveWith(
-                                      (states) =>
-                                          destination == _destination &&
-                                              states.contains(
-                                                WidgetState.focused,
-                                              )
-                                          ? BorderSide(
-                                              color: colors.onSelection,
-                                              width: 2,
-                                            )
-                                          : BorderSide.none,
-                                    ),
-                                  ),
-                                  child: Semantics(
-                                    label: destination.label,
-                                    selected: destination == _destination,
-                                    excludeSemantics: true,
-                                    child: Row(
-                                      children: [
-                                        SizedBox(
-                                          width: _railIconSlotWidth,
-                                          child: AnimatedSwitcher(
-                                            duration: const Duration(
-                                              milliseconds: 180,
-                                            ),
-                                            switchInCurve: Curves.easeOutCubic,
-                                            switchOutCurve: Curves.easeInCubic,
-                                            transitionBuilder:
-                                                (child, animation) =>
-                                                    FadeTransition(
-                                                      opacity: animation,
-                                                      child: ScaleTransition(
-                                                        scale: animation,
-                                                        child: child,
-                                                      ),
-                                                    ),
-                                            child: Icon(
-                                              destination == _destination
-                                                  ? destination.activeIcon
-                                                  : destination.icon,
-                                              key: ValueKey(
-                                                destination == _destination,
-                                              ),
-                                              size: _railIconSize,
-                                            ),
-                                          ),
-                                        ),
-                                        Expanded(
-                                          child: AnimatedOpacity(
-                                            opacity: _isNavigationExpanded
-                                                ? 1
-                                                : 0,
-                                            duration: const Duration(
-                                              milliseconds: 140,
-                                            ),
-                                            child: Text(
-                                              destination.label,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.clip,
-                                              softWrap: false,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
+                    return ValueListenableBuilder<bool>(
+                      valueListenable: _isNavigationExpanded,
+                      builder: (context, isNavigationExpanded, _) => AnimatedBuilder(
+                        animation: _railDisplacement,
+                        builder: (context, child) => SizedBox(
+                          key: const ValueKey('tv-navigation-rail'),
+                          width: _collapsedRailWidth + _railDisplacement.value,
+                          child: child,
+                        ),
+                        child: AnimatedContainer(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: _railHorizontalPadding,
+                          ),
+                          duration: _railAnimationDuration,
+                          curve: Curves.easeInOutCubic,
+                          clipBehavior: Clip.hardEdge,
+                          decoration: BoxDecoration(
+                            color: isNavigationExpanded
+                                ? colors.bgSecondary
+                                : colors.bgPrimary,
+                          ),
+                          foregroundDecoration: BoxDecoration(
+                            border: Border(
+                              right: BorderSide(
+                                color: colors.border.withValues(alpha: 0.15),
                               ),
                             ),
                           ),
-                        ],
-                      ],
+                          child: FocusTraversalGroup(
+                            child: Column(
+                              children: [
+                                for (final destination
+                                    in TvDestination.values) ...[
+                                  if (destination ==
+                                      TvDestination.settings) ...[
+                                    const Spacer(),
+                                    if (widget.buildNowPlaying
+                                        case final buildEntry?)
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: _railButtonInset,
+                                        ),
+                                        child: ConstrainedBox(
+                                          constraints: BoxConstraints(
+                                            maxHeight: extent,
+                                          ),
+                                          child: Focus(
+                                            focusNode: _nowPlaying,
+                                            canRequestFocus: false,
+                                            onKeyEvent: (_, event) {
+                                              if (event is KeyUpEvent) {
+                                                return KeyEventResult.ignored;
+                                              }
+                                              switch (event.logicalKey) {
+                                                case LogicalKeyboardKey.arrowUp:
+                                                  _navigation[TvDestination
+                                                          .search
+                                                          .index]
+                                                      .requestFocus();
+                                                case LogicalKeyboardKey
+                                                    .arrowDown:
+                                                  _navigation[TvDestination
+                                                          .settings
+                                                          .index]
+                                                      .requestFocus();
+                                                case LogicalKeyboardKey
+                                                    .arrowRight:
+                                                  if (event is KeyDownEvent) {
+                                                    _returnToContent();
+                                                  }
+                                                default:
+                                                  return KeyEventResult.ignored;
+                                              }
+                                              return KeyEventResult.handled;
+                                            },
+                                            child: buildEntry(
+                                              isNavigationExpanded,
+                                              _railIconSlotWidth,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                  SizedBox(
+                                    width: double.infinity,
+                                    height: extent,
+                                    child: Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: _railButtonInset,
+                                        vertical: extent > _railIconSlotWidth
+                                            ? (extent - _railIconSlotWidth) / 2
+                                            : 0,
+                                      ),
+                                      child: Focus(
+                                        canRequestFocus: false,
+                                        onKeyEvent: (_, event) {
+                                          if (event is KeyUpEvent) {
+                                            return KeyEventResult.ignored;
+                                          }
+                                          if (event.logicalKey ==
+                                              LogicalKeyboardKey.arrowRight) {
+                                            if (event is KeyDownEvent) {
+                                              _returnToContent();
+                                            }
+                                            return KeyEventResult.handled;
+                                          }
+                                          final target =
+                                              switch (event.logicalKey) {
+                                                LogicalKeyboardKey.arrowUp =>
+                                                  destination.index - 1,
+                                                LogicalKeyboardKey.arrowDown =>
+                                                  destination.index + 1,
+                                                _ => null,
+                                              };
+                                          if (target == null) {
+                                            return KeyEventResult.ignored;
+                                          }
+                                          final crossesPlayer =
+                                              (destination ==
+                                                      TvDestination.search &&
+                                                  target ==
+                                                      TvDestination
+                                                          .settings
+                                                          .index) ||
+                                              (destination ==
+                                                      TvDestination.settings &&
+                                                  target ==
+                                                      TvDestination
+                                                          .search
+                                                          .index);
+                                          final player = crossesPlayer
+                                              ? _nowPlaying
+                                                    .traversalDescendants
+                                                    .firstOrNull
+                                              : null;
+                                          if (player != null) {
+                                            player.requestFocus();
+                                          } else if (target >= 0 &&
+                                              target < _navigation.length) {
+                                            _navigation[target].requestFocus();
+                                          }
+                                          return KeyEventResult.handled;
+                                        },
+                                        child: TextButton(
+                                          key: ValueKey(destination),
+                                          focusNode:
+                                              _navigation[destination.index],
+                                          onPressed: () =>
+                                              _activate(destination),
+                                          style: ButtonStyle(
+                                            padding:
+                                                const WidgetStatePropertyAll(
+                                                  EdgeInsets.zero,
+                                                ),
+                                            foregroundColor:
+                                                WidgetStateProperty.resolveWith(
+                                                  (states) =>
+                                                      destination ==
+                                                          _destination
+                                                      ? colors.onSelection
+                                                      : states.contains(
+                                                          WidgetState.focused,
+                                                        )
+                                                      ? colors.bgPrimary
+                                                      : colors.textSecondary,
+                                                ),
+                                            backgroundColor:
+                                                WidgetStateProperty.resolveWith(
+                                                  (states) =>
+                                                      destination ==
+                                                          _destination
+                                                      ? colors.selection
+                                                      : states.contains(
+                                                          WidgetState.focused,
+                                                        )
+                                                      ? colors.textPrimary
+                                                      : Colors.transparent,
+                                                ),
+                                            side:
+                                                WidgetStateProperty.resolveWith(
+                                                  (states) =>
+                                                      destination ==
+                                                              _destination &&
+                                                          states.contains(
+                                                            WidgetState.focused,
+                                                          )
+                                                      ? BorderSide(
+                                                          color: colors
+                                                              .onSelection,
+                                                          width: 2,
+                                                        )
+                                                      : BorderSide.none,
+                                                ),
+                                          ),
+                                          child: Semantics(
+                                            label: destination.label,
+                                            selected:
+                                                destination == _destination,
+                                            excludeSemantics: true,
+                                            child: Row(
+                                              children: [
+                                                SizedBox(
+                                                  width: _railIconSlotWidth,
+                                                  child: AnimatedSwitcher(
+                                                    duration: const Duration(
+                                                      milliseconds: 180,
+                                                    ),
+                                                    switchInCurve:
+                                                        Curves.easeOutCubic,
+                                                    switchOutCurve:
+                                                        Curves.easeInCubic,
+                                                    transitionBuilder:
+                                                        (
+                                                          child,
+                                                          animation,
+                                                        ) => FadeTransition(
+                                                          opacity: animation,
+                                                          child:
+                                                              ScaleTransition(
+                                                                scale:
+                                                                    animation,
+                                                                child: child,
+                                                              ),
+                                                        ),
+                                                    child: Icon(
+                                                      destination ==
+                                                              _destination
+                                                          ? destination
+                                                                .activeIcon
+                                                          : destination.icon,
+                                                      key: ValueKey(
+                                                        destination ==
+                                                            _destination,
+                                                      ),
+                                                      size: _railIconSize,
+                                                    ),
+                                                  ),
+                                                ),
+                                                Expanded(
+                                                  child: AnimatedOpacity(
+                                                    opacity:
+                                                        isNavigationExpanded
+                                                        ? 1
+                                                        : 0,
+                                                    duration: const Duration(
+                                                      milliseconds: 140,
+                                                    ),
+                                                    child: Text(
+                                                      destination.label,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.clip,
+                                                      softWrap: false,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
                     );
                   },
                 ),
               ),
             ),
-          ),
-          Expanded(
-            child: NotificationListener<TvShelfStartNotification>(
-              onNotification: (_) {
-                _focusNavigation();
-                return true;
-              },
-              child: _buildContent(),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

@@ -127,21 +127,27 @@ class _PlaylistDetailPageTvState extends State<PlaylistDetailPageTv>
             ],
           ),
           sections: [
-            Padding(
-              padding: const EdgeInsets.only(left: 16),
-              child: tracks.isEmpty && _controller.isLoadingTracks
-                  ? const Text('Titel werden geladen…')
-                  : tracks.isEmpty &&
-                        (_controller.playlist == null ||
-                            _controller.tracksReadState?.error != null)
-                  ? CollectionDetailRetryTv(onRetry: _controller.loadPlaylist)
-                  : MediaTableSectionTv(
-                      title: 'Titelliste',
-                      items: tracks,
-                      buildTile: (track) => widget.buildTile(context, track),
-                      buildAdditionalSelectionActions: _buildTrackActions,
-                    ),
-            ),
+            if (tracks.isEmpty && _controller.isLoadingTracks)
+              const Padding(
+                padding: EdgeInsets.only(left: 16),
+                child: Text('Titel werden geladen…'),
+              )
+            else if (tracks.isEmpty &&
+                (_controller.playlist == null ||
+                    _controller.tracksReadState?.error != null))
+              Padding(
+                padding: const EdgeInsets.only(left: 16),
+                child: CollectionDetailRetryTv(
+                  onRetry: _controller.loadPlaylist,
+                ),
+              )
+            else
+              MediaTableSectionTv(
+                title: 'Titelliste',
+                items: tracks,
+                buildTile: (track) => widget.buildTile(context, track),
+                buildAdditionalSelectionActions: _buildTrackActions,
+              ),
           ],
         );
       },

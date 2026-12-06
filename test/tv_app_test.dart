@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mashin/app/session/app_session_controller.dart';
@@ -530,10 +531,15 @@ void main() {
               builder: (context) {
                 final buildTile = sessionMediaTileBuilder(context, bridge);
                 return isTable
-                    ? MediaTableSectionTv(
-                        title: 'Tracks',
-                        items: tracks,
-                        buildTile: buildTile,
+                    ? TvPage(
+                        title: 'Testseite',
+                        sections: [
+                          MediaTableSectionTv(
+                            title: 'Tracks',
+                            items: tracks,
+                            buildTile: buildTile,
+                          ),
+                        ],
                       )
                     : MediaListSectionTv(
                         title: 'Tracks',
@@ -754,6 +760,96 @@ void main() {
     );
   });
 
+  testWidgets('TV track table builds only nearby rows during remote navigation', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(960, 540);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final bridge = _TvCatalog();
+    final tracks = List.generate(
+      100,
+      (index) => _TvCatalog.track('Track ${index + 1}'),
+    );
+    final built = <String>{};
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) {
+              final buildTile = sessionMediaTileBuilder(context, bridge);
+              return TvPage(
+                title: 'Testseite',
+                sections: [
+                  OutlinedButton(
+                    onPressed: () {},
+                    child: const Text('Vor der Tabelle'),
+                  ),
+                  MediaTableSectionTv(
+                    title: 'Tracks',
+                    items: tracks,
+                    buildTile: (track) {
+                      built.add(track.name);
+                      return buildTile(track);
+                    },
+                  ),
+                  OutlinedButton(
+                    onPressed: () {},
+                    child: const Text('Nach der Tabelle'),
+                  ),
+                  for (var index = 1; index <= 16; index++)
+                    SizedBox(
+                      height: 180,
+                      child: OutlinedButton(
+                        onPressed: () {},
+                        child: Text('Weiterer Abschnitt $index'),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(built.length, lessThan(20));
+    expect(find.text('Track 100'), findsNothing);
+    expect(find.text('Weiterer Abschnitt 16'), findsNothing);
+
+    void expectFocus(String title) => expect(
+      Focus.of(tester.element(find.text(title).hitTestable())).hasPrimaryFocus,
+      isTrue,
+    );
+
+    Focus.of(tester.element(find.text('Vor der Tabelle'))).requestFocus();
+    await tester.pumpAndSettle();
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expectFocus('Track 1');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump(const Duration(milliseconds: 30));
+    for (var repeat = 0; repeat < 97; repeat++) {
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expectFocus('Track 99');
+    expect(find.byType(TvMediaCard).evaluate().length, lessThan(20));
+    expect(find.text('Track 1'), findsNothing);
+    await _press(tester, LogicalKeyboardKey.select);
+    expect(bridge.played, tracks.skip(98));
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expectFocus('Track 100');
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expectFocus('Nach der Tabelle');
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    expectFocus('Track 100');
+    expect(find.text('Weiterer Abschnitt 16'), findsNothing);
+  });
+
   testWidgets('TV artist detail follows desktop order and supports D-pad', (
     tester,
   ) async {
@@ -779,18 +875,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    const labels = [
-      'Biografie aus dem Katalog',
-      'Veröffentlichungen',
-      'Ähnliche Interpreten',
-      'Toplieder',
-    ];
-    for (var index = 1; index < labels.length; index++) {
-      expect(
-        tester.getTopLeft(find.text(labels[index])).dy,
-        greaterThan(tester.getTopLeft(find.text(labels[index - 1])).dy),
-      );
-    }
+    const biography = 'Biografie aus dem Katalog';
 
     void expectFocus(String label) => expect(
       Focus.of(tester.element(find.text(label))).hasPrimaryFocus,
@@ -823,7 +908,7 @@ void main() {
     await _press(tester, LogicalKeyboardKey.enter);
     expect(catalog.played.first.name, 'Top-Titel des Künstlers');
     expect(find.text('Mehr'), findsNothing);
-    final preview = find.widgetWithText(OutlinedButton, labels.first);
+    final preview = find.widgetWithText(OutlinedButton, biography);
     final previewStyle = tester.widget<OutlinedButton>(preview).style!;
     expect(previewStyle.side!.resolve({})!.color, Colors.transparent);
     expect(
@@ -831,25 +916,26 @@ void main() {
       Theme.of(tester.element(preview)).colorScheme.outlineVariant,
     );
     await _press(tester, LogicalKeyboardKey.arrowDown);
-    expectFocus(labels.first);
+    expectFocus(biography);
     await _press(tester, LogicalKeyboardKey.select);
     final fullDescription = find.descendant(
       of: find.byType(AlertDialog),
-      matching: find.text(labels.first),
+      matching: find.text(biography),
     );
     expect(tester.widget<Text>(fullDescription).maxLines, isNull);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(fullDescription, findsNothing);
-    expectFocus(labels.first);
-    for (final label in [
-      'Testveröffentlichung',
-      'Testinterpret',
-      'Top-Titel des Künstlers',
-      'Zweiter Top-Titel',
+    expectFocus(biography);
+    for (final (label, heading) in [
+      ('Testveröffentlichung', 'Veröffentlichungen'),
+      ('Testinterpret', 'Ähnliche Interpreten'),
+      ('Top-Titel des Künstlers', 'Toplieder'),
+      ('Zweiter Top-Titel', 'Toplieder'),
     ]) {
       await _press(tester, LogicalKeyboardKey.arrowDown);
       expectFocus(label);
+      expect(find.text(heading), findsOneWidget);
     }
     for (final label in [
       '#',
@@ -1142,11 +1228,11 @@ void main() {
     await tester.pumpAndSettle();
     final metadata = find.text('Metadaten-Cache leeren (2,0 KiB)');
     final images = find.text('Bild-Cache leeren (4,0 KiB)');
-    await tester.ensureVisible(metadata);
+    await _revealTvSection(tester, metadata);
     await tester.tap(metadata);
     await tester.pumpAndSettle();
     expect(find.text('Metadaten-Cache leeren (0 B)'), findsOneWidget);
-    expect(images, findsOneWidget);
+    await _revealTvSection(tester, images);
     await tester.tap(images);
     await tester.pumpAndSettle();
     expect(find.text('Bild-Cache leeren (0 B)'), findsOneWidget);
@@ -1197,7 +1283,7 @@ void main() {
     expect(session.accentColor.manualColor, 0xFF00796B);
 
     final info = find.widgetWithText(FilledButton, 'Info');
-    await tester.ensureVisible(info);
+    await _revealTvSection(tester, info, delta: -180);
     await tester.tap(info);
     await tester.pumpAndSettle();
     for (final label in [
@@ -1207,7 +1293,7 @@ void main() {
       'Update-Kanal',
       'Update suchen',
     ]) {
-      expect(find.text(label), findsOneWidget);
+      await _revealTvSection(tester, find.text(label));
     }
   });
 
@@ -1737,7 +1823,7 @@ void main() {
     );
     final firstTile = find.text('Server-Titel 1');
     final firstTileX = tester.getTopLeft(firstTile).dx;
-    final content = find.byType(SingleChildScrollView).first;
+    final content = find.byKey(const ValueKey('tv-page-scroll'));
     final contentWidth = tester.getSize(content).width;
     void expectContentFollowsRail() {
       final railGrowth = tester.getSize(rail).width - 74;
@@ -1747,7 +1833,7 @@ void main() {
       );
       expect(
         tester.getSize(content).width,
-        closeTo(contentWidth - railGrowth, 0.01),
+        contentWidth,
       );
       expect(tester.getTopLeft(content).dx - tester.getTopRight(rail).dx, 16);
     }
@@ -1795,7 +1881,10 @@ void main() {
     final railRect = tester.getRect(rail);
     final buttonRect = tester.getRect(homeButton);
     final railDecoration = tester
-        .widget<AnimatedContainer>(rail)
+        .widget<AnimatedContainer>(find.descendant(
+          of: rail,
+          matching: find.byType(AnimatedContainer),
+        ).first)
         .foregroundDecoration;
     expect(
       railDecoration,
@@ -2382,8 +2471,8 @@ void main() {
           );
         }
         if (entry.key == TvDestination.explore) {
-          final list = tester.widget<SingleChildScrollView>(
-            find.byType(SingleChildScrollView).first,
+          final list = tester.widget<CustomScrollView>(
+            find.byKey(const ValueKey('tv-page-scroll')),
           );
           final offsetBefore = list.controller!.offset;
           await _press(tester, LogicalKeyboardKey.arrowDown);
@@ -2399,6 +2488,87 @@ void main() {
       }
     },
   );
+
+  testWidgets('TV rail shifts the content without resizing it per frame', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(960, 540);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const pageKey = ValueKey('rail-animation-page');
+    final rail = find.byKey(const ValueKey('tv-navigation-rail'));
+    final page = find.byKey(pageKey);
+    var pageBuilds = 0;
+    var pageLayouts = 0;
+    var railEntryBuilds = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: TvShell(
+          buildPage: (_) {
+            pageBuilds++;
+            return _LayoutProbe(
+              onLayout: () => pageLayouts++,
+              child: TvPage(
+                key: pageKey,
+                title: 'Testseite',
+                sections: [
+                  MediaRowSectionTv(
+                    title: 'Regal',
+                    items: [TvMediaTile(title: 'Kachel', onOpen: () {})],
+                  ),
+                ],
+              ),
+            );
+          },
+          buildNowPlaying: (_, _) {
+            railEntryBuilds++;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final initialPageBuilds = pageBuilds;
+    final initialPageLayouts = pageLayouts;
+    expect(initialPageLayouts, greaterThan(0));
+    final collapsed = tester.getSize(rail).width;
+    final pageStart = tester.getTopLeft(page).dx;
+    final pageWidth = tester.getSize(page).width;
+
+    double measureFrame() {
+      final width = tester.getSize(rail).width;
+      final displacement = width - collapsed;
+      expect(tester.getTopLeft(page).dx, closeTo(pageStart + displacement, 0.01));
+      expect(tester.getSize(page).width, pageWidth);
+      expect(pageBuilds, initialPageBuilds);
+      expect(pageLayouts, initialPageLayouts);
+      return width;
+    }
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    final openingEntryBuilds = railEntryBuilds;
+    expect(measureFrame(), collapsed);
+    await tester.pump(const Duration(milliseconds: 50));
+    final firstStep = measureFrame();
+    expect(firstStep, inExclusiveRange(collapsed, collapsed + 27.5));
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(measureFrame(), inExclusiveRange(firstStep, 184));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(measureFrame(), 184);
+    expect(railEntryBuilds, openingEntryBuilds);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    final closingEntryBuilds = railEntryBuilds;
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(measureFrame(), inExclusiveRange(collapsed, 184));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(measureFrame(), collapsed);
+    expect(railEntryBuilds, closingEntryBuilds);
+  });
 
   testWidgets('TV rail repeats stay in order and right restores page focus', (
     tester,
@@ -2524,22 +2694,7 @@ void main() {
       matching: find.byType(MoodPlaylistCover),
     );
 
-    expect(moodCover('Ruhe'), findsOneWidget);
-    expect(find.widgetWithText(TvMediaCard, 'Andere Stimmung'), findsOneWidget);
-    expect(moodCover('Andere Stimmung'), findsNothing);
-
-    final sectionOffsets = [
-      for (final title in [
-        'Track-Charts weltweit',
-        'Künstler-Charts weltweit',
-        'Das hören andere',
-        'Track-Charts Deutschland',
-        'Musik für deine Stimmung',
-        'Alben in Deutschland beliebter Künstler:innen',
-      ])
-        tester.getTopLeft(find.text(title)).dy,
-    ];
-    expect(sectionOffsets, orderedEquals([...sectionOffsets]..sort()));
+    expect(find.text('Musik für deine Stimmung'), findsNothing);
     final explorePage = tester.widget<TvPage>(find.byType(TvPage));
     expect(
       explorePage.openingShelf?.section,
@@ -2549,12 +2704,28 @@ void main() {
         'Track-Charts weltweit',
       ),
     );
+    expect(
+      explorePage.sections.map((section) => switch (section) {
+        MediaRowSectionTv(:final title) ||
+        MediaSlideSectionTv(:final title) ||
+        MediaListSectionTv(:final title) => title,
+        _ => null,
+      }),
+      containsAllInOrder([
+        'Künstler-Charts weltweit',
+        'Das hören andere',
+        'Track-Charts Deutschland',
+        'Musik für deine Stimmung',
+        'Alben in Deutschland beliebter Künstler:innen',
+      ]),
+    );
+    await _revealTvSection(tester, find.text('Das hören andere'));
     expect(find.text('Radio-Mix'), findsOneWidget);
     final germanCharts = find.widgetWithText(
       MediaSlideSectionTv,
       'Track-Charts Deutschland',
     );
-    expect(germanCharts, findsOneWidget);
+    await _revealTvSection(tester, germanCharts);
     expect(
       find.descendant(of: germanCharts, matching: find.text('DE-Interpret')),
       findsOneWidget,
@@ -2563,10 +2734,15 @@ void main() {
       find.descendant(of: germanCharts, matching: find.text('Testalbum')),
       findsNothing,
     );
+    await _revealTvSection(tester, find.text('Musik für deine Stimmung'));
+    expect(moodCover('Ruhe'), findsOneWidget);
+    expect(find.widgetWithText(TvMediaCard, 'Andere Stimmung'), findsOneWidget);
+    expect(moodCover('Andere Stimmung'), findsNothing);
     expect(find.text('Mood owner'), findsNothing);
     expect(find.text('Schreibgeschützt'), findsNothing);
     expect(find.text('Artist'), findsNothing);
     expect(find.text('Synthpop'), findsNothing);
+    await _revealTvSection(tester, find.text('Alben in Deutschland beliebter Künstler:innen'));
     expect(find.text('Album-Interpret'), findsOneWidget);
     expect(find.text('2024'), findsOneWidget);
   });
@@ -2662,7 +2838,9 @@ void main() {
       expect(shelfCenter, closeTo(270, 45));
       expect(imageBounds.top, 0);
       expect(imageBounds.right, 960);
-      final viewport = tester.getRect(find.byType(SingleChildScrollView).first);
+      final viewport = tester.getRect(
+        find.byKey(const ValueKey('tv-page-scroll')),
+      );
       expect(viewport.bottomRight, const Offset(960, 540));
       expect(imageBounds.bottom, greaterThan(tester.getBottomLeft(first).dy));
       expect(imageBounds.width, closeTo(viewport.width * 0.92, 0.1));
@@ -2701,14 +2879,93 @@ void main() {
     expect(session.coreBridge.played, isEmpty);
   });
 
+  testWidgets('virtual TV shelves stay bounded during rapid remote navigation', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(960, 540);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: Scaffold(
+          body: TvPage(
+            title: 'Regale',
+            sections: [
+              for (var index = 0; index < 24; index++)
+                MediaRowSectionTv(
+                  key: ValueKey(index),
+                  title: 'Regal $index',
+                  items: [
+                    TvMediaTile(title: 'Kachel $index', onOpen: () {}),
+                    if (index == 0)
+                      for (var column = 1; column < 14; column++)
+                        TvMediaTile(title: 'Spalte $column', onOpen: () {}),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(MediaRowSectionTv).evaluate().length, lessThan(8));
+    Focus.of(tester.element(find.text('Kachel 0'))).requestFocus();
+    await tester.pumpAndSettle();
+    double firstShelfOffset() => tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: find.byKey(const ValueKey(0)),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position
+        .pixels;
+    for (var column = 0; column < 8; column++) {
+      await _press(tester, LogicalKeyboardKey.arrowRight);
+    }
+    expect(Focus.of(tester.element(find.text('Spalte 8'))).hasPrimaryFocus, isTrue);
+    expect(firstShelfOffset(), greaterThan(0));
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
+    for (var repeat = 0; repeat < 10; repeat++) {
+      await tester.pump(const Duration(milliseconds: 32));
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowDown);
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+
+    final focusedIndex = List.generate(24, (index) => index).singleWhere((index) {
+      final elements = find.text('Kachel $index').evaluate();
+      return elements.isNotEmpty && Focus.of(elements.single).hasPrimaryFocus;
+    });
+    expect(focusedIndex, greaterThan(4));
+    expect(find.text('Kachel 0'), findsNothing);
+    expect(find.byType(MediaRowSectionTv).evaluate().length, lessThan(8));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    final restored = find.text('Kachel $focusedIndex').hitTestable();
+    expect(restored, findsOneWidget);
+    expect(Focus.of(tester.element(restored)).hasPrimaryFocus, isTrue);
+    for (var index = 0; index < focusedIndex; index++) {
+      await _press(tester, LogicalKeyboardKey.arrowUp);
+    }
+    expect(Focus.of(tester.element(find.text('Spalte 8'))).hasPrimaryFocus, isTrue);
+    expect(firstShelfOffset(), greaterThan(0));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('TV home reaches a distant shelf across empty sections', (
     tester,
   ) async {
     final session = _TvSession();
     await _launch(tester, const Size(960, 540), session: session);
     final recent = find.text('Zuletzt gehörter Titel');
-    expect(recent.hitTestable(), findsNothing);
-    final firstTile = FocusManager.instance.primaryFocus;
+    expect(recent, findsNothing);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     expect(recent.hitTestable(), findsOneWidget);
     expect(tester.getCenter(recent).dy, closeTo(270, 45));
@@ -2719,8 +2976,60 @@ void main() {
     await _press(tester, LogicalKeyboardKey.arrowRight);
     expect(FocusManager.instance.primaryFocus, same(recentTile));
     expect(recent.hitTestable(), findsOneWidget);
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    await _press(tester, LogicalKeyboardKey.select);
+    final resetTile = find.text('Server-Titel 1').hitTestable();
+    expect(resetTile, findsOneWidget);
+    expect(Focus.of(tester.element(resetTile)).hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowUp);
-    expect(FocusManager.instance.primaryFocus, same(firstTile));
-    expect(find.text('Server-Titel 1').hitTestable(), findsOneWidget);
+    final firstTile = find.text('Server-Titel 1').hitTestable();
+    expect(firstTile, findsOneWidget);
+    expect(Focus.of(tester.element(firstTile)).hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(Focus.of(tester.element(firstTile)).hasPrimaryFocus, isFalse);
+    await tester.tap(_navigation(TvDestination.search));
+    await tester.pumpAndSettle();
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    await tester.tap(_navigation(TvDestination.home));
+    await tester.pumpAndSettle();
+    expect(Focus.of(tester.element(firstTile)).hasPrimaryFocus, isTrue);
   });
+}
+
+Future<void> _revealTvSection(
+  WidgetTester tester,
+  Finder target, {
+  double delta = 180,
+}) async {
+  final viewport = find.descendant(
+    of: find.byKey(const ValueKey('tv-page-scroll')),
+    matching: find.byWidgetPredicate(
+      (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down,
+    ),
+  ).first;
+  await tester.scrollUntilVisible(target, delta, scrollable: viewport);
+  await tester.pumpAndSettle();
+}
+
+class _LayoutProbe extends SingleChildRenderObjectWidget {
+  const _LayoutProbe({required this.onLayout, required super.child});
+
+  final VoidCallback onLayout;
+
+  @override
+  _RenderLayoutProbe createRenderObject(BuildContext context) =>
+      _RenderLayoutProbe(onLayout);
+}
+
+class _RenderLayoutProbe extends RenderProxyBox {
+  _RenderLayoutProbe(this.onLayout);
+
+  final VoidCallback onLayout;
+
+  @override
+  void performLayout() {
+    onLayout();
+    super.performLayout();
+  }
 }

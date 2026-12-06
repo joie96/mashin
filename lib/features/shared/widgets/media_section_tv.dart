@@ -93,28 +93,103 @@ class TvPage extends StatefulWidget {
   final bool isContentReadOnly;
   final bool autofocus;
 
+  static bool focusFromStart(FocusScopeNode scope) {
+    final page = scope.descendants.whereType<_TvPageFocusNode>().firstOrNull;
+    if (page == null) return false;
+    page.focusFromStart();
+    return true;
+  }
+
   @override
   State<TvPage> createState() => _TvPageState();
 }
 
+abstract class TvSliverSection extends StatefulWidget {
+  const TvSliverSection({super.key});
+}
+
+class _TvPageFocusNode extends FocusNode {
+  _TvPageFocusNode(this.focusFromStart) : super(debugLabel: 'TV page');
+
+  final VoidCallback focusFromStart;
+}
+
 class _TvPageState extends State<TvPage> {
   final _scroll = ScrollController();
-  final _pageFocus = FocusNode(debugLabel: 'TV page');
+  late final _pageFocus = _TvPageFocusNode(_focusFromStart);
   final _selection = TvSelectionController();
+  final _sectionKeys = <Object, GlobalKey>{};
+  final _lastTileOffsets = <Object, Offset>{};
+  final _sectionStorage = PageStorageBucket();
+  late Map<Object, int> _sectionIndices = _indexSections();
+  Object? _focusedSection;
+  int? _pendingDirection;
+  int _focusRequest = 0;
 
   @override
   void didUpdateWidget(TvPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final indices = _indexSections();
+    if (indices.length != _sectionIndices.length ||
+        indices.entries.any(
+          (entry) => _sectionIndices[entry.key] != entry.value,
+        )) {
+      _cancelPendingFocus();
+      _sectionKeys.removeWhere((id, _) => !indices.containsKey(id));
+      _lastTileOffsets.removeWhere((id, _) => !indices.containsKey(id));
+    }
+    _sectionIndices = indices;
     if (oldWidget.isContentReadOnly &&
         !widget.isContentReadOnly &&
         _pageFocus.hasPrimaryFocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _pageFocus.hasPrimaryFocus) {
-          _focusAdjacentSection(_pageFocus, 1);
+          _focusAdjacentSection(1);
         }
       });
     }
   }
+
+  void _cancelPendingFocus() {
+    _focusRequest++;
+    _pendingDirection = null;
+  }
+
+  void _focusFromStart() {
+    _cancelPendingFocus();
+    _pageFocus.requestFocus();
+    if (widget.isContentReadOnly || !_scroll.hasClients) return;
+    final request = _focusRequest;
+    final position = _scroll.position;
+    if (position.pixels != position.minScrollExtent) {
+      position.jumpTo(position.minScrollExtent);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && request == _focusRequest && _pageFocus.hasFocus) {
+          _focusSectionFrom(0, 1, null, request, fromStart: true);
+        }
+      });
+    } else {
+      _focusSectionFrom(0, 1, null, request, fromStart: true);
+    }
+  }
+
+  // The opening section has a reserved slot; keyed shelves keep their identity after reordering.
+  Object _sectionId(int index) {
+    if (index == 0) return 0;
+    final section = widget.sections[index - 1];
+    final id = section.key ?? index;
+    return section is TvSliverSection ? (TvSliverSection, id) : id;
+  }
+
+  Map<Object, int> _indexSections() => {
+    for (var index = 0; index <= widget.sections.length; index++)
+      _sectionId(index): index,
+  };
+
+  BuildContext? _sectionContext(int index) =>
+      index < 0 || index > widget.sections.length
+      ? null
+      : _sectionKeys[_sectionId(index)]?.currentContext;
 
   @override
   void dispose() {
@@ -141,7 +216,7 @@ class _TvPageState extends State<TvPage> {
     };
     if (direction == null) return KeyEventResult.ignored;
     if (!widget.isContentReadOnly) {
-      _focusAdjacentSection(page, direction);
+      _focusAdjacentSection(direction);
     } else {
       final position = _scroll.position;
       final target = (position.pixels + direction * 144).clamp(
@@ -159,35 +234,194 @@ class _TvPageState extends State<TvPage> {
     return KeyEventResult.handled;
   }
 
-  void _focusAdjacentSection(FocusNode page, int direction) {
-    final sections =
-        page.descendants
-            .where((node) => node.context?.widget is _TvSectionFocus)
-            .where((node) => node.traversalDescendants.isNotEmpty)
-            .toList()
-          ..sort((first, second) => first.rect.top.compareTo(second.rect.top));
-    final current = sections.indexWhere((section) => section.hasFocus);
-    final target = current < 0
-        ? (direction > 0 ? 0 : sections.length - 1)
-        : current + direction;
-    if (target < 0 || target >= sections.length) return;
-
+  void _focusAdjacentSection(int direction) {
+    if (_pendingDirection == direction) return;
+    _pendingDirection = null;
+    final request = ++_focusRequest;
+    final current = _sectionIndices[_focusedSection];
     final focused = FocusManager.instance.primaryFocus;
-    final tiles = sections[target].traversalDescendants.toList();
-    if (current >= 0 && focused != null) {
-      final column = focused.rect.center.dx;
-      tiles.sort((first, second) {
-        final distance = (first.rect.center.dx - column).abs().compareTo(
-          (second.rect.center.dx - column).abs(),
-        );
-        return distance != 0
-            ? distance
-            : direction * first.rect.top.compareTo(second.rect.top);
-      });
+    final column = current == null ? null : focused?.rect.center.dx;
+    if (current != null && focused != null) {
+      final context = _sectionContext(current);
+      if (context != null) {
+        final section = Focus.of(context);
+        _lastTileOffsets[_sectionId(current)] =
+            focused.rect.center - section.rect.topLeft;
+      }
     }
-    final tile = tiles.first;
-    tile.requestFocus();
-    _revealShelfTile(tile.context!, movingLeft: false);
+    final count = widget.sections.length + 1;
+    final start = current == null
+        ? (direction > 0 ? 0 : count - 1)
+        : current + direction;
+    _focusSectionFrom(start, direction, column, request);
+  }
+
+  void _focusSectionFrom(
+    int start,
+    int direction,
+    double? column,
+    int request, {
+    bool hasMovedViewport = false,
+    bool fromStart = false,
+  }) {
+    final count = widget.sections.length + 1;
+    for (var index = start; index >= 0 && index < count; index += direction) {
+      if (index == 0 &&
+          widget.openingShelf == null &&
+          widget.pageHeader == null) {
+        continue;
+      }
+      final context = _sectionContext(index);
+      if (context == null) {
+        _mountSection(
+          index,
+          direction,
+          column,
+          request,
+          hasMovedViewport,
+          fromStart,
+        );
+        return;
+      }
+      final section = Focus.of(context);
+        final isSliver =
+          index > 0 && widget.sections[index - 1] is TvSliverSection;
+      final savedOffset = fromStart ? null : _lastTileOffsets[_sectionId(index)];
+      final savedCenter = savedOffset == null
+          ? null
+          : section.rect.topLeft + savedOffset;
+      final targetColumn = savedCenter?.dx ?? column;
+      FocusNode? target;
+      for (final tile in section.traversalDescendants) {
+        final previous = target;
+        if (previous == null) {
+          target = tile;
+        } else if (isSliver) {
+          if (direction * tile.rect.top.compareTo(previous.rect.top) < 0) {
+            target = tile;
+          }
+        } else if (fromStart) {
+          final position = tile.rect;
+          final previousPosition = previous.rect;
+          if (position.left < previousPosition.left ||
+                (position.left == previousPosition.left &&
+                  position.top < previousPosition.top)) {
+            target = tile;
+          }
+        } else if (targetColumn != null) {
+          final distance = (tile.rect.center.dx - targetColumn).abs().compareTo(
+            (previous.rect.center.dx - targetColumn).abs(),
+          );
+          final rowOrder = savedCenter == null
+              ? direction * tile.rect.top.compareTo(previous.rect.top)
+              : (tile.rect.center.dy - savedCenter.dy).abs().compareTo(
+                  (previous.rect.center.dy - savedCenter.dy).abs(),
+                );
+            if (distance < 0 || (distance == 0 && rowOrder < 0)) {
+            target = tile;
+          }
+        }
+      }
+      if (target == null && isSliver && !hasMovedViewport) {
+        final render = context.findRenderObject()!;
+        _scroll.position.ensureVisible(
+          render,
+          alignment: direction > 0 ? 0 : 1,
+        );
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && request == _focusRequest && _pageFocus.hasFocus) {
+            _focusSectionFrom(
+              index,
+              direction,
+              column,
+              request,
+              hasMovedViewport: true,
+              fromStart: fromStart,
+            );
+          }
+        });
+        return;
+      }
+      if (target == null) continue;
+      if (fromStart) {
+        final horizontal = Scrollable.maybeOf(
+          target.context!,
+          axis: Axis.horizontal,
+        )?.position;
+        if (horizontal != null &&
+            horizontal.pixels != horizontal.minScrollExtent) {
+          horizontal.jumpTo(horizontal.minScrollExtent);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && request == _focusRequest && _pageFocus.hasFocus) {
+              _focusSectionFrom(
+                index,
+                direction,
+                null,
+                request,
+                fromStart: true,
+              );
+            }
+          });
+          return;
+        }
+      }
+      target.requestFocus();
+      _revealShelfTile(target.context!, movingLeft: false);
+      return;
+    }
+    if (hasMovedViewport) _restoreFocusedSectionPosition();
+  }
+
+  // Move only as far as needed to let the sliver build the next candidate.
+  void _mountSection(
+    int index,
+    int direction,
+    double? column,
+    int request,
+    bool hasMovedViewport,
+    bool fromStart,
+  ) {
+    final position = _scroll.position;
+    final adjacent = _sectionContext(index - direction)?.findRenderObject();
+    final viewport = adjacent == null
+        ? null
+        : RenderAbstractViewport.maybeOf(adjacent);
+    final offset = adjacent != null && viewport != null
+        ? viewport.getOffsetToReveal(adjacent, direction > 0 ? 0 : 1).offset
+        : position.pixels + direction * position.viewportDimension / 2;
+    var target = offset.clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if ((target - position.pixels) * direction <= 0.5) {
+      target = (position.pixels + direction * position.viewportDimension / 2)
+          .clamp(position.minScrollExtent, position.maxScrollExtent);
+    }
+    if (target == position.pixels) {
+      if (hasMovedViewport) _restoreFocusedSectionPosition();
+      return;
+    }
+    _pendingDirection = direction;
+    position.jumpTo(target.toDouble());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || request != _focusRequest) return;
+      _pendingDirection = null;
+      if (_pageFocus.hasFocus && _scroll.hasClients) {
+        _focusSectionFrom(
+          index,
+          direction,
+          column,
+          request,
+          hasMovedViewport: true,
+          fromStart: fromStart,
+        );
+      }
+    });
+  }
+
+  void _restoreFocusedSectionPosition() {
+    final context = _sectionKeys[_focusedSection]?.currentContext;
+    if (context != null) _centerSection(context);
   }
 
   void _centerSection(BuildContext context) {
@@ -196,8 +430,8 @@ class _TvPageState extends State<TvPage> {
     final focused = FocusManager.instance.primaryFocus?.context
         ?.findRenderObject();
     final target =
-        section is RenderBox &&
-            section.size.height > _scroll.position.viewportDimension &&
+        (section is! RenderBox ||
+          section.size.height > _scroll.position.viewportDimension) &&
             focused != null &&
             focused.attached
         ? focused
@@ -210,14 +444,26 @@ class _TvPageState extends State<TvPage> {
     );
   }
 
-  Widget _buildSection(Widget section) => Builder(
-    builder: (context) => _TvSectionFocus(
+  Widget _buildSection(int index, Widget section) {
+    final id = _sectionId(index);
+    return _TvSectionFocus(
+      keepFocused: section is! TvSliverSection,
+      includeSemantics: section is! TvSliverSection,
       onFocusChange: (isFocused) {
-        if (isFocused) _centerSection(context);
+        if (isFocused) {
+          _focusedSection = id;
+          final context = _sectionKeys[id]?.currentContext;
+          if (context != null) _centerSection(context);
+        } else if (_focusedSection == id) {
+          _focusedSection = null;
+        }
       },
-      child: section,
-    ),
-  );
+      child: Builder(
+        key: _sectionKeys.putIfAbsent(id, GlobalKey.new),
+        builder: (_) => section,
+      ),
+    );
+  }
 
   Widget _buildHeading(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -248,40 +494,86 @@ class _TvPageState extends State<TvPage> {
     focusNode: _pageFocus,
     autofocus: widget.autofocus,
     skipTraversal: !widget.isContentReadOnly,
+    onFocusChange: (hasFocus) {
+      if (!hasFocus) _cancelPendingFocus();
+    },
     onKeyEvent: _handleDirection,
     child: LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        controller: _scroll,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (widget.openingShelf case final opening?)
-              _TvOpeningShelf(
-                key: ValueKey(opening.firstTile.title),
-                viewportHeight: constraints.maxHeight,
-                firstTile: opening.firstTile,
-                heading: _buildHeading(context),
-                child: _buildSection(opening.section),
-              )
-            else if (widget.pageHeader case final header?)
-              _buildSection(header)
-            else
-              Padding(
-                padding: const EdgeInsets.only(top: 18),
-                child: _buildHeading(context),
-              ),
-            for (final section in widget.sections)
-              Padding(
-                padding: const EdgeInsets.only(top: 24),
-                child: _buildSection(section),
-              ),
-            if (!widget.isContentReadOnly)
-              SizedBox(height: constraints.maxHeight / 2),
-          ],
+      builder: (context, constraints) => PageStorage(
+        bucket: _sectionStorage,
+        child: CustomScrollView(
+          key: const ValueKey('tv-page-scroll'),
+          controller: _scroll,
+          slivers: _buildSlivers(constraints.maxHeight),
         ),
       ),
     ),
   );
+
+  // Keep box groups lazy without nesting a second vertical viewport for tables.
+  List<Widget> _buildSlivers(double viewportHeight) {
+    final slivers = <Widget>[];
+    var start = 0;
+    for (final (offset, section) in widget.sections.indexed) {
+      if (section is! TvSliverSection) continue;
+      final index = offset + 1;
+      if (start < index) slivers.add(_buildBoxSections(start, index, viewportHeight));
+      slivers.add(
+        SliverPadding(
+          key: ValueKey(_sectionId(index)),
+          padding: const EdgeInsets.only(top: 24, left: 16),
+          sliver: _buildSection(index, section),
+        ),
+      );
+      start = index + 1;
+    }
+    slivers.add(_buildBoxSections(start, widget.sections.length + 2, viewportHeight));
+    return slivers;
+  }
+
+  Widget _buildBoxSections(int start, int end, double viewportHeight) =>
+      SliverList.builder(
+        itemCount: end - start,
+        findChildIndexCallback: (key) {
+          final index = key is PageStorageKey<Object>
+              ? _sectionIndices[key.value]
+              : null;
+          return index != null && index >= start && index < end
+              ? index - start
+              : null;
+        },
+        itemBuilder: (context, offset) {
+          final index = start + offset;
+          if (index == 0) return _buildPageStart(context, viewportHeight);
+          if (index > widget.sections.length) {
+            return SizedBox(
+              height: widget.isContentReadOnly ? 0 : viewportHeight / 2,
+            );
+          }
+          return Padding(
+            key: PageStorageKey<Object>(_sectionId(index)),
+            padding: const EdgeInsets.only(top: 24),
+            child: _buildSection(index, widget.sections[index - 1]),
+          );
+        },
+      );
+
+  Widget _buildPageStart(BuildContext context, double viewportHeight) {
+    if (widget.openingShelf case final opening?) {
+      return _TvOpeningShelf(
+        key: PageStorageKey(opening.firstTile.title),
+        viewportHeight: viewportHeight,
+        firstTile: opening.firstTile,
+        heading: _buildHeading(context),
+        child: _buildSection(0, opening.section),
+      );
+    }
+    if (widget.pageHeader case final header?) return _buildSection(0, header);
+    return Padding(
+      padding: const EdgeInsets.only(top: 18),
+      child: _buildHeading(context),
+    );
+  }
 }
 
 class _TvOpeningShelf extends StatefulWidget {
@@ -443,9 +735,44 @@ class _TvBackdropEllipse extends GradientTransform {
   }
 }
 
-class _TvSectionFocus extends Focus {
-  const _TvSectionFocus({required super.child, required super.onFocusChange})
-    : super(canRequestFocus: false);
+class _TvSectionFocus extends StatefulWidget {
+  const _TvSectionFocus({
+    required this.child,
+    required this.onFocusChange,
+    required this.keepFocused,
+    required this.includeSemantics,
+  });
+
+  final Widget child;
+  final ValueChanged<bool> onFocusChange;
+  final bool keepFocused;
+  final bool includeSemantics;
+
+  @override
+  State<_TvSectionFocus> createState() => _TvSectionFocusState();
+}
+
+class _TvSectionFocusState extends State<_TvSectionFocus>
+    with AutomaticKeepAliveClientMixin {
+  bool _hasFocus = false;
+
+  @override
+  bool get wantKeepAlive => widget.keepFocused && _hasFocus;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return Focus(
+      canRequestFocus: false,
+      includeSemantics: widget.includeSemantics,
+      onFocusChange: (hasFocus) {
+        _hasFocus = hasFocus;
+        updateKeepAlive();
+        widget.onFocusChange(hasFocus);
+      },
+      child: widget.child,
+    );
+  }
 }
 
 void _revealShelfTile(BuildContext context, {required bool movingLeft}) {
@@ -457,11 +784,11 @@ void _revealShelfTile(BuildContext context, {required bool movingLeft}) {
   final start = viewport.getOffsetToReveal(tile, 0).offset;
   final end = viewport.getOffsetToReveal(tile, 1).offset;
   final pixels = position.pixels;
-  final target = (end <= start
-          ? pixels.clamp(end, start)
-          : movingLeft
-          ? start
-          : end)
+    final target = (end <= start
+        ? pixels.clamp(end, start)
+        : movingLeft
+        ? start
+        : end)
       .clamp(position.minScrollExtent, position.maxScrollExtent);
   if (target == pixels) {
     if (position.isScrollingNotifier.value) position.jumpTo(pixels);
@@ -601,7 +928,7 @@ class TvMediaSection extends StatelessWidget {
     return KeyEventResult.handled;
   }
 
-  int? _columnOf(FocusNode tile) => tile.context
+    int? _columnOf(FocusNode tile) => tile.context
       ?.getInheritedWidgetOfExactType<_TvShelfColumnIndex>()
       ?.index;
 
@@ -829,6 +1156,7 @@ class TvMediaCard extends StatelessWidget {
     this.buildRow,
     this.onOpen,
     this.buildAdditionalSelectionActions,
+    this.focusNode,
   });
 
   final TvMediaTile item;
@@ -844,6 +1172,7 @@ class TvMediaCard extends StatelessWidget {
   final Widget Function(Widget cover)? buildRow;
   final VoidCallback? onOpen;
   final TvSelectionActions? buildAdditionalSelectionActions;
+  final FocusNode? focusNode;
 
   static Color _focusedTitleColor(Color accent, Color background) {
     final backgroundLuminance = background.computeLuminance();
@@ -853,7 +1182,7 @@ class TvMediaCard extends StatelessWidget {
     for (var step = 3; step < 10; step++) {
       final candidate = Color.lerp(accent, contrastColor, step / 10)!;
       final luminance = candidate.computeLuminance();
-      final contrast = (math.max(luminance, backgroundLuminance) + 0.05) /
+        final contrast = (math.max(luminance, backgroundLuminance) + 0.05) /
           (math.min(luminance, backgroundLuminance) + 0.05);
       if (contrast >= 4.5) return candidate;
     }
@@ -1005,6 +1334,7 @@ class TvMediaCard extends StatelessWidget {
     Widget buildButton(double scale, bool isSelected, VoidCallback onPressed) =>
         FilledButton(
           onPressed: onPressed,
+          focusNode: focusNode,
           onFocusChange: notifyFocus,
           style: tvButtonStyle(
             context,

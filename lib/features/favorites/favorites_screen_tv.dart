@@ -62,18 +62,22 @@ class _FavoritesScreenTvState extends State<FavoritesScreenTv> {
               : null,
           sections: [
             MediaListSectionTv(
+              key: const ValueKey('tracks'),
               title: 'Titel',
               items: controller.tracks.map(tile).toList(),
             ),
             MediaRowSectionTv(
+              key: const ValueKey('albums'),
               title: 'Alben',
               items: controller.albums.map(tile).toList(),
             ),
             MediaRowSectionTv(
+              key: const ValueKey('playlists'),
               title: 'Playlists',
               items: controller.playlists.map(tile).toList(),
             ),
             MediaRowSectionTv(
+              key: const ValueKey('artists'),
               title: 'Künstler:innen',
               items: controller.artists.map(tile).toList(),
             ),
