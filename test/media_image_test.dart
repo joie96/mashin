@@ -107,6 +107,7 @@ void main() {
               items: sectionItems ?? items,
               isLoading: isLoading,
               emptyText: 'Empty',
+              coreBridge: bridge,
             ),
             'desktop-list' => MediaListSectionDesktop<Track>(
               title: 'Tracks',
@@ -164,6 +165,17 @@ void main() {
         expect(reads, 0);
         await tester.pumpWidget(section(false));
         await tester.pumpAndSettle();
+        if (variant == 'mobile-list') {
+          final artwork = find.byType(MediaArtwork);
+          expect(artwork, findsOneWidget);
+          expect(
+            find.descendant(of: artwork, matching: find.byType(IconButton)),
+            findsNothing,
+          );
+          await tester.tap(artwork);
+          await tester.pumpAndSettle();
+          expect(bridge.playedItems, items);
+        }
         final imageStates = tester.stateList(find.byType(MediaImage)).toList();
         final decodedImageStates = tester
             .stateList(find.byType(Image))
@@ -2518,4 +2530,17 @@ class _ControlledDeferredLoadingPhysics extends ClampingScrollPhysics {
   ) => shouldDefer();
 }
 
-class _UnusedCoreBridge extends Fake implements MashinCoreBridgeApi {}
+class _UnusedCoreBridge extends Fake implements MashinCoreBridgeApi {
+  List<MediaItem>? playedItems;
+
+  @override
+  Future<void> queuePlayMedia(
+    List<MediaItem> items, {
+    QueueOption option = QueueOption.replace,
+    int? startItem,
+    bool shuffle = false,
+    String? providerInstance,
+  }) async {
+    playedItems = items;
+  }
+}

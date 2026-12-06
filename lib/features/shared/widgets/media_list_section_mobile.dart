@@ -273,9 +273,6 @@ class _MediaListSectionMobileState<T extends MediaItem>
       onToggleSelection: () =>
           _selectionController.toggle(index, widget.items.length),
       coreEvents: widget.coreEvents,
-      onPlayTap: widget.coreBridge == null
-          ? null
-          : () => unawaited(_playTracksFromIndex(index)),
       onMoreTap: widget.onSelectionMenuTap == null
           ? null
           : (anchor) => widget.onSelectionMenuTap!(<T>[item]),
@@ -306,7 +303,6 @@ class _MobileListTrackTile extends StatelessWidget {
     required this.onTap,
     required this.onToggleSelection,
     this.coreEvents,
-    this.onPlayTap,
     this.onMoreTap,
   });
 
@@ -318,7 +314,6 @@ class _MobileListTrackTile extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback onToggleSelection;
   final MashinCoreBridgeEvents? coreEvents;
-  final VoidCallback? onPlayTap;
   final ValueChanged<BuildContext>? onMoreTap;
 
   @override
@@ -360,7 +355,6 @@ class _MobileListTrackTile extends StatelessWidget {
                         fallbackIcon: Icons.music_note_outlined,
                         size: 52,
                         radius: 8,
-                        onPlayTap: track.canPlay ? onPlayTap : null,
                       ),
                       const SizedBox(width: 10),
                       Expanded(
