@@ -74,10 +74,12 @@ Widget _app({
 AppUpdate _update() => AppUpdate(
   version: Version.parse('0.0.2-beta.5'),
   notes: 'Release notes',
-  fileName: 'Mashin-0.0.2-beta.5-mobile-android-arm64.apk',
-  downloadUrl: Uri.https('github.com', '/installer.apk'),
-  checksumUrl: Uri.https('github.com', '/installer.apk.sha256'),
-  size: 100,
+  package: AppUpdatePackage(
+    fileName: 'Mashin-0.0.2-beta.5-mobile-android-arm64.apk',
+    downloadUrl: Uri.https('github.com', '/installer.apk'),
+    checksumUrl: Uri.https('github.com', '/installer.apk.sha256'),
+    size: 100,
+  ),
 );
 
 void main() {
@@ -87,10 +89,12 @@ void main() {
     final release = AppUpdate(
       version: Version(2, 0, 0),
       notes: List.generate(40, (index) => 'Release note $index').join('\n\n'),
-      fileName: 'Mashin-2.0.0-tv-android-arm64.apk',
-      downloadUrl: Uri.https('github.com', '/tv.apk'),
-      checksumUrl: Uri.https('github.com', '/tv.apk.sha256'),
-      size: 100,
+      package: AppUpdatePackage(
+        fileName: 'Mashin-2.0.0-tv-android-arm64.apk',
+        downloadUrl: Uri.https('github.com', '/tv.apk'),
+        checksumUrl: Uri.https('github.com', '/tv.apk.sha256'),
+        size: 100,
+      ),
     );
     final service = _UpdateService()..update = release;
     await tester.pumpWidget(
@@ -141,6 +145,42 @@ void main() {
     await press(LogicalKeyboardKey.select);
     expect(service.pendingDownload, isNull);
     expect(hasFocus('Update suchen'), isTrue);
+  });
+
+  testWidgets('shows newer release without enabling an unavailable download', (
+    tester,
+  ) async {
+    final service = _UpdateService()
+      ..update = AppUpdate(version: Version(2, 0, 0), notes: 'Release notes');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: Scaffold(
+          body: SettingsInfoView(isEmbedded: true, service: service),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Update suchen'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Update 2.0.0 verfügbar'), findsOneWidget);
+    expect(
+      find.text('Für dieses Gerät ist kein automatischer Download verfügbar.'),
+      findsOneWidget,
+    );
+    final updateButton = find.widgetWithText(FilledButton, 'Update');
+    expect(tester.widget<FilledButton>(updateButton).onPressed, isNull);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(
+      Focus.of(tester.element(find.text('Abbrechen'))).hasPrimaryFocus,
+      isTrue,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    expect(find.byType(AppUpdateDialog), findsNothing);
+    expect(service.requestedDownload, isNull);
   });
 
   testWidgets(
@@ -220,13 +260,58 @@ void main() {
         target: installer.key,
         channel: UpdateChannel.stable,
       );
-      expect(update?.fileName, installer.value);
+      expect(update?.package?.fileName, installer.value);
       expect(
-        update?.checksumUrl.pathSegments.last,
+        update?.package?.checksumUrl.pathSegments.last,
         '${installer.value}.sha256',
       );
     }
   });
+
+  test(
+    'reports the newest allowed tag without a matching installer pair',
+    () async {
+      Map<String, Object> asset(String tag, String name) => {
+        'name': name,
+        'browser_download_url':
+            'https://github.com/joie96/mashin/releases/download/$tag/$name',
+        'size': 100,
+      };
+      const olderPackage = 'Mashin-1.1.0-tv-android-arm64.apk';
+      const newestPackage = 'Mashin-1.2.0-tv-android-arm64.apk';
+      final releases = jsonEncode([
+        {
+          'tag_name': 'v1.1.0',
+          'assets': [
+            asset('v1.1.0', olderPackage),
+            asset('v1.1.0', '$olderPackage.sha256'),
+          ],
+        },
+        {
+          'tag_name': 'v1.2.0',
+          'assets': [asset('v1.2.0', newestPackage)],
+        },
+        {'tag_name': 'v1.3.0', 'draft': true},
+        {'tag_name': 'v1.3.0-beta.1', 'prerelease': true},
+      ]);
+      final service = AppUpdateService(
+        createClient: () =>
+            MockClient((_) async => http.Response(releases, 200)),
+      );
+
+      final update = await service.findUpdate(
+        currentVersion: Version(1, 0, 0),
+        target: UpdateTarget.androidTvArm64,
+        channel: UpdateChannel.stable,
+      );
+      expect(update?.version, Version(1, 2, 0));
+      expect(update?.package, isNull);
+      await expectLater(
+        service.download(update!, onProgress: (_) {}),
+        throwsStateError,
+      );
+    },
+  );
 
   testWidgets('waits for startup readiness and checks only once', (
     tester,

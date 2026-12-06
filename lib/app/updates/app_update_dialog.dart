@@ -247,6 +247,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
   @override
   Widget build(BuildContext context) {
     final isBusy = _isDownloading || _isInstalling;
+    final hasUpdatePackage = widget.update.package != null;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final palette =
@@ -362,6 +363,15 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                               ),
                       ),
                     ),
+                    if (!hasUpdatePackage) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        'Für dieses Gerät ist kein automatischer Download verfügbar.',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                    ],
                     if (isBusy) ...[
                       const SizedBox(height: 12),
                       Text(
@@ -418,8 +428,10 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                           child: const Text('Abbrechen'),
                         ),
                         FilledButton(
-                          onPressed: isBusy ? null : _startUpdate,
-                          style: widget.isTv
+                          onPressed: isBusy || !hasUpdatePackage
+                              ? null
+                              : _startUpdate,
+                          style: widget.isTv && hasUpdatePackage
                               ? tvButtonStyle(context, isSelected: true)
                               : FilledButton.styleFrom(
                                   backgroundColor: colors.primary,

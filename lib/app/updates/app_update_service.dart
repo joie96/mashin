@@ -31,17 +31,21 @@ enum UpdateTarget {
 }
 
 class AppUpdate {
-  const AppUpdate({
-    required this.version,
-    required this.notes,
+  const AppUpdate({required this.version, required this.notes, this.package});
+
+  final Version version;
+  final String notes;
+  final AppUpdatePackage? package;
+}
+
+class AppUpdatePackage {
+  const AppUpdatePackage({
     required this.fileName,
     required this.downloadUrl,
     required this.checksumUrl,
     required this.size,
   });
 
-  final Version version;
-  final String notes;
   final String fileName;
   final Uri downloadUrl;
   final Uri checksumUrl;
@@ -79,7 +83,6 @@ class AppUpdateService {
   // Release discovery and version selection.
   Future<AppUpdate?> checkForUpdate() async {
     final target = updateTarget ?? UpdateTarget.current;
-    if (target == null) return null;
     final currentVersion = await getInstalledVersion();
     return findUpdate(
       currentVersion: currentVersion,
@@ -113,7 +116,7 @@ class AppUpdateService {
 
   Future<AppUpdate?> findUpdate({
     required Version currentVersion,
-    required UpdateTarget target,
+    required UpdateTarget? target,
     required UpdateChannel channel,
   }) async {
     final client = _createClient();
@@ -151,34 +154,19 @@ class AppUpdateService {
                     _compareVersions(version, newest.version) <= 0)) {
               continue;
             }
-            final name = 'Mashin-$version-${target.assetSuffix}';
-            final assets = (release['assets'] as List<dynamic>)
-                .cast<Map<String, dynamic>>();
-            final installers = assets.where((asset) => asset['name'] == name);
-            final checksums = assets.where(
-              (asset) => asset['name'] == '$name.sha256',
-            );
-            if (installers.length != 1 || checksums.length != 1) continue;
-            final installer = installers.single;
-            final downloadUrl = Uri.parse(
-              installer['browser_download_url'] as String,
-            );
-            final checksumUrl = Uri.parse(
-              checksums.single['browser_download_url'] as String,
-            );
-            if (!_isReleaseAsset(downloadUrl, tag, name) ||
-                !_isReleaseAsset(checksumUrl, tag, '$name.sha256')) {
-              continue;
-            }
-            final size = installer['size'] as int;
-            if (size <= 0) continue;
             newest = AppUpdate(
               version: version,
-              notes: release['body'] as String? ?? '',
-              fileName: name,
-              downloadUrl: downloadUrl,
-              checksumUrl: checksumUrl,
-              size: size,
+              notes: switch (release['body']) {
+                String notes => notes,
+                _ => '',
+              },
+              package: target == null
+                  ? null
+                  : _findInstallablePackage(
+                      release['assets'],
+                      tag: tag,
+                      fileName: 'Mashin-$version-${target.assetSuffix}',
+                    ),
             );
           } on FormatException {
             continue;
@@ -199,6 +187,10 @@ class AppUpdateService {
     AppUpdate update, {
     required void Function(double progress) onProgress,
   }) async {
+    final package = update.package;
+    if (package == null) {
+      throw StateError('Für dieses Release ist kein Update-Paket verfügbar.');
+    }
     if (_downloadClient != null) {
       throw StateError('Ein Update-Download ist bereits aktiv.');
     }
@@ -213,20 +205,20 @@ class AppUpdateService {
       ).create(recursive: true);
       staging = await updates.createTemp('installer-');
       final checksum = await client
-          .get(update.checksumUrl)
+          .get(package.checksumUrl)
           .timeout(const Duration(seconds: 20));
       _requireSuccess(checksum.statusCode);
       final checksumMatch = RegExp(
         r'^([a-fA-F0-9]{64})\s+\*?([^\r\n]+)\s*$',
       ).firstMatch(checksum.body.trim());
-      if (checksumMatch == null || checksumMatch[2] != update.fileName) {
+      if (checksumMatch == null || checksumMatch[2] != package.fileName) {
         throw const FormatException('Ungültige SHA-256-Prüfsumme.');
       }
       final response = await client
-          .send(http.Request('GET', update.downloadUrl))
+          .send(http.Request('GET', package.downloadUrl))
           .timeout(const Duration(seconds: 30));
       _requireSuccess(response.statusCode);
-      final partial = File('${staging.path}/${update.fileName}.part');
+      final partial = File('${staging.path}/${package.fileName}.part');
       final sink = partial.openWrite();
       var received = 0;
       try {
@@ -235,17 +227,17 @@ class AppUpdateService {
         )) {
           if (_isCancelled) throw UpdateCancelled();
           received += chunk.length;
-          if (received > update.size) {
+          if (received > package.size) {
             throw const FormatException('Ungültige Downloadgröße.');
           }
           sink.add(chunk);
-          onProgress(received / update.size);
+          onProgress(received / package.size);
         }
       } finally {
         await sink.close();
       }
       if (_isCancelled) throw UpdateCancelled();
-      if (received != update.size) {
+      if (received != package.size) {
         throw const FormatException('Der Download ist unvollständig.');
       }
       final digest = await sha256.bind(partial.openRead()).first;
@@ -253,7 +245,7 @@ class AppUpdateService {
         throw const FormatException('Die SHA-256-Prüfung ist fehlgeschlagen.');
       }
       if (_isCancelled) throw UpdateCancelled();
-      return await partial.rename('${staging.path}/${update.fileName}');
+      return await partial.rename('${staging.path}/${package.fileName}');
     } catch (error) {
       if (staging != null && await staging.exists()) {
         await staging.delete(recursive: true);
@@ -269,6 +261,43 @@ class AppUpdateService {
   void cancelDownload() {
     _isCancelled = true;
     _downloadClient?.close();
+  }
+
+  static AppUpdatePackage? _findInstallablePackage(
+    Object? value, {
+    required String tag,
+    required String fileName,
+  }) {
+    if (value is! List<dynamic>) return null;
+    final assets = value.whereType<Map<String, dynamic>>();
+    final checksumName = '$fileName.sha256';
+    final installers = assets.where((asset) => asset['name'] == fileName);
+    final checksums = assets.where((asset) => asset['name'] == checksumName);
+    if (installers.length != 1 || checksums.length != 1) return null;
+    final installer = installers.single;
+    final size = installer['size'];
+    final downloadLink = installer['browser_download_url'];
+    final checksumLink = checksums.single['browser_download_url'];
+    if (size is! int ||
+        size <= 0 ||
+        downloadLink is! String ||
+        checksumLink is! String) {
+      return null;
+    }
+    final downloadUrl = Uri.tryParse(downloadLink);
+    final checksumUrl = Uri.tryParse(checksumLink);
+    if (downloadUrl == null ||
+        checksumUrl == null ||
+        !_isReleaseAsset(downloadUrl, tag, fileName) ||
+        !_isReleaseAsset(checksumUrl, tag, checksumName)) {
+      return null;
+    }
+    return AppUpdatePackage(
+      fileName: fileName,
+      downloadUrl: downloadUrl,
+      checksumUrl: checksumUrl,
+      size: size,
+    );
   }
 
   // Match the installer version ordering in build_release.ps1: dev, beta, stable.
