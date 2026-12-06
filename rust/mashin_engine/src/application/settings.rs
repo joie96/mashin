@@ -43,7 +43,9 @@ impl ApplicationState {
             .session_configuration
             .clone()
             .ok_or_else(|| "a restored session is required before saving settings".to_string())?;
-        session.theme = update.theme;
+        if let Some(theme) = update.theme {
+            session.theme = Some(theme);
+        }
         session.accent_color = update.accent_color;
         session.log_level = update.log_level;
         session.should_show_multi_device_button = update.should_show_multi_device_button;

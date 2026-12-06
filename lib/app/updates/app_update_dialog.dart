@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../features/shared/widgets/media_section_tv.dart';
 import '../theme/app_theme.dart';
 import 'app_update_installer.dart';
 import 'app_update_service.dart';
@@ -144,11 +145,13 @@ class AppUpdateDialog extends StatefulWidget {
     required this.update,
     required this.service,
     this.install = AppUpdateInstaller.install,
+    this.isTv = false,
   });
 
   final AppUpdate update;
   final AppUpdateService service;
   final Future<void> Function(File file) install;
+  final bool isTv;
 
   @override
   State<AppUpdateDialog> createState() => _AppUpdateDialogState();
@@ -156,6 +159,8 @@ class AppUpdateDialog extends StatefulWidget {
 
 class _AppUpdateDialogState extends State<AppUpdateDialog> {
   final _notesScrollController = ScrollController();
+  final _cancelFocus = FocusNode();
+  bool _areNotesFocused = false;
   bool _isDownloading = false;
   bool _isInstalling = false;
   double _progress = 0;
@@ -167,10 +172,12 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
   void dispose() {
     widget.service.cancelDownload();
     _notesScrollController.dispose();
+    _cancelFocus.dispose();
     super.dispose();
   }
 
   Future<void> _startUpdate() async {
+    if (widget.isTv && _installerFile == null) _cancelFocus.requestFocus();
     setState(() {
       _isDownloading = _installerFile == null;
       _isInstalling = _installerFile != null;
@@ -221,6 +228,22 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
   }
 
   // Release notes and download state.
+  KeyEventResult _scrollNotes(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent || !_notesScrollController.hasClients) {
+      return KeyEventResult.ignored;
+    }
+    final position = _notesScrollController.position;
+    final step = position.viewportDimension / 2;
+    final offset = switch (event.logicalKey) {
+      LogicalKeyboardKey.arrowUp => position.pixels - step,
+      LogicalKeyboardKey.arrowDown => position.pixels + step,
+      _ => position.pixels,
+    }.clamp(position.minScrollExtent, position.maxScrollExtent).toDouble();
+    if (offset == position.pixels) return KeyEventResult.ignored;
+    _notesScrollController.jumpTo(offset);
+    return KeyEventResult.handled;
+  }
+
   @override
   Widget build(BuildContext context) {
     final isBusy = _isDownloading || _isInstalling;
@@ -245,6 +268,25 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
     final changelogUrl = changelogLine == null
         ? 'https://github.com/joie96/mashin/releases/tag/v${widget.update.version}'
         : changelogLine.substring(changelogPrefix.length).trim();
+    final notes = Scrollbar(
+      controller: _notesScrollController,
+      thumbVisibility: true,
+      child: SingleChildScrollView(
+        controller: _notesScrollController,
+        padding: EdgeInsets.all(padding),
+        child: Theme(
+          data: markdownTheme,
+          child: MarkdownBody(
+            data: widget.update.notes.isEmpty
+                ? 'Keine Release-Notizen vorhanden.'
+                : widget.update.notes,
+            styleSheet: MarkdownStyleSheet.fromTheme(markdownTheme),
+            selectable: !widget.isTv,
+            onTapLink: (_, href, _) => unawaited(_openLink(href)),
+          ),
+        ),
+      ),
+    );
     return PopScope(
       canPop: !_isInstalling,
       child: Dialog(
@@ -274,25 +316,26 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
               ),
               Divider(height: 1, color: palette.border),
               Expanded(
-                child: Scrollbar(
-                  controller: _notesScrollController,
-                  thumbVisibility: true,
-                  child: SingleChildScrollView(
-                    controller: _notesScrollController,
-                    padding: EdgeInsets.all(padding),
-                    child: Theme(
-                      data: markdownTheme,
-                      child: MarkdownBody(
-                        data: widget.update.notes.isEmpty
-                            ? 'Keine Release-Notizen vorhanden.'
-                            : widget.update.notes,
-                        styleSheet: MarkdownStyleSheet.fromTheme(markdownTheme),
-                        selectable: true,
-                        onTapLink: (_, href, _) => unawaited(_openLink(href)),
-                      ),
-                    ),
-                  ),
-                ),
+                child: widget.isTv
+                    ? Focus(
+                        debugLabel: 'Release notes',
+                        onFocusChange: (hasFocus) =>
+                            setState(() => _areNotesFocused = hasFocus),
+                        onKeyEvent: _scrollNotes,
+                        child: DecoratedBox(
+                          position: DecorationPosition.foreground,
+                          decoration: BoxDecoration(
+                            border: _areNotesFocused
+                                ? Border.all(
+                                    color: palette.textPrimary,
+                                    width: 2,
+                                  )
+                                : null,
+                          ),
+                          child: notes,
+                        ),
+                      )
+                    : notes,
               ),
               Divider(height: 1, color: palette.border),
               Padding(
@@ -302,15 +345,21 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Align(
-                      alignment: Alignment.centerLeft,
+                      alignment: widget.isTv
+                          ? Alignment.centerRight
+                          : Alignment.centerLeft,
                       child: TextButton.icon(
                         onPressed: () => unawaited(_openLink(changelogUrl)),
                         icon: const Icon(Icons.open_in_new, size: 16),
                         label: const Text('See full changelog'),
-                        style: TextButton.styleFrom(
-                          foregroundColor: palette.textSecondary,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                        ),
+                        style: widget.isTv
+                            ? tvButtonStyle(context)
+                            : TextButton.styleFrom(
+                                foregroundColor: palette.textSecondary,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                              ),
                       ),
                     ),
                     if (isBusy) ...[
@@ -353,23 +402,29 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                       overflowSpacing: 8,
                       children: [
                         TextButton(
+                          autofocus: widget.isTv,
+                          focusNode: _cancelFocus,
                           onPressed: _isInstalling
                               ? null
                               : () {
                                   widget.service.cancelDownload();
                                   Navigator.of(context).pop();
                                 },
-                          style: TextButton.styleFrom(
-                            foregroundColor: palette.textSecondary,
-                          ),
+                          style: widget.isTv
+                              ? tvButtonStyle(context)
+                              : TextButton.styleFrom(
+                                  foregroundColor: palette.textSecondary,
+                                ),
                           child: const Text('Abbrechen'),
                         ),
                         FilledButton(
                           onPressed: isBusy ? null : _startUpdate,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: colors.primary,
-                            foregroundColor: colors.onPrimary,
-                          ),
+                          style: widget.isTv
+                              ? tvButtonStyle(context, isSelected: true)
+                              : FilledButton.styleFrom(
+                                  backgroundColor: colors.primary,
+                                  foregroundColor: colors.onPrimary,
+                                ),
                           child: const Text('Update'),
                         ),
                       ],

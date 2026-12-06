@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="tv_startup_background">#0C0C0C</color>
+
+    <style name="TvNormalTheme" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowBackground">@color/tv_startup_background</item>
+    </style>
+
+    <style name="TvLaunchTheme" parent="TvNormalTheme" />
+</resources>

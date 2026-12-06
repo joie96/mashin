@@ -119,7 +119,9 @@ class _MediaSlideSectionDesktopState<T>
         if (widget.startsTrackRadio && item is Track) {
           await bridge.startRadio(<MediaItem>[item]);
         } else {
-          await bridge.queuePlayMedia(<MediaItem>[item]);
+          await bridge.queuePlayMedia(
+            item is Track ? _playableTracksFromIndex(_currentIndex) : [item],
+          );
         }
       } catch (_) {
         // Keep card interactions responsive when playback rejects an item.
@@ -128,6 +130,13 @@ class _MediaSlideSectionDesktopState<T>
   }
 
   bool get _isTrackSection => T == Track;
+
+  List<Track> _playableTracksFromIndex(int index) =>
+      playbackOrderFrom(widget.items, index)
+          .map(resolvePlayableMediaItem)
+          .whereType<Track>()
+          .where(isValidPlayable)
+          .toList();
 
   List<MediaItem> _playableItems() {
     final List<MediaItem> playItems = <MediaItem>[];

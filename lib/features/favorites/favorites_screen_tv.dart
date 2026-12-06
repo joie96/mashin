@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../app/session/app_session_controller.dart';
+import '../shared/widgets/media_list_section_tv.dart';
 import '../shared/widgets/media_row_section_tv.dart';
 import '../shared/widgets/media_section_tv.dart';
-import '../shared/widgets/media_table_section_tv.dart';
 import '../shared/widgets/session_media_tile_tv.dart';
 import 'favorites_controller.dart';
 
@@ -33,18 +33,20 @@ class _FavoritesScreenTvState extends State<FavoritesScreenTv> {
   @override
   Widget build(BuildContext context) {
     final controller = _controller;
-    if (controller == null)
+    if (controller == null) {
       return const TvPage(
         title: 'Favoriten',
         sections: [],
         isContentReadOnly: true,
       );
+    }
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
         final tile = sessionMediaTileBuilder(
           context,
           widget.session.coreBridge,
+          userDataController: widget.session.userDataController,
         );
         return TvPage(
           title: 'Favoriten',
@@ -59,7 +61,7 @@ class _FavoritesScreenTvState extends State<FavoritesScreenTv> {
               ? 'Wird geladen…'
               : null,
           sections: [
-            MediaTableSectionTv(
+            MediaListSectionTv(
               title: 'Titel',
               items: controller.tracks.map(tile).toList(),
             ),

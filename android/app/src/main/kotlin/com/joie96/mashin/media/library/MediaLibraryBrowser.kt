@@ -55,6 +55,7 @@ internal class MediaLibraryBrowser(
     private val libraryItemsById = ConcurrentHashMap<String, MediaItem>()
     private val serializedMediaItems = ConcurrentHashMap<String, String>()
     private val serializedTrackLists = ConcurrentHashMap<String, String>()
+    private val trackStarts = ConcurrentHashMap<String, TrackStart>()
     private val mediaProjections = ConcurrentHashMap<String, MediaProjection>()
     private val catalogSnapshots = ConcurrentHashMap<LibraryRead, Pair<String, JSONObject>>()
     @Volatile private var userDataProjection: Pair<String, JSONObject>? = null
@@ -62,6 +63,7 @@ internal class MediaLibraryBrowser(
     private val deliveredParents = ConcurrentHashMap<String, List<String>>()
     private var activeSession = java.lang.ref.WeakReference<MediaLibraryService.MediaLibrarySession>(null)
     private data class LibraryChildren(val items: List<MediaItem>, val isLoading: Boolean = false)
+    private data class TrackStart(val tracks: List<JSONObject>, val index: Int)
     private inner class MediaProjection(
         val source: String,
         val includeTrackListActions: Boolean,
@@ -77,8 +79,17 @@ internal class MediaLibraryBrowser(
             JSONArray().apply { records.filter { it.optString("media_type") == "track" }.forEach(::put) }
                 .takeIf { it.length() > 0 }?.let(::createTrackListActions) ?: emptyList()
         } else emptyList()
-        val mediaIds = actions.map { it.mediaId } + records.map { item ->
-            "browse:${item.optString("media_type")}:${item.optString("provider")}:${item.optString("item_id").ifEmpty { item.optString("uri") }}"
+        private val tracks = records.filter { it.optString("media_type") == "track" }
+        private val projectionId = identifierSequence.incrementAndGet()
+        private val trackIndices = buildMap {
+            var trackIndex = 0
+            records.forEachIndexed { index, item ->
+                if (item.optString("media_type") == "track") put(index, trackIndex++)
+            }
+        }
+        val mediaIds = actions.map { it.mediaId } + records.mapIndexed { index, item ->
+            if (index in trackIndices) "browse:track:container:$projectionId:$index"
+            else "browse:${item.optString("media_type")}:${item.optString("provider")}:${item.optString("item_id").ifEmpty { item.optString("uri") }}"
         }
         val content = records.map { it.toString() }
         private val materialized = ConcurrentHashMap<Int, MediaItem>()
@@ -91,6 +102,7 @@ internal class MediaLibraryBrowser(
                 val recordIndex = index - actions.size
                 val mediaId = mediaIds[index]
                 serializedMediaItems[mediaId] = content[recordIndex]
+                trackIndices[recordIndex]?.let { trackStarts[mediaId] = TrackStart(tracks, it) }
                 materializeMediaItem(records[recordIndex], mediaId, fallbackIconResource)
             }
         }
@@ -99,10 +111,16 @@ internal class MediaLibraryBrowser(
             materialized.entries.removeIf { it.value.mediaId in changed }
         }
 
-        fun releaseActions() {
+        fun releasePlaybackEntries() {
             actions.forEach { action ->
                 serializedTrackLists.remove(action.mediaId)
                 libraryItemsById.remove(action.mediaId)
+            }
+            trackIndices.keys.forEach { index ->
+                val mediaId = mediaIds[actions.size + index]
+                trackStarts.remove(mediaId)
+                serializedMediaItems.remove(mediaId)
+                libraryItemsById.remove(mediaId)
             }
         }
     }
@@ -152,7 +170,7 @@ internal class MediaLibraryBrowser(
         pendingBrowses.clear()
         deliveredParents.clear()
         deliveredValues.clear()
-        mediaProjections.values.forEach { it.releaseActions() }
+        mediaProjections.values.forEach { it.releasePlaybackEntries() }
         mediaProjections.clear()
         catalogSnapshots.clear()
         userDataProjection = null
@@ -213,6 +231,7 @@ internal class MediaLibraryBrowser(
             userDataProjection = null
             serializedMediaItems.clear()
             serializedTrackLists.clear()
+            trackStarts.clear()
             libraryItemsById.clear()
             deliveredParents.keys.forEach { parent -> activeSession.get()?.notifyChildrenChanged(parent, 0, null) }
             if (eventType == "session_changed") {
@@ -278,11 +297,16 @@ internal class MediaLibraryBrowser(
                     .toString(),
             ))
         }
+        trackStarts[mediaId]?.let { start ->
+            return dispatchCommand(PlaybackRequest(
+                PlaybackCommandKind.QueuePlayMedia,
+                JSONObject().put("request", JSONObject()
+                    .put("mediaItems", JSONArray(start.tracks.drop(start.index)))
+                    .put("option", "replace")
+                    .put("shuffle", false)).toString(),
+            ))
+        }
         serializedMediaItems[mediaId]?.let { serializedItem ->
-            if (JSONObject(serializedItem).optString("media_type") == "track") {
-                return dispatchCommand(PlaybackRequest(PlaybackCommandKind.StartRadio,
-                    JSONObject().put("mediaItems", JSONArray().put(JSONObject(serializedItem))).toString()))
-            }
             return dispatchCommand(PlaybackRequest(
                 PlaybackCommandKind.QueuePlayMedia,
                 JSONObject().put("request", JSONObject().put("mediaItems", JSONArray().put(JSONObject(serializedItem)))
@@ -429,7 +453,7 @@ internal class MediaLibraryBrowser(
         }
         deliveredParents.remove(parent)
         deliveredValues.remove(parent)
-        mediaProjections.remove(parent)?.releaseActions()
+        mediaProjections.remove(parent)?.releasePlaybackEntries()
         if (parent.startsWith("search:")) releaseSearchIfUnused(parent.substringAfter('?', ""))
     }
 
@@ -791,7 +815,7 @@ internal class MediaLibraryBrowser(
         return mediaProjections.compute(parentId) { _, previous ->
             if (previous != null && previous.source == source && previous.includeTrackListActions == includeTrackListActions &&
                 previous.fallbackIconResource == fallbackIconResource && previous.mediaType == mediaType) previous
-            else MediaProjection(source, includeTrackListActions, fallbackIconResource, mediaType).also { previous?.releaseActions() }
+            else MediaProjection(source, includeTrackListActions, fallbackIconResource, mediaType).also { previous?.releasePlaybackEntries() }
         }!!
     }
 

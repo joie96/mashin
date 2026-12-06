@@ -268,6 +268,29 @@ void main() {
     }
   }
 
+  test('TV defaults to dark until a theme is explicitly saved', () async {
+    final bridge = _StartupBridge();
+    final session = AppSessionController(
+      coreBridge: bridge,
+      defaultThemePreference: ThemePreference.dark,
+    );
+    addTearDown(session.dispose);
+    final initialization = session.initializeSettings();
+    bridge.settings.complete(SessionSettings.fromJson({}));
+    await initialization;
+    expect(session.themePreference, ThemePreference.dark);
+    expect(session.accentColor.mode, AccentColorMode.auto);
+
+    await session.setAccentColor(
+      const AccentColorPreference(mode: AccentColorMode.manual),
+    );
+    expect(bridge.savedSettings!.themePreference, isNull);
+    expect(session.themePreference, ThemePreference.dark);
+    await session.setThemePreference(ThemePreference.system);
+    expect(bridge.savedSettings!.themePreference, ThemePreference.system);
+    expect(session.themePreference, ThemePreference.system);
+  });
+
   for (final platform in [TargetPlatform.android, TargetPlatform.windows]) {
     for (final preference in ThemePreference.values) {
       testWidgets('$platform $preference handles system brightness changes', (

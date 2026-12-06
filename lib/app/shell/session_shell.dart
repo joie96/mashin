@@ -7,6 +7,7 @@ import '../../features/core/core_models.dart';
 import '../../features/core/core_userdata.dart';
 import '../../features/shared/context_menu/context_menu_controller.dart';
 import '../../features/shared/selection/selection_controller.dart';
+import '../../features/shared/widgets/tv_action_button_style.dart';
 import '../navigation/app_router.dart';
 import '../session/app_session_controller.dart';
 import '../theme/app_theme.dart';
@@ -423,17 +424,27 @@ class QueueUiScope extends StatelessWidget {
 
 /// Desktop UI components
 class AudioOptionsMenu extends StatelessWidget {
+  static const _profiles = [
+    (value: 'opus_128k', title: 'Low (Opus 128 kbit/s)'),
+    (value: 'opus_192k', title: 'Medium (Opus 192 kbit/s)'),
+    (value: 'opus_256k', title: 'High (Opus 256 kbit/s)'),
+    (value: 'flac', title: 'Studio (Flac)'),
+  ];
+
   const AudioOptionsMenu({
     super.key,
     required this.selectedAudioProfile,
     required this.onSelected,
+    this.usesTvNavigation = false,
   });
 
   final String selectedAudioProfile;
   final ValueChanged<String> onSelected;
+  final bool usesTvNavigation;
 
   @override
   Widget build(BuildContext context) {
+    if (usesTvNavigation) return _buildTvOptions(context);
     final colors = context.mashinColors;
 
     return Material(
@@ -464,22 +475,45 @@ class AudioOptionsMenu extends StatelessWidget {
                   ),
                 ),
               ),
-              const _AudioProfileOption(
-                value: 'opus_128k',
-                title: 'Low (Opus 128 kbit/s)',
-              ),
-              const _AudioProfileOption(
-                value: 'opus_192k',
-                title: 'Medium (Opus 192 kbit/s)',
-              ),
-              const _AudioProfileOption(
-                value: 'opus_256k',
-                title: 'High (Opus 256 kbit/s)',
-              ),
-              const _AudioProfileOption(value: 'flac', title: 'Studio (Flac)'),
+              for (final profile in _profiles)
+                _AudioProfileOption(value: profile.value, title: profile.title),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildTvOptions(BuildContext context) {
+    final initialProfile = _profiles.any(
+          (profile) => profile.value == selectedAudioProfile,
+        )
+        ? selectedAudioProfile
+        : _profiles.first.value;
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          const Text('Klangqualität'),
+          for (final profile in _profiles)
+            OutlinedButton.icon(
+              autofocus: profile.value == initialProfile,
+              style: tvOverlayButtonStyle(
+                context,
+                isSelected: profile.value == selectedAudioProfile,
+              ),
+              onPressed: () => onSelected(profile.value),
+              icon: Icon(
+                profile.value == selectedAudioProfile
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+              ),
+              label: Text(profile.title),
+            ),
+        ],
       ),
     );
   }

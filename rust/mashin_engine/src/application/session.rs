@@ -10,7 +10,7 @@ use crate::domain::identifiers::UserId;
 use crate::domain::session::AccessToken;
 use crate::domain::settings::{default_local_output, DEFAULT_LOCAL_VOLUME};
 use crate::domain::settings::{
-    LogLevelPreference, LoginConfig, SelectedOutput, SessionConfig, ThemePreference,
+    LogLevelPreference, LoginConfig, SelectedOutput, SessionConfig,
 };
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -289,7 +289,7 @@ pub(crate) async fn authenticate(
         selected_output: SelectedOutput::Local,
         local: default_local_output((environment.client_name)()),
         volume: DEFAULT_LOCAL_VOLUME,
-        theme: ThemePreference::default(),
+        theme: None,
         accent_color: crate::domain::settings::AccentColorPreference::default(),
         log_level: LogLevelPreference::Info,
         should_show_multi_device_button: true,

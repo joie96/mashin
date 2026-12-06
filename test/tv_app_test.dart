@@ -1,22 +1,52 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mashin/app/session/app_session_controller.dart';
 import 'package:mashin/app/shell/tv_shell.dart';
 import 'package:mashin/app/theme/app_theme.dart';
+import 'package:mashin/app/updates/update_channel.dart';
+import 'package:mashin/features/artist/artist_detail_page_tv.dart';
 import 'package:mashin/features/core/core_bridge.dart';
+import 'package:mashin/features/core/core_events.dart';
 import 'package:mashin/features/core/core_models.dart';
 import 'package:mashin/features/core/core_userdata.dart';
+import 'package:mashin/features/shared/selection/tv_section_selection.dart';
+import 'package:mashin/features/shared/widgets/media_formatting.dart';
 import 'package:mashin/features/shared/widgets/media_image.dart';
+import 'package:mashin/features/shared/widgets/media_item_provider_icon.dart';
 import 'package:mashin/features/shared/widgets/media_list_section_tv.dart';
+import 'package:mashin/features/shared/widgets/media_row_section_tv.dart';
+import 'package:mashin/features/shared/widgets/media_section_tv.dart';
+import 'package:mashin/features/shared/widgets/media_slide_section_tv.dart';
+import 'package:mashin/features/shared/widgets/media_table_section_tv.dart';
+import 'package:mashin/features/shared/widgets/mood_playlist_cover.dart';
+import 'package:mashin/features/shared/widgets/session_media_tile_tv.dart';
 import 'package:mashin/main_tv.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 class _TvCatalog extends Fake implements MashinCoreBridge {
   final played = <MediaItem>[];
+  Queue queue = const Queue();
+  Stream<Queue>? queueUpdates;
+  String? selectedQueueItem;
+  List<String>? deletedQueueItems;
+  bool? autoplay;
+  (String, List<Track>)? playlistAddition;
+  (String, List<String>)? playlistRemoval;
+  bool hasEditablePlaylists = false;
+
+  @override
+  Future<UpdateChannel> getUpdateChannel({required UpdateChannel defaultChannel}) async =>
+      defaultChannel;
+  QueueOption? lastQueueOption;
   final searches = <String>[];
   final recommendationReads = <RecommendationView>[];
+  Future<void>? homeRecommendationLoad;
   final artistReads = <String>[];
   bool hasFeaturedArtwork = false;
+  bool hasExploreExamples = false;
   int metadataBytes = 2048;
   int imageBytes = 4096;
 
@@ -43,6 +73,8 @@ class _TvCatalog extends Fake implements MashinCoreBridge {
       'artists': [
         {'item_id': artist, 'provider': 'library', 'name': artist},
       ],
+    if (artist != null)
+      'album': {'item_id': 'album', 'provider': 'library', 'name': 'Testalbum'},
   });
 
   static String artistArtwork(String artist) =>
@@ -56,8 +88,14 @@ class _TvCatalog extends Fake implements MashinCoreBridge {
     return Artist.fromJson({
       'item_id': itemId,
       'provider': provider,
-      'name': itemId,
+      'name': switch (itemId) {
+        'chart-artist' => 'Chart-Artist',
+        'similar' => 'Testinterpret',
+        _ => itemId,
+      },
       'metadata': {
+        if (itemId == 'chart-artist')
+          'description': 'Biografie aus dem Katalog',
         'images': [
           {
             'type': 'fanart',
@@ -70,7 +108,127 @@ class _TvCatalog extends Fake implements MashinCoreBridge {
   }
 
   @override
+  Future<List<Album>> getArtistAlbums(
+    String itemId,
+    String provider, {
+    bool isBackground = false,
+  }) async => [
+    Album.fromJson({
+      'item_id': 'release',
+      'provider': provider,
+      'name': 'Testveröffentlichung',
+    }),
+  ];
+
+  @override
+  Future<List<Artist>> getSimilarArtists(
+    String itemId,
+    String provider, {
+    int limit = 25,
+  }) async => [
+    Artist(itemId: 'similar', provider: provider, name: 'Testinterpret'),
+  ];
+
+  @override
+  Future<List<Track>> getArtistTopTracks(
+    String itemId,
+    String provider,
+  ) async => [
+    Track.fromJson({
+      'item_id': 'top-track',
+      'provider': provider,
+      'name': 'Top-Titel des Künstlers',
+      'duration': 125,
+      'album': {
+        'item_id': 'album',
+        'provider': provider,
+        'name': 'Top-Album',
+        'year': 2024,
+      },
+      'artists': [
+        {'item_id': itemId, 'provider': provider, 'name': 'Top-Artist'},
+      ],
+    }),
+    track('Zweiter Top-Titel'),
+  ];
+
+  @override
+  Future<Album> getAlbum(String itemId, String provider) async =>
+      Album.fromJson({
+        'item_id': itemId,
+        'provider': provider,
+        'name': 'Testveröffentlichung',
+        'year': 2024,
+      });
+
+  @override
+  Future<List<Track>> getAlbumTracks(String itemId, String provider) async => [
+    track('Titel der Testveröffentlichung'),
+  ];
+
+  @override
+  Future<Playlist> getPlaylist(String itemId, String provider) async =>
+      Playlist.fromJson({
+        'item_id': itemId,
+        'provider': provider,
+        'name': 'Radio-Mix',
+        'owner': 'Testredaktion',
+        'is_editable': hasEditablePlaylists,
+      });
+
+  @override
+  Future<List<Track>> getPlaylistTracks(
+    String itemId,
+    String provider, {
+    bool forceRefresh = false,
+    bool allowDynamicTracks = false,
+  }) async => [track('Test-Playlisttitel')];
+
+  @override
+  void log(LogLevelPreference level, String category, String message) {}
+
+  @override
   Stream<PlayerState> get playerStateChanges => const Stream.empty();
+
+  @override
+  Stream<Queue> get queueChanges async* {
+    yield queue;
+    if (queueUpdates case final updates?) yield* updates;
+  }
+
+  @override
+  Future<void> refreshQueue() async {}
+
+  @override
+  Future<void> refreshPlayerState() async {}
+
+  @override
+  Future<void> selectQueueItem(String itemId) async =>
+      selectedQueueItem = itemId;
+
+    @override
+    Future<void> deleteQueueItems(List<String> itemIds) async =>
+      deletedQueueItems = itemIds;
+
+    @override
+    Future<void> removePrivatePlaylistTracks(
+      String playlistId,
+      List<String> uris,
+    ) async => playlistRemoval = (playlistId, uris);
+
+  final seekTargets = <double>[];
+
+  @override
+  Future<void> transportSeek(double position) async => seekTargets.add(position);
+
+  @override
+  Future<void> setAutoplay(bool enabled) async => autoplay = enabled;
+
+  @override
+  Future<void> addPrivatePlaylistTracks(
+    String playlistId,
+    List<Track> tracks,
+  ) async => playlistAddition = (playlistId, tracks);
 
   @override
   Stream<Map<String, dynamic>> get events => const Stream.empty();
@@ -81,6 +239,7 @@ class _TvCatalog extends Fake implements MashinCoreBridge {
     bool refresh = true,
   }) async {
     recommendationReads.add(view);
+    if (view == RecommendationView.home) await homeRecommendationLoad;
     return RecommendationSnapshot(
       folders: view == RecommendationView.home
           ? [
@@ -100,18 +259,90 @@ class _TvCatalog extends Fake implements MashinCoreBridge {
               ),
             ]
           : [
-              for (var index = 1; index <= 12; index++)
+              if (hasExploreExamples) ...[
                 RecommendationFolder(
-                  itemId: 'charts_$index',
+                  itemId: 'global_artist_radio_playlists',
                   provider: 'library',
-                  title: 'Charts $index',
-                  items: hasFeaturedArtwork && index == 1
-                      ? [
-                          track('Charts-Titel 1', artist: 'first'),
-                          track('Charts-Titel 2', artist: 'second'),
-                        ]
-                      : const [],
+                  title: 'Das hören andere',
+                  items: [
+                    Playlist.fromJson({
+                      'item_id': 'radio-mix',
+                      'provider': 'library',
+                      'name': 'Radio-Mix',
+                    }),
+                  ],
                 ),
+                RecommendationFolder(
+                  itemId: 'global_mood_playlists',
+                  provider: 'library',
+                  title: 'Stimmungs-Playlists',
+                  items: [
+                    Playlist.fromJson({
+                      'item_id': 'global_mood_playlist_relax',
+                      'provider': 'library',
+                      'name': 'Ruhe',
+                      'owner': 'Mood owner',
+                    }),
+                    Playlist.fromJson({
+                      'item_id': 'global_mood_playlist_unknown',
+                      'provider': 'library',
+                      'name': 'Andere Stimmung',
+                    }),
+                  ],
+                ),
+                RecommendationFolder(
+                  itemId: 'de_popular_artist_albums',
+                  provider: 'library',
+                  title: 'Alben',
+                  items: [
+                    Album.fromJson({
+                      'item_id': 'chart-album',
+                      'provider': 'library',
+                      'name': 'Chart-Album',
+                      'year': 2024,
+                      'artists': [
+                        {
+                          'item_id': 'act',
+                          'provider': 'library',
+                          'name': 'Album-Interpret',
+                        },
+                      ],
+                    }),
+                  ],
+                ),
+                RecommendationFolder(
+                  itemId: 'de_top_tracks',
+                  provider: 'library',
+                  title: 'DE-Tracks',
+                  items: [track('Deutschland-Titel', artist: 'DE-Interpret')],
+                ),
+                RecommendationFolder(
+                  itemId: 'global_top_artists',
+                  provider: 'library',
+                  title: 'Artists',
+                  items: [
+                    Artist.fromJson({
+                      'item_id': 'chart-artist',
+                      'provider': 'library',
+                      'name': 'Chart-Artist',
+                      'metadata': {
+                        'genres': ['Synthpop'],
+                      },
+                    }),
+                  ],
+                ),
+              ],
+              RecommendationFolder(
+                itemId: 'global_top_tracks',
+                provider: 'library',
+                title: 'Charts',
+                items: hasFeaturedArtwork
+                    ? [
+                        track('Charts-Titel 1', artist: 'first'),
+                        track('Charts-Titel 2', artist: 'second'),
+                      ]
+                    : const [],
+              ),
             ],
     );
   }
@@ -120,6 +351,13 @@ class _TvCatalog extends Fake implements MashinCoreBridge {
   Future<List<MediaItem>> getRecentlyPlayedTracks({int limit = 40}) async => [
     track('Zuletzt gehörter Titel'),
   ];
+
+  int playlistCount = 1;
+  String? createdPlaylistName;
+
+  @override
+  Future<void> createPrivatePlaylist(String name) async =>
+      createdPlaylistName = name;
 
   @override
   Future<Map<String, dynamic>> getUserData() async => {
@@ -133,7 +371,20 @@ class _TvCatalog extends Fake implements MashinCoreBridge {
       ],
     },
     'playlists': [
-      {'item_id': 'playlist', 'name': 'Server-Playlist', 'provider': 'library'},
+      for (var number = 1; number <= playlistCount; number++)
+        {
+          'item_id': 'playlist-$number',
+          'name': 'Server-Playlist ${number.toString().padLeft(2, '0')}',
+          'provider': 'library',
+          'is_editable': hasEditablePlaylists,
+        },
+      if (createdPlaylistName case final name?)
+        {
+          'item_id': 'created-playlist',
+          'name': name,
+          'provider': 'library',
+          'is_editable': true,
+        },
     ],
   };
 
@@ -160,7 +411,10 @@ class _TvCatalog extends Fake implements MashinCoreBridge {
     int? startItem,
     bool shuffle = false,
     String? providerInstance,
-  }) async => played.addAll(mediaItems);
+  }) async {
+    lastQueueOption = option;
+    played.addAll(mediaItems);
+  }
 }
 
 class _TvSession extends ChangeNotifier implements AppSessionController {
@@ -170,10 +424,26 @@ class _TvSession extends ChangeNotifier implements AppSessionController {
   final _TvCatalog coreBridge = _TvCatalog();
 
   @override
+  late final MashinCoreBridgeEvents coreEvents = MashinCoreBridgeEvents(
+    coreBridge: coreBridge,
+  );
+
+  @override
+  String get audioProfile => _audioProfile;
+  String _audioProfile = 'flac';
+
+  @override
+  Future<void> setAudioProfile(String audioProfile) async {
+    _audioProfile = audioProfile;
+    notifyListeners();
+  }
+
+  @override
   late final UserData userDataController = UserData(coreBridge: coreBridge);
 
   @override
   void dispose() {
+    coreEvents.dispose();
     userDataController.dispose();
     super.dispose();
   }
@@ -184,6 +454,13 @@ class _TvSession extends ChangeNotifier implements AppSessionController {
   bool get isLoading => false;
   @override
   ThemePreference get themePreference => ThemePreference.dark;
+  @override
+  AccentColorPreference accentColor = const AccentColorPreference();
+  @override
+  Future<void> setAccentColor(AccentColorPreference color) async {
+    accentColor = color;
+    notifyListeners();
+  }
   @override
   String baseUrl = '';
   @override
@@ -237,6 +514,608 @@ Finder _navigation(TvDestination destination) => find.byWidgetPredicate(
 );
 
 void main() {
+  for (final isTable in [false, true]) {
+    testWidgets('TV track container plays following tracks: table=$isTable', (
+      tester,
+    ) async {
+      final bridge = _TvCatalog();
+      final tracks = ['Track A', 'Track B', 'Track C']
+          .map(_TvCatalog.track)
+          .toList();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark(),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                final buildTile = sessionMediaTileBuilder(context, bridge);
+                return isTable
+                    ? MediaTableSectionTv(
+                        title: 'Tracks',
+                        items: tracks,
+                        buildTile: buildTile,
+                      )
+                    : MediaListSectionTv(
+                        title: 'Tracks',
+                        items: tracks.map(buildTile).toList(),
+                      );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Track B'));
+      await tester.pumpAndSettle();
+      expect(bridge.played, [tracks[1], tracks[2]]);
+      expect(bridge.lastQueueOption, QueueOption.replace);
+    });
+  }
+
+  testWidgets('TV single-track menu opens media details and adds to a playlist', (
+    tester,
+  ) async {
+    final session = _TvSession();
+    session.coreBridge.hasFeaturedArtwork = true;
+    session.coreBridge.hasEditablePlaylists = true;
+    await session.userDataController.refreshLibrarySnapshot();
+    await _launch(tester, const Size(960, 540), session: session);
+
+    Future<void> holdOk() async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.select);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+    }
+
+    Finder action(String label) => find.widgetWithText(OutlinedButton, label);
+
+    await holdOk();
+    await holdOk();
+    expect(action('Künstler:in öffnen'), findsOneWidget);
+    expect(action('Album öffnen'), findsOneWidget);
+    await tester.ensureVisible(action('Zu Wiedergabeliste hinzufügen'));
+    await tester.tap(action('Zu Wiedergabeliste hinzufügen'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(action('Album öffnen'), findsOneWidget);
+    await tester.tap(action('Zu Wiedergabeliste hinzufügen'));
+    await tester.pumpAndSettle();
+    await _press(tester, LogicalKeyboardKey.select);
+    final (playlistId, tracks) = session.coreBridge.playlistAddition!;
+    expect(playlistId, 'playlist-1');
+    expect(tracks.single.name, 'Server-Titel 1');
+
+    await holdOk();
+    await holdOk();
+    await tester.ensureVisible(action('Album öffnen'));
+    await tester.tap(action('Album öffnen'));
+    await tester.pumpAndSettle();
+    expect(find.text('Titel der Testveröffentlichung'), findsOneWidget);
+  });
+
+  testWidgets('TV remote selects tracks and opens a batch action overlay', (
+    tester,
+  ) async {
+    final session = _TvSession();
+    await _launch(tester, const Size(960, 540), session: session);
+    final first = find.widgetWithText(TvMediaCard, 'Server-Titel 1');
+    final second = find.widgetWithText(TvMediaCard, 'Server-Titel 2');
+
+    Finder indicator(Finder card) => find.descendant(
+      of: card,
+      matching: find.byKey(const ValueKey('tv-selection-indicator')),
+    );
+    Finder check(Finder card) => find.descendant(
+      of: indicator(card),
+      matching: find.byIcon(Icons.check),
+    );
+
+    Future<void> holdOk() async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.select);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.select);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+    }
+
+    await holdOk();
+    expect(check(first), findsOneWidget);
+    expect(
+      tester
+          .widgetList<Transform>(
+            find.descendant(of: first, matching: find.byType(Transform)),
+          )
+          .any(
+            (transform) =>
+                (transform.transform.storage[0] - 0.85).abs() < 0.001,
+          ),
+      isTrue,
+    );
+    expect(check(second), findsNothing);
+    expect(
+      tester
+          .widget<AnimatedOpacity>(
+            find.ancestor(
+              of: indicator(second),
+              matching: find.byType(AnimatedOpacity),
+            ),
+          )
+          .opacity,
+      1,
+    );
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(session.coreBridge.played, isEmpty);
+
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    double coverScale() => tester
+        .widgetList<Transform>(
+          find.descendant(of: second, matching: find.byType(Transform)),
+        )
+        .map((cover) => cover.transform.storage[0])
+        .reduce((first, second) => first < second ? first : second);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 95));
+    final scaleAtRelease = coverScale();
+    expect(scaleAtRelease, inExclusiveRange(0.85, 1.0));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(check(second), findsOneWidget);
+    expect(coverScale(), closeTo(scaleAtRelease, 0.001));
+    await tester.pump(const Duration(milliseconds: 95));
+    expect(coverScale(), inExclusiveRange(0.85, scaleAtRelease));
+    await tester.pump(const Duration(milliseconds: 190));
+    expect(coverScale(), closeTo(0.85, 0.001));
+    await _press(tester, LogicalKeyboardKey.enter);
+    expect(check(second), findsNothing);
+    await _press(tester, LogicalKeyboardKey.enter);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.select);
+    await tester.pump(const Duration(milliseconds: 379));
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('2 ausgewählt'), findsOneWidget);
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.select);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    expect(find.text('2 ausgewählt'), findsOneWidget);
+    final menuButtons = tester.widgetList<OutlinedButton>(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byWidgetPredicate((widget) => widget is OutlinedButton),
+      ),
+    );
+    expect(menuButtons, hasLength(5));
+    expect(find.text('Zu Favoriten hinzufügen'), findsOneWidget);
+    expect(find.text('Künstler:in öffnen'), findsNothing);
+    expect(find.text('Album öffnen'), findsNothing);
+    double previousTop = 0;
+    for (final (label, icon, quarterTurns) in [
+      ('Abspielen', Icons.play_arrow, 0),
+      ('Radio starten', Icons.radio_outlined, 0),
+      ('Als Nächstes spielen', Icons.keyboard_return, 2),
+      ('Als Letztes spielen', Icons.last_page, 0),
+    ]) {
+      final button = find.widgetWithText(OutlinedButton, label);
+      final top = tester.getTopLeft(button).dy;
+      expect(top, greaterThan(previousTop));
+      previousTop = top;
+      final rotation = tester.widget<RotatedBox>(
+        find.descendant(of: button, matching: find.byType(RotatedBox)),
+      );
+      expect(rotation.quarterTurns, quarterTurns);
+      expect((rotation.child! as Icon).icon, icon);
+    }
+    expect(session.coreBridge.played, isEmpty);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(check(first), findsOneWidget);
+    expect(check(second), findsOneWidget);
+
+    await holdOk();
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(
+      Focus.of(tester.element(find.text('Als Nächstes spielen'))).hasPrimaryFocus,
+      isTrue,
+    );
+    final action = find.widgetWithText(OutlinedButton, 'Als Nächstes spielen');
+    final actionStyle = tester.widget<OutlinedButton>(action).style!;
+    final colors = tester.element(action).mashinColors;
+    for (final state in [WidgetState.focused, WidgetState.hovered]) {
+      expect(actionStyle.backgroundColor!.resolve({state}), colors.textPrimary);
+      expect(actionStyle.iconColor!.resolve({state}), colors.bgPrimary);
+      expect(actionStyle.side!.resolve({state}), BorderSide.none);
+    }
+    expect(actionStyle.backgroundColor!.resolve({}), Colors.transparent);
+    expect(actionStyle.foregroundColor!.resolve({}), colors.textSecondary);
+    expect(actionStyle.side!.resolve({}), BorderSide.none);
+    await _press(tester, LogicalKeyboardKey.select);
+    expect(session.coreBridge.played.map((item) => item.name), [
+      'Server-Titel 1',
+      'Server-Titel 2',
+    ]);
+    expect(session.coreBridge.lastQueueOption, QueueOption.next);
+    expect(check(first), findsNothing);
+
+    await holdOk();
+    expect(check(second), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(check(second), findsNothing);
+    expect(
+      Focus.of(tester.element(find.text('Server-Titel 2'))).hasPrimaryFocus,
+      isTrue,
+    );
+  });
+
+  testWidgets('TV artist detail follows desktop order and supports D-pad', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(960, 540);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final catalog = _TvCatalog();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: ArtistDetailPageTv(
+          artist: Artist(
+            itemId: 'chart-artist',
+            provider: 'library',
+            name: 'Chart-Artist',
+          ),
+          coreBridge: catalog,
+          buildTile: (context, item) =>
+              TvMediaTile(title: item.name, onOpen: () {}),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    const labels = [
+      'Biografie aus dem Katalog',
+      'Veröffentlichungen',
+      'Ähnliche Interpreten',
+      'Toplieder',
+    ];
+    for (var index = 1; index < labels.length; index++) {
+      expect(
+        tester.getTopLeft(find.text(labels[index])).dy,
+        greaterThan(tester.getTopLeft(find.text(labels[index - 1])).dy),
+      );
+    }
+
+    void expectFocus(String label) => expect(
+      Focus.of(tester.element(find.text(label))).hasPrimaryFocus,
+      isTrue,
+    );
+
+    expect(find.text('Zurück'), findsNothing);
+    expect(tester.getSize(find.byType(ClipOval)), const Size.square(200));
+    expectFocus('Abspielen');
+    for (final label in ['Abspielen', 'Zufällig', 'Radio']) {
+      final finder = find.widgetWithText(OutlinedButton, label);
+      final style = tester.widget<OutlinedButton>(finder).style!;
+      final colors = Theme.of(tester.element(finder)).colorScheme;
+      for (final state in [WidgetState.focused, WidgetState.hovered]) {
+        expect(style.backgroundColor!.resolve({state}), colors.primary);
+        expect(style.foregroundColor!.resolve({state}), colors.onPrimary);
+        expect(style.iconColor!.resolve({state}), colors.onPrimary);
+        expect(style.side!.resolve({state}), BorderSide.none);
+      }
+      expect(style.backgroundColor!.resolve({}), isNull);
+      expect(style.side!.resolve({}), isNull);
+      expect(
+        style.backgroundColor!.resolve({
+          WidgetState.hovered,
+          WidgetState.disabled,
+        }),
+        isNull,
+      );
+    }
+    await _press(tester, LogicalKeyboardKey.enter);
+    expect(catalog.played.first.name, 'Top-Titel des Künstlers');
+    expect(find.text('Mehr'), findsNothing);
+    final preview = find.widgetWithText(OutlinedButton, labels.first);
+    final previewStyle = tester.widget<OutlinedButton>(preview).style!;
+    expect(previewStyle.side!.resolve({})!.color, Colors.transparent);
+    expect(
+      previewStyle.side!.resolve({WidgetState.focused})!.color,
+      Theme.of(tester.element(preview)).colorScheme.outlineVariant,
+    );
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expectFocus(labels.first);
+    await _press(tester, LogicalKeyboardKey.select);
+    final fullDescription = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.text(labels.first),
+    );
+    expect(tester.widget<Text>(fullDescription).maxLines, isNull);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(fullDescription, findsNothing);
+    expectFocus(labels.first);
+    for (final label in [
+      'Testveröffentlichung',
+      'Testinterpret',
+      'Top-Titel des Künstlers',
+      'Zweiter Top-Titel',
+    ]) {
+      await _press(tester, LogicalKeyboardKey.arrowDown);
+      expectFocus(label);
+    }
+    for (final label in [
+      '#',
+      'Titel',
+      'Dauer',
+      'Album',
+      'Artist',
+      'Jahr',
+      'Quelle',
+    ]) {
+      expect(find.text(label), findsNothing);
+    }
+    for (final label in ['2:05', 'Top-Album', 'Top-Artist', '2024']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    expectFocus('Top-Titel des Künstlers');
+  });
+
+  testWidgets('TV artist tiles open details and restore focus on return', (
+    tester,
+  ) async {
+    final session = _TvSession()..coreBridge.hasExploreExamples = true;
+    await _launch(tester, const Size(960, 540), session: session);
+    await tester.tap(_navigation(TvDestination.explore));
+    await tester.pumpAndSettle();
+    final source = Focus.of(tester.element(find.text('Chart-Artist')));
+    source.requestFocus();
+    await tester.pumpAndSettle();
+    await _press(tester, LogicalKeyboardKey.enter);
+    final detail = find.byType(ArtistDetailPageTv);
+    final rail = find.byKey(const ValueKey('tv-navigation-rail'));
+    expect(detail, findsOneWidget);
+    expect(
+      tester.getRect(detail),
+      Rect.fromLTRB(tester.getRect(rail).right, 0, 960, 540),
+    );
+    final backdrop = find.descendant(
+      of: detail,
+      matching: find.byType(ImageFiltered),
+    );
+    expect(tester.getTopLeft(backdrop), tester.getTopLeft(detail));
+    expect(tester.getTopRight(backdrop), tester.getTopRight(detail));
+    expect(find.text('Biografie aus dem Katalog'), findsOneWidget);
+    expect(session.coreBridge.played, isEmpty);
+
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(
+      tester
+          .widget<TextButton>(_navigation(TvDestination.explore))
+          .focusNode!
+          .hasPrimaryFocus,
+      isTrue,
+    );
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(
+      Focus.of(tester.element(find.text('Abspielen'))).hasPrimaryFocus,
+      isTrue,
+    );
+
+    for (var step = 0; step < 3; step++) {
+      await _press(tester, LogicalKeyboardKey.arrowRight);
+    }
+    final heartButton = find.byWidgetPredicate(
+      (widget) =>
+          widget is IconButton && widget.tooltip == 'Als Favorit markieren',
+    );
+    final favorite = find.descendant(
+      of: heartButton,
+      matching: find.byIcon(Icons.favorite_border),
+    );
+    expect(Focus.of(tester.element(favorite)).hasPrimaryFocus, isTrue);
+    final heart = tester.widget<IconButton>(heartButton);
+    expect(heart.style!.side!.resolve({}), isNull);
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    final menuFocus = Focus.of(
+      tester.element(find.byIcon(Icons.more_vert_outlined)),
+    );
+    expect(menuFocus.hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.select);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('Zu Favoriten hinzufügen'), findsOneWidget);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(
+      Focus.of(
+        tester.element(find.text('Als Nächstes spielen')),
+      ).hasPrimaryFocus,
+      isTrue,
+    );
+    await _press(tester, LogicalKeyboardKey.select);
+    expect(session.coreBridge.lastQueueOption, QueueOption.next);
+    expect(session.coreBridge.played.single.itemId, 'chart-artist');
+    expect(menuFocus.hasPrimaryFocus, isTrue);
+    for (var step = 0; step < 4; step++) {
+      await _press(tester, LogicalKeyboardKey.arrowLeft);
+    }
+
+    for (var section = 0; section < 3; section++) {
+      await _press(tester, LogicalKeyboardKey.arrowDown);
+    }
+    final similar = Focus.of(tester.element(find.text('Testinterpret')));
+    expect(similar.hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.enter);
+    expect(session.coreBridge.artistReads, contains('similar'));
+    expect(find.text('Biografie aus dem Katalog'), findsNothing);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(similar.hasPrimaryFocus, isTrue);
+
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    final album = Focus.of(tester.element(find.text('Testveröffentlichung')));
+    expect(album.hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.enter);
+    expect(rail, findsOneWidget);
+    expect(find.text('Zur Bibliothek'), findsNothing);
+    expect(find.text('2024 · 1 Titel'), findsOneWidget);
+    final albumPlay = find.text('Abspielen');
+    expect(Focus.of(tester.element(albumPlay)).hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(
+      Focus.of(
+        tester.element(find.text('Titel der Testveröffentlichung')),
+      ).hasPrimaryFocus,
+      isTrue,
+    );
+    final trackRow = find.widgetWithText(
+      TvMediaCard,
+      'Titel der Testveröffentlichung',
+    );
+    final provider = find.descendant(
+      of: trackRow,
+      matching: find.byType(MediaItemProviderIcon),
+    );
+    final providerBeforeSelection = tester.getRect(provider);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.select);
+    await tester.pump(const Duration(milliseconds: 380));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    final indicator = find.descendant(
+      of: trackRow,
+      matching: find.byKey(const ValueKey('tv-selection-indicator')),
+    );
+    expect(
+      find.descendant(of: indicator, matching: find.byIcon(Icons.check)),
+      findsOneWidget,
+    );
+    final indicatorRect = tester.getRect(indicator);
+    expect(
+      indicatorRect.center.dy,
+      closeTo(tester.getCenter(trackRow).dy, 0.01),
+    );
+    expect(tester.getRect(provider), providerBeforeSelection);
+    expect(
+      indicatorRect.left - providerBeforeSelection.right,
+      greaterThanOrEqualTo(8),
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(trackRow, findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(album.hasPrimaryFocus, isTrue);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(ArtistDetailPageTv), findsNothing);
+    expect(source.hasPrimaryFocus, isTrue);
+  });
+
+  testWidgets('TV editable playlists expose management and track removal', (
+    tester,
+  ) async {
+    final session = _TvSession()..coreBridge.hasEditablePlaylists = true;
+    await _launch(tester, const Size(960, 540), session: session);
+    await tester.tap(_navigation(TvDestination.playlists));
+    await tester.pumpAndSettle();
+    final tile = find.text('Server-Playlist 01');
+    Focus.of(tester.element(tile)).requestFocus();
+    await tester.pumpAndSettle();
+
+    Future<void> openSelectionMenu() async {
+      for (var hold = 0; hold < 2; hold++) {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.select);
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.select);
+        await tester.pumpAndSettle();
+      }
+    }
+
+    await openSelectionMenu();
+    for (final label in ['Umbenennen', 'Cover aktualisieren', 'Löschen']) {
+      expect(find.widgetWithText(OutlinedButton, label), findsOneWidget);
+    }
+    final delete = find.widgetWithText(OutlinedButton, 'Löschen');
+    await tester.ensureVisible(delete);
+    await tester.tap(delete);
+    await tester.pumpAndSettle();
+    expect(find.text('Wiedergabeliste löschen'), findsOneWidget);
+    final cancelIcon = find.descendant(
+      of: find.widgetWithText(OutlinedButton, 'Abbrechen'),
+      matching: find.byIcon(Icons.close),
+    );
+    final deleteIcon = find.descendant(
+      of: delete,
+      matching: find.byIcon(Icons.delete_outline),
+    );
+    expect(Focus.of(tester.element(cancelIcon)).hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(Focus.of(tester.element(deleteIcon)).hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    await _press(tester, LogicalKeyboardKey.select);
+    expect(find.text('Wiedergabeliste löschen'), findsNothing);
+    expect(tile, findsOneWidget);
+
+    await openSelectionMenu();
+    final open = find.widgetWithText(OutlinedButton, 'Wiedergabeliste öffnen');
+    await tester.ensureVisible(open);
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    final track = find.text('Test-Playlisttitel');
+    Focus.of(tester.element(track)).requestFocus();
+    await tester.pumpAndSettle();
+    await openSelectionMenu();
+    final remove = find.widgetWithText(
+      OutlinedButton,
+      'Aus Wiedergabeliste entfernen',
+    );
+    await tester.ensureVisible(remove);
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    final (playlistId, uris) = session.coreBridge.playlistRemoval!;
+    expect(playlistId, 'playlist-1');
+    expect(uris, ['library://track/Test-Playlisttitel']);
+    expect(track, findsNothing);
+  });
+
+  testWidgets('TV playlist tiles open details and restore focus on return', (
+    tester,
+  ) async {
+    final session = _TvSession()..coreBridge.hasExploreExamples = true;
+    await _launch(tester, const Size(960, 540), session: session);
+    await tester.tap(_navigation(TvDestination.explore));
+    await tester.pumpAndSettle();
+    final source = Focus.of(tester.element(find.text('Radio-Mix')));
+    source.requestFocus();
+    await tester.pumpAndSettle();
+    await _press(tester, LogicalKeyboardKey.enter);
+
+    expect(find.byKey(const ValueKey('tv-navigation-rail')), findsOneWidget);
+    expect(find.text('Wiedergabeliste'), findsOneWidget);
+    expect(find.textContaining('Testredaktion'), findsOneWidget);
+    expect(session.coreBridge.played, isEmpty);
+    final play = find.text('Abspielen');
+    expect(Focus.of(tester.element(play)).hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.select);
+    expect(session.coreBridge.played.single.itemId, 'Test-Playlisttitel');
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    final track = find.text('Test-Playlisttitel');
+    expect(Focus.of(tester.element(track)).hasPrimaryFocus, isTrue);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(track, findsNothing);
+    expect(source.hasPrimaryFocus, isTrue);
+  });
+
   testWidgets('returning to TV home reuses the loaded recommendations', (
     tester,
   ) async {
@@ -271,6 +1150,65 @@ void main() {
     await tester.tap(images);
     await tester.pumpAndSettle();
     expect(find.text('Bild-Cache leeren (0 B)'), findsOneWidget);
+  });
+
+  testWidgets('TV settings apply manual accent and display app information', (
+    tester,
+  ) async {
+    PackageInfo.setMockInitialValues(
+      appName: 'Mashin',
+      packageName: 'test.mashin',
+      version: '1.2.3',
+      buildNumber: '1',
+      buildSignature: '',
+    );
+    final session = _TvSession();
+    await _launch(tester, const Size(960, 540), session: session);
+    await tester.tap(_navigation(TvDestination.settings));
+    await tester.pumpAndSettle();
+    final manual = find.text('Manuell');
+    await tester.ensureVisible(manual);
+    final manualFocus = Focus.of(tester.element(manual));
+    manualFocus.requestFocus();
+    await tester.pumpAndSettle();
+    await _press(tester, LogicalKeyboardKey.select);
+    expect(session.accentColor.mode, AccentColorMode.manual);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(
+        FocusManager.instance.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<Tooltip>(),
+      isNotNull,
+    );
+    final blue = find.byTooltip('Blau');
+    await tester.ensureVisible(blue);
+    await tester.tap(blue);
+    await tester.pumpAndSettle();
+    expect(session.accentColor.manualColor, 0xFF1565C0);
+    expect(
+      Theme.of(tester.element(manual)).colorScheme.primary,
+      AppTheme.dark(seedColor: const Color(0xFF1565C0)).colorScheme.primary,
+    );
+
+    final hex = find.byKey(const Key('settings-accent-hex'));
+    await tester.ensureVisible(hex);
+    await tester.enterText(hex, '#00796B');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(session.accentColor.manualColor, 0xFF00796B);
+
+    final info = find.widgetWithText(FilledButton, 'Info');
+    await tester.ensureVisible(info);
+    await tester.tap(info);
+    await tester.pumpAndSettle();
+    for (final label in [
+      'Version',
+      'Android TV',
+      'github.com/joie96/mashin',
+      'Update-Kanal',
+      'Update suchen',
+    ]) {
+      expect(find.text(label), findsOneWidget);
+    }
   });
 
   testWidgets('TV settings return to the rail only from the first button', (
@@ -310,7 +1248,18 @@ void main() {
     ]);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowDown);
-    await checkRow([find.text('Hell'), find.text('Dunkel'), find.text('Auto')]);
+    await checkRow([
+      find.text('Hell'),
+      find.text('Dunkel'),
+      find.descendant(of: find.byType(FilledButton), matching: find.text('Auto')),
+    ]);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expectButtonFocus(
+      find.descendant(
+        of: find.byType(SegmentedButton<AccentColorMode>),
+        matching: find.text('Auto'),
+      ),
+    );
     await _press(tester, LogicalKeyboardKey.arrowDown);
     await checkRow([
       find.text('Metadaten-Cache leeren (2,0 KiB)'),
@@ -392,18 +1341,406 @@ void main() {
     expect(find.byType(TvShell), findsNothing);
   });
 
+  testWidgets(
+    'TV row has no idle surface and only genre lists have an accent',
+    (tester) async {
+      tester.view.physicalSize = const Size(960, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark(),
+          home: Scaffold(
+            body: Column(
+              children: [
+                MediaRowSectionTv(
+                  title: 'Top artists',
+                  maxDetailLines: 0,
+                  items: [
+                    TvMediaTile(
+                      title: 'Row artist',
+                      subtitle: 'Artist type',
+                      tertiary: 'Artist genres',
+                      onOpen: () {},
+                    ),
+                  ],
+                ),
+                const MediaListSectionTv(
+                  title: 'Genres',
+                  isGenreList: true,
+                  items: [
+                    TvMediaTile(
+                      title: 'Jazz',
+                      subtitle: 'Playlist owner',
+                      tertiary: 'Playlist access',
+                      providerIcon: Icon(
+                        Icons.radio,
+                        key: ValueKey('genre-provider'),
+                      ),
+                    ),
+                  ],
+                ),
+                const MediaListSectionTv(
+                  title: 'Tracks',
+                  items: [
+                    TvMediaTile(
+                      title: 'Track without accent',
+                      subtitle: 'Track artist',
+                      tertiary: 'Track album',
+                      providerIcon: Icon(Icons.radio, size: 16),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      final rowButton = find.widgetWithText(FilledButton, 'Row artist');
+      final colors = tester.element(rowButton).mashinColors;
+      final background = tester
+          .widget<FilledButton>(rowButton)
+          .style!
+          .backgroundColor!;
+      expect(background.resolve({}), Colors.transparent);
+      expect(background.resolve({WidgetState.focused}), colors.textPrimary);
+
+      Finder accentIn(String section, String title) => find.descendant(
+        of: find.widgetWithText(MediaListSectionTv, section),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).color ==
+                  accentColorFromText(title),
+        ),
+      );
+
+      final jazzAccent = accentIn('Genres', 'Jazz');
+      expect(jazzAccent, findsOneWidget);
+      final jazzCard = find.widgetWithText(TvMediaCard, 'Jazz');
+      expect(tester.getSize(jazzCard).width, 232);
+      expect(find.byKey(const ValueKey('genre-provider')), findsNothing);
+      expect(tester.getTopLeft(jazzAccent).dx, tester.getTopLeft(jazzCard).dx);
+      final trackCover = find.descendant(
+        of: find.widgetWithText(TvMediaCard, 'Track without accent'),
+        matching: find.byType(ClipRRect),
+      );
+      expect(tester.getSize(trackCover), const Size.square(48));
+      final trackGap =
+          tester.getTopLeft(find.text('Track without accent')).dx -
+          tester.getTopRight(trackCover).dx;
+      final genreGap =
+          tester.getTopLeft(find.text('Jazz')).dx -
+          tester.getTopRight(jazzAccent).dx;
+      expect(trackGap, 12);
+      expect(genreGap, trackGap);
+      expect(accentIn('Tracks', 'Track without accent'), findsNothing);
+      final trackArtist = find.text('Track artist');
+      expect(trackArtist, findsOneWidget);
+      expect(
+        tester.getTopLeft(find.byIcon(Icons.radio)).dx,
+        greaterThan(tester.getTopRight(trackArtist).dx),
+      );
+      for (final hiddenDetail in [
+        'Artist type',
+        'Artist genres',
+        'Playlist owner',
+        'Playlist access',
+        'Track album',
+      ]) {
+        expect(find.text(hiddenDetail), findsNothing);
+      }
+    },
+  );
+
+  for (final isGenreList in [true, false]) {
+    final listKind = isGenreList ? 'genre' : 'track';
+    testWidgets('TV $listKind list reserves space for centered selection', (
+      tester,
+    ) async {
+      final selection = TvSelectionController();
+      addTearDown(selection.dispose);
+      const titles = ['Pop', 'Progressive Metal with a long display name'];
+      final items = [
+        for (final title in titles)
+          Playlist.fromJson({
+            'item_id': title,
+            'provider': 'library',
+            'name': title,
+          }),
+      ];
+      const providerIcon = ValueKey('list-provider-icon');
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark(),
+          home: Scaffold(
+            body: TvSectionSelection(
+              controller: selection,
+              child: MediaListSectionTv(
+                title: 'Media',
+                isGenreList: isGenreList,
+                items: [
+                  for (final item in items)
+                    TvMediaTile(
+                      title: item.name,
+                      mediaItem: item,
+                      providerIcon: const Icon(
+                        Icons.music_note,
+                        key: providerIcon,
+                      ),
+                      buildSelectionActions: (_) => [],
+                      onOpen: () {},
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      for (final title in titles) {
+        final card = find.widgetWithText(TvMediaCard, title);
+        final button = find.widgetWithText(FilledButton, title);
+        expect(tester.getRect(button), tester.getRect(card), reason: title);
+      }
+
+      final title = titles.last;
+      final row = find.widgetWithText(FilledButton, title);
+      final trailingContent = isGenreList
+          ? find.text(title)
+          : find.descendant(of: row, matching: find.byKey(providerIcon));
+      final contentBeforeSelection = tester.getRect(trailingContent);
+      selection.toggle(items.last);
+      await tester.pumpAndSettle();
+
+      final indicator = find.descendant(
+        of: find.widgetWithText(TvMediaCard, title),
+        matching: find.byKey(const ValueKey('tv-selection-indicator')),
+      );
+      expect(
+        find.descendant(of: indicator, matching: find.byIcon(Icons.check)),
+        findsOneWidget,
+      );
+      final indicatorRect = tester.getRect(indicator);
+      expect(indicatorRect.center.dy, closeTo(tester.getCenter(row).dy, 0.01));
+      expect(tester.getRect(trailingContent), contentBeforeSelection);
+      expect(
+        indicatorRect.left - contentBeforeSelection.right,
+        greaterThanOrEqualTo(8),
+      );
+    });
+  }
+
+  testWidgets('TV genre lists scroll in two-row columns without artwork', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: const Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 300,
+              child: Column(
+                children: [
+                  MediaListSectionTv(
+                    title: 'Genres',
+                    isGenreList: true,
+                    items: [
+                      TvMediaTile(title: 'Jazz', artwork: Icon(Icons.album)),
+                      TvMediaTile(title: 'Soul'),
+                      TvMediaTile(title: 'Pop'),
+                      TvMediaTile(title: 'Rock'),
+                      TvMediaTile(title: 'Funk'),
+                    ],
+                  ),
+                  MediaListSectionTv(
+                    title: 'Tracks',
+                    items: [
+                      TvMediaTile(
+                        title: 'Track',
+                        artwork: Icon(Icons.music_note),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    Finder card(String title) => find.widgetWithText(TvMediaCard, title);
+    FocusNode focus(String title) => Focus.of(tester.element(find.text(title)));
+    Offset origin(String title) => tester.getTopLeft(card(title));
+
+    expect(find.byIcon(Icons.album), findsNothing);
+    expect(find.byIcon(Icons.music_note), findsOneWidget);
+    expect(
+      tester.getSize(card('Jazz')).width,
+      lessThan(tester.getSize(card('Track')).width),
+    );
+    expect(origin('Jazz').dx, origin('Soul').dx);
+    expect(origin('Jazz').dy, origin('Pop').dy);
+    expect(origin('Soul').dy, origin('Rock').dy);
+
+    final position = Scrollable.of(
+      tester.element(find.text('Jazz')),
+      axis: Axis.horizontal,
+    ).position;
+    focus('Jazz').requestFocus();
+    await tester.pumpAndSettle();
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(focus('Soul').hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(focus('Rock').hasPrimaryFocus, isTrue);
+    expect(position.pixels, greaterThan(0));
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(focus('Funk').hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(focus('Pop').hasPrimaryFocus, isTrue);
+  });
+
+  testWidgets('round TV cards only paint a tile background on focus', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: Scaffold(
+          body: Column(
+            children: [
+              TvMediaCard(
+                item: TvMediaTile(
+                  title: 'Artist',
+                  isCircular: true,
+                  onOpen: () {},
+                ),
+              ),
+              const TvMediaCard(
+                item: TvMediaTile(title: 'Read-only artist', isCircular: true),
+              ),
+              const TvMediaCard(item: TvMediaTile(title: 'Album')),
+            ],
+          ),
+        ),
+      ),
+    );
+    final artist = find.widgetWithText(FilledButton, 'Artist');
+    final colors = tester.element(artist).mashinColors;
+    final artistBackground = tester
+        .widget<FilledButton>(artist)
+        .style!
+        .backgroundColor!;
+    expect(artistBackground.resolve({}), Colors.transparent);
+    expect(artistBackground.resolve({WidgetState.focused}), colors.textPrimary);
+
+    Color? backgroundOf(String label) {
+      final surface = find.descendant(
+        of: find.widgetWithText(TvMediaCard, label),
+        matching: find.byType(DecoratedBox),
+      );
+      return (tester.widget<DecoratedBox>(surface).decoration as BoxDecoration)
+          .color;
+    }
+
+    expect(backgroundOf('Read-only artist'), Colors.transparent);
+    expect(backgroundOf('Album'), colors.bgSecondary);
+    Focus.of(tester.element(find.text('Read-only artist'))).requestFocus();
+    await tester.pumpAndSettle();
+    expect(backgroundOf('Read-only artist'), colors.textPrimary);
+  });
+
+  testWidgets('TV shelf animates scrolling to the focused tile', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 300,
+              child: TvMediaSection(
+                children: [
+                  for (final label in ['First', 'Second', 'Third'])
+                    SizedBox(
+                      width: 140,
+                      child: TextButton(
+                        autofocus: label == 'First',
+                        onPressed: () {},
+                        child: Text(label),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable))
+        .position;
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(position.pixels, position.minScrollExtent);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(
+      Focus.of(tester.element(find.text('Third'))).hasPrimaryFocus,
+      isTrue,
+    );
+    expect(position.pixels, position.minScrollExtent);
+
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(
+      position.pixels,
+      inExclusiveRange(position.minScrollExtent, position.maxScrollExtent),
+    );
+    await tester.pumpAndSettle();
+    expect(position.pixels, position.maxScrollExtent);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(position.pixels, position.minScrollExtent);
+
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    final first = find.widgetWithText(TextButton, 'First');
+    expect(Focus.of(tester.element(find.text('First'))).hasPrimaryFocus, isTrue);
+    expect(tester.getRect(first).left, tester.getRect(find.byType(Scrollable)).left);
+    expect(position.pixels, position.minScrollExtent);
+  });
+
   testWidgets('shelf boundary animates navigation and restores the same tile', (
     tester,
   ) async {
     await _launch(tester, const Size(960, 540));
     final rail = find.byKey(const ValueKey('tv-navigation-rail'));
-    final home = tester.widget<TextButton>(_navigation(TvDestination.home));
+    final homeButton = _navigation(TvDestination.home);
+    final home = tester.widget<TextButton>(homeButton);
+    final homeIcon = find.descendant(
+      of: homeButton,
+      matching: find.byType(Icon),
+    );
     final firstTile = find.text('Server-Titel 1');
     final firstTileX = tester.getTopLeft(firstTile).dx;
     final content = find.byType(SingleChildScrollView).first;
     final contentWidth = tester.getSize(content).width;
     void expectContentFollowsRail() {
-      final railGrowth = tester.getSize(rail).width - 54;
+      final railGrowth = tester.getSize(rail).width - 74;
       expect(
         tester.getTopLeft(firstTile).dx,
         closeTo(firstTileX + railGrowth, 0.01),
@@ -412,49 +1749,596 @@ void main() {
         tester.getSize(content).width,
         closeTo(contentWidth - railGrowth, 0.01),
       );
+      expect(tester.getTopLeft(content).dx - tester.getTopRight(rail).dx, 16);
     }
 
-    expect(tester.getSize(rail).width, 54);
+    expect(tester.getSize(rail).width, 74);
+    final iconCenterX = tester.getCenter(homeIcon).dx;
+    expect(tester.getSize(homeIcon).height, 26);
 
-    await _press(tester, LogicalKeyboardKey.arrowRight);
     await _press(tester, LogicalKeyboardKey.arrowRight);
     await _press(tester, LogicalKeyboardKey.arrowLeft);
     expect(home.focusNode!.hasFocus, isFalse);
-    expect(tester.getSize(rail).width, 54);
+    expect(tester.getSize(rail).width, 74);
     final colors = tester.element(_navigation(TvDestination.home)).mashinColors;
-    expect(home.style!.backgroundColor!.resolve({}), colors.accent);
+    expect(tester.widget<Icon>(homeIcon).icon, Icons.home);
+    expect(home.style!.backgroundColor!.resolve({}), colors.selection);
+    expect(home.style!.foregroundColor!.resolve({}), colors.onSelection);
     expect(
       home.style!.backgroundColor!.resolve({WidgetState.focused}),
-      colors.accent,
+      colors.selection,
+    );
+    expect(
+      home.style!.side!.resolve({WidgetState.focused})!.color,
+      colors.onSelection,
     );
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 90));
-    expect(tester.getSize(rail).width, inExclusiveRange(54, 164));
+    expect(tester.getSize(rail).width, inExclusiveRange(74, 184));
     expectContentFollowsRail();
     await tester.pumpAndSettle();
-    expect(tester.getSize(rail).width, 164);
+    expect(tester.getSize(rail).width, 184);
+    expect(tester.getCenter(homeIcon).dx, iconCenterX);
     expect(home.focusNode!.hasFocus, isTrue);
     expectContentFollowsRail();
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 90));
-    expect(tester.getSize(rail).width, inExclusiveRange(54, 164));
+    expect(tester.getSize(rail).width, inExclusiveRange(74, 184));
     expectContentFollowsRail();
     await tester.pumpAndSettle();
-    expect(tester.getSize(rail).width, 54);
+    expect(tester.getSize(rail).width, 74);
     expectContentFollowsRail();
+    final railRect = tester.getRect(rail);
+    final buttonRect = tester.getRect(homeButton);
+    final railDecoration = tester
+        .widget<AnimatedContainer>(rail)
+        .foregroundDecoration;
+    expect(
+      railDecoration,
+      BoxDecoration(
+        border: Border(
+          right: BorderSide(color: colors.border.withValues(alpha: 0.15)),
+        ),
+      ),
+    );
+    expect(railRect.left, 0);
+    expect(railRect.right, 74);
+    expect(buttonRect.left - railRect.left, 14);
+    expect(railRect.right - buttonRect.right, 14);
+    expect(buttonRect.height, buttonRect.width);
+    expect(tester.getCenter(homeIcon).dx, railRect.center.dx);
     expect(home.focusNode!.hasFocus, isFalse);
     await _press(tester, LogicalKeyboardKey.select);
     expect(find.text('Server-Titel 1'), findsOneWidget);
+
+    final favorites = _navigation(TvDestination.favorites);
+    final favoritesIcon = find.descendant(
+      of: favorites,
+      matching: find.byType(Icon),
+    );
+    final favoritesStyle = tester.widget<TextButton>(favorites).style!;
+    expect(favoritesStyle.foregroundColor!.resolve({}), colors.textSecondary);
+    expect(favoritesStyle.backgroundColor!.resolve({}), Colors.transparent);
+    expect(
+      tester.widget<Icon>(favoritesIcon).icon,
+      Icons.favorite_border_outlined,
+    );
+    await tester.tap(favorites);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(favoritesIcon, findsNWidgets(2));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Icon>(favoritesIcon).icon, Icons.favorite);
+    expect(tester.widget<Icon>(homeIcon).icon, Icons.home_outlined);
   });
+
+  testWidgets('TV player raises the queue and restores remote focus', (
+    tester,
+  ) async {
+    final session = _TvSession();
+    final queueUpdates = StreamController<Queue>.broadcast();
+    addTearDown(queueUpdates.close);
+    session.coreBridge.queueUpdates = queueUpdates.stream;
+    session.coreBridge.hasEditablePlaylists = true;
+    session.coreBridge.queue = Queue(
+      currentIndex: 1,
+      items: [
+        for (final name in [
+          'Vorher',
+          'Aktueller Titel',
+          'Danach',
+          'Zum Schluss',
+          for (var index = 1; index <= 12; index++) 'Queue-Titel $index',
+        ])
+          QueueItem(
+            queueItemId: name,
+            mediaItem: _TvCatalog.track(name),
+            duration: 245,
+          ),
+      ],
+    );
+    await session.userDataController.refreshLibrarySnapshot();
+    await session.coreEvents.start();
+    await _launch(tester, const Size(960, 540), session: session);
+    final entry = find.byKey(const ValueKey('tv-now-playing'));
+    final rail = find.byKey(const ValueKey('tv-navigation-rail'));
+    final cover = find.byKey(const ValueKey('tv-now-playing-cover'));
+    final settings = _navigation(TvDestination.settings);
+    final title = find.descendant(
+      of: entry,
+      matching: find.text('Aktueller Titel'),
+    );
+    expect(title, findsNothing);
+    expect(tester.getCenter(cover).dx, tester.getCenter(rail).dx);
+    expect(
+      tester.getBottomLeft(entry).dy,
+      lessThanOrEqualTo(tester.getTopLeft(settings).dy),
+    );
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(title, findsOneWidget);
+    for (final destination
+        in TvDestination.values
+            .skip(1)
+            .takeWhile(
+              (destination) => destination != TvDestination.settings,
+            )) {
+      await _press(tester, LogicalKeyboardKey.arrowDown);
+      expect(
+        tester
+            .widget<TextButton>(_navigation(destination))
+            .focusNode!
+            .hasPrimaryFocus,
+        isTrue,
+      );
+    }
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(Focus.of(tester.element(cover)).hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(
+      tester.widget<TextButton>(settings).focusNode!.hasPrimaryFocus,
+      isTrue,
+    );
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    expect(Focus.of(tester.element(cover)).hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.select);
+    expect(entry, findsNothing);
+
+    final queue = find.text('Warteschlange');
+    final collapsedTop = tester.getTopLeft(queue).dy;
+    final progress = find.byType(Slider);
+    final progressRect = tester.getRect(progress);
+    final play = find.widgetWithIcon(IconButton, Icons.play_arrow_sharp);
+    final previous = find.widgetWithIcon(IconButton, Icons.skip_previous_sharp);
+    final next = find.widgetWithIcon(IconButton, Icons.skip_next_sharp);
+    final favorite = find.widgetWithIcon(IconButton, Icons.favorite_border);
+    final options = find.widgetWithIcon(IconButton, Icons.tune_outlined);
+    expect(tester.getCenter(play).dx, closeTo(progressRect.center.dx, 0.01));
+    expect(
+      (tester.getCenter(previous).dx + tester.getCenter(next).dx) / 2,
+      closeTo(progressRect.center.dx, 0.01),
+    );
+    expect(tester.getRect(favorite).left, closeTo(progressRect.left, 0.01));
+    expect(tester.getRect(options).right, closeTo(progressRect.right, 0.01));
+    final colors = tester.element(play).mashinColors;
+    final sliderTheme = SliderTheme.of(tester.element(progress));
+    expect(sliderTheme.activeTrackColor, colors.accent);
+    expect(sliderTheme.thumbColor, colors.accent);
+    final playStyle = tester.widget<IconButton>(play).style!;
+    const focused = {WidgetState.focused};
+    expect(playStyle.backgroundColor!.resolve({}), colors.accent);
+    expect(playStyle.backgroundColor!.resolve(focused), colors.accent);
+    expect(playStyle.iconColor!.resolve(focused), colors.onAccent);
+    final focusedPlayRect = tester.getRect(play);
+    final nextRect = tester.getRect(next);
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    final nextIcon = find.byIcon(Icons.skip_next_sharp);
+    expect(Focus.of(tester.element(nextIcon)).hasPrimaryFocus, isTrue);
+    expect(tester.getRect(play).width, lessThan(focusedPlayRect.width));
+    expect(tester.getCenter(play), focusedPlayRect.center);
+    expect(tester.getRect(next), nextRect);
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(tester.getRect(play), focusedPlayRect);
+    final optionsStyle = tester.widget<IconButton>(options).style!;
+    expect(optionsStyle.backgroundColor!.resolve({}), Colors.transparent);
+    expect(
+      optionsStyle.backgroundColor!.resolve(focused),
+      colors.textPrimary,
+    );
+    expect(optionsStyle.iconColor!.resolve(focused), colors.bgPrimary);
+    expect(find.byIcon(Icons.mic_none_outlined), findsOneWidget);
+    expect(find.text('Songtext'), findsNothing);
+    await tester.tap(find.byIcon(Icons.add));
+    await tester.pumpAndSettle();
+    expect(find.text('Zu Wiedergabeliste hinzufügen'), findsOneWidget);
+    await _press(tester, LogicalKeyboardKey.select);
+    final (playlistId, addedTracks) = session.coreBridge.playlistAddition!;
+    expect(playlistId, 'playlist-1');
+    expect(addedTracks.single.name, 'Aktueller Titel');
+    await tester.tap(find.byIcon(Icons.cell_tower_outlined));
+    expect(session.coreBridge.autoplay, isTrue);
+    await tester.tap(find.byIcon(Icons.tune_outlined));
+    await tester.pumpAndSettle();
+    expect(find.text('Klangqualität'), findsOneWidget);
+    final studio = find.text('Studio (Flac)');
+    final high = find.text('High (Opus 256 kbit/s)');
+    final medium = find.text('Medium (Opus 192 kbit/s)');
+    ButtonStyle codecStyle(String label) => tester
+      .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, label))
+      .style!;
+    final studioStyle = codecStyle('Studio (Flac)');
+    final highStyle = codecStyle('High (Opus 256 kbit/s)');
+    expect(studioStyle.backgroundColor!.resolve({}), colors.selection);
+    expect(studioStyle.backgroundColor!.resolve(focused), colors.selection);
+    expect(studioStyle.side!.resolve(focused)!.color, colors.onSelection);
+    expect(highStyle.backgroundColor!.resolve(focused), colors.textPrimary);
+    expect(highStyle.iconColor!.resolve(focused), colors.bgPrimary);
+    bool isFocused(Finder label) =>
+      Focus.of(tester.element(label)).hasPrimaryFocus;
+    expect(isFocused(studio), isTrue);
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    expect(isFocused(high), isTrue);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(isFocused(studio), isTrue);
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    expect(isFocused(medium), isTrue);
+    expect(session.audioProfile, 'flac');
+    await _press(tester, LogicalKeyboardKey.select);
+    expect(find.text('Klangqualität'), findsNothing);
+    expect(session.audioProfile, 'opus_192k');
+    await tester.tap(options);
+    await tester.pumpAndSettle();
+    expect(isFocused(medium), isTrue);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(isFocused(high), isTrue);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(session.audioProfile, 'opus_192k');
+
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    expect(tester.widget<Slider>(progress).focusNode!.hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.widget<Slider>(progress).value, 5);
+    expect(session.coreBridge.seekTargets, isEmpty);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(session.coreBridge.seekTargets, [5]);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(tester.widget<Slider>(progress).focusNode!.hasPrimaryFocus, isFalse);
+    expect(session.coreBridge.seekTargets, [5]);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 110));
+    final movingTop = tester.getTopLeft(queue).dy;
+    await tester.pumpAndSettle();
+    expect(
+      movingTop,
+      inExclusiveRange(tester.getTopLeft(queue).dy, collapsedTop),
+    );
+    final current = find.descendant(
+      of: find.byKey(const ValueKey('Aktueller Titel')),
+      matching: find.text('Aktueller Titel'),
+    );
+    expect(Focus.of(tester.element(current)).hasPrimaryFocus, isTrue);
+    final history = find.text('Vorher');
+    expect(history.hitTestable(), findsOneWidget);
+    final accent = colors.accent;
+    final focusedAccent = tester.widget<Text>(current).style!.color!;
+    expect(
+      focusedAccent.computeLuminance(),
+      lessThan(accent.computeLuminance()),
+    );
+    expect(
+      (colors.textPrimary.computeLuminance() + 0.05) /
+          (focusedAccent.computeLuminance() + 0.05),
+      greaterThanOrEqualTo(4.5),
+    );
+    expect(tester.widget<Text>(history).style?.color, isNull);
+    final playbackIndicator = find.byIcon(Icons.graphic_eq);
+    Finder coverIndicator(String title) => find.descendant(
+      of: find.byKey(ValueKey(title)),
+      matching: playbackIndicator,
+    );
+    expect(playbackIndicator, findsOneWidget);
+    expect(coverIndicator('Aktueller Titel'), findsOneWidget);
+    double artworkSize(String title) => tester
+      .widget<TvMediaCard>(find.byKey(ValueKey(title)))
+      .artworkSize;
+    final currentArtworkSize = artworkSize('Aktueller Titel');
+    expect(artworkSize('Vorher'), 136);
+    expect(artworkSize('Vorher'), lessThan(currentArtworkSize));
+    expect(artworkSize('Danach'), artworkSize('Vorher'));
+    Rect focusFrame(String title) => tester.getRect(
+      find.descendant(
+        of: find.byKey(ValueKey(title)),
+        matching: find.byType(FilledButton),
+      ),
+    );
+    final currentFrame = focusFrame('Aktueller Titel');
+    final historyFrame = focusFrame('Vorher');
+    expect(currentFrame.width, greaterThan(historyFrame.width));
+    expect(currentFrame.top, lessThan(historyFrame.top));
+    expect(currentFrame.bottom, greaterThan(historyFrame.bottom));
+    expect(currentFrame.center.dy, closeTo(historyFrame.center.dy, 0.01));
+    expect(focusFrame('Danach').size, historyFrame.size);
+    expect(
+      tester.getCenter(history).dx,
+      lessThan(tester.getCenter(current).dx),
+    );
+    final queueViewport = find.ancestor(
+      of: current,
+      matching: find.byType(Scrollable),
+    );
+    expect(tester.getRect(queueViewport).left, 0);
+    expect(tester.getRect(queueViewport).right, 960);
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(Focus.of(tester.element(history)).hasPrimaryFocus, isTrue);
+    expect(tester.widget<Text>(current).style?.color, accent);
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(tester.widget<Text>(current).style?.color, focusedAccent);
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(
+      Focus.of(tester.element(find.text('Danach'))).hasPrimaryFocus,
+      isTrue,
+    );
+    await _press(tester, LogicalKeyboardKey.select);
+    expect(session.coreBridge.selectedQueueItem, 'Danach');
+
+    Future<void> holdQueueSelect() async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.select);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+    }
+
+    await holdQueueSelect();
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    await _press(tester, LogicalKeyboardKey.select);
+    await holdQueueSelect();
+    expect(find.text('2 ausgewählt'), findsOneWidget);
+    await tester.tap(find.text('Aus Queue entfernen'));
+    await tester.pumpAndSettle();
+    expect(session.coreBridge.deletedQueueItems, ['Danach', 'Zum Schluss']);
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(
+      Focus.of(tester.element(find.text('Zum Schluss'))).hasPrimaryFocus,
+      isTrue,
+    );
+    queueUpdates.add(
+      Queue(currentIndex: 2, items: session.coreBridge.queue.items),
+    );
+    await tester.pumpAndSettle();
+    final nextCurrent = find.byKey(const ValueKey('Danach'));
+    final nextCurrentTitle = find.descendant(
+      of: nextCurrent,
+      matching: find.text('Danach'),
+    );
+    expect(tester.widget<Text>(nextCurrentTitle).style?.color, focusedAccent);
+    expect(tester.widget<Text>(current).style?.color, isNull);
+    expect(playbackIndicator, findsOneWidget);
+    expect(coverIndicator('Danach'), findsOneWidget);
+    expect(artworkSize('Danach'), currentArtworkSize);
+    expect(artworkSize('Aktueller Titel'), artworkSize('Zum Schluss'));
+    expect(focusFrame('Danach').size, currentFrame.size);
+    expect(focusFrame('Aktueller Titel').size, historyFrame.size);
+    expect(
+      Focus.of(
+        tester.element(
+          find.descendant(of: nextCurrent, matching: find.text('Danach')),
+        ),
+      ).hasPrimaryFocus,
+      isTrue,
+    );
+    expect(tester.getCenter(nextCurrent).dx, closeTo(480, 0.01));
+    void expectVisibleFocus(String title) {
+      final label = find.descendant(
+        of: find.byKey(ValueKey(title)),
+        matching: find.text(title),
+      );
+      expect(label, findsOneWidget, reason: 'Queue-Titel: $title');
+      expect(Focus.of(tester.element(label)).hasPrimaryFocus, isTrue,
+          reason: 'Queue-Fokus: $title');
+      final frame = focusFrame(title);
+      final viewport = tester.getRect(find.byType(Scrollable));
+      expect(frame.left, greaterThanOrEqualTo(viewport.left - 0.01));
+      expect(frame.right, lessThanOrEqualTo(viewport.right + 0.01));
+    }
+
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    for (var index = 1; index <= 12; index++) {
+      await _press(tester, LogicalKeyboardKey.arrowRight);
+      expectVisibleFocus('Queue-Titel $index');
+    }
+    for (final key in [
+      LogicalKeyboardKey.arrowLeft,
+      LogicalKeyboardKey.arrowLeft,
+      LogicalKeyboardKey.arrowRight,
+      LogicalKeyboardKey.arrowLeft,
+    ]) {
+      await tester.sendKeyEvent(key);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.pumpAndSettle();
+    expectVisibleFocus('Queue-Titel 10');
+
+    for (var index = 0; index < 5; index++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    final queueScroll = tester.state<ScrollableState>(find.byType(Scrollable));
+    expect(queueScroll.position.pixels, greaterThan(0));
+    final focusedIndex = List.generate(10, (index) => index + 1)
+        .singleWhere((index) {
+          final label = find.text('Queue-Titel $index');
+          return label.evaluate().isNotEmpty &&
+              Focus.of(tester.element(label)).hasPrimaryFocus;
+        });
+    expect(focusedIndex, lessThan(10));
+    expectVisibleFocus('Queue-Titel $focusedIndex');
+    for (final title in [
+      for (var index = focusedIndex - 1; index >= 1; index--)
+        'Queue-Titel $index',
+      'Zum Schluss',
+      'Danach',
+      'Aktueller Titel',
+      'Vorher',
+    ]) {
+      await _press(tester, LogicalKeyboardKey.arrowLeft);
+      expectVisibleFocus(title);
+    }
+
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    expect(tester.getTopLeft(queue).dy, collapsedTop);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'TV transport');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(entry, findsOneWidget);
+    expect(Focus.of(tester.element(cover)).hasPrimaryFocus, isTrue);
+  });
+
+  testWidgets('TV playlist plus tile cancels and creates from an empty list', (
+    tester,
+  ) async {
+    final session = _TvSession()..coreBridge.playlistCount = 0;
+    await _launch(tester, const Size(960, 540), session: session);
+    await tester.tap(_navigation(TvDestination.playlists));
+    await tester.pumpAndSettle();
+    final plus = find.widgetWithIcon(OutlinedButton, Icons.add);
+    expect(
+      Focus.of(tester.element(find.byIcon(Icons.add))).hasPrimaryFocus,
+      isTrue,
+    );
+    await _press(tester, LogicalKeyboardKey.select);
+    final field = find.widgetWithText(TextField, 'Name');
+    final create = find.widgetWithText(OutlinedButton, 'Erstellen');
+    final cancel = find.widgetWithText(OutlinedButton, 'Abbrechen');
+    expect(tester.widget<OutlinedButton>(create).onPressed, isNull);
+    final dialog = find.byType(AlertDialog);
+    final dialogColors = tester.element(dialog).mashinColors;
+    expect(
+      tester.widget<AlertDialog>(dialog).backgroundColor,
+      dialogColors.bgSecondary,
+    );
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(
+      tester.widget<OutlinedButton>(cancel).focusNode!.hasPrimaryFocus,
+      isTrue,
+    );
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    expect(tester.widget<TextField>(field).focusNode!.hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    await _press(tester, LogicalKeyboardKey.select);
+    expect(session.coreBridge.createdPlaylistName, isNull);
+
+    await tester.tap(plus);
+    await tester.pumpAndSettle();
+    await tester.enterText(field, '  TV-Mix  ');
+    await tester.pump();
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(
+      tester.widget<OutlinedButton>(create).focusNode!.hasPrimaryFocus,
+      isTrue,
+    );
+    await _press(tester, LogicalKeyboardKey.select);
+    expect(session.coreBridge.createdPlaylistName, 'TV-Mix');
+    expect(find.text('TV-Mix'), findsOneWidget);
+    expect(
+      tester.getTopLeft(plus).dx,
+      greaterThan(tester.getTopLeft(find.text('TV-Mix')).dx),
+    );
+  });
+
+  testWidgets('TV playlists wrap and scroll with directional focus', (
+    tester,
+  ) async {
+    final session = _TvSession()..coreBridge.playlistCount = 17;
+    await _launch(tester, const Size(960, 540), session: session);
+    final navigation = _navigation(TvDestination.playlists);
+    await tester.tap(navigation);
+    await tester.pumpAndSettle();
+
+    Finder tile(int number) =>
+        find.text('Server-Playlist ${number.toString().padLeft(2, '0')}');
+    FocusNode focus(int number) => Focus.of(tester.element(tile(number)));
+    expect(
+      find.descendant(
+        of: find.ancestor(of: tile(1), matching: find.byType(TvMediaCard)),
+        matching: find.byType(Text),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.getCenter(tile(1)).dy, tester.getCenter(tile(5)).dy);
+    expect(
+      tester.getCenter(tile(6)).dy,
+      greaterThan(tester.getCenter(tile(1)).dy),
+    );
+    expect(tester.getTopLeft(tile(6)).dx, tester.getTopLeft(tile(1)).dx);
+
+    focus(1).requestFocus();
+    await tester.pumpAndSettle();
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(focus(2).hasPrimaryFocus, isTrue);
+    for (final number in [7, 12, 17]) {
+      await _press(tester, LogicalKeyboardKey.arrowDown);
+      expect(focus(number).hasPrimaryFocus, isTrue);
+    }
+    expect(tile(17).hitTestable(), findsOneWidget);
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    expect(focus(12).hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(focus(11).hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(
+      tester.widget<TextButton>(navigation).focusNode!.hasPrimaryFocus,
+      isTrue,
+    );
+  });
+
+  for (final opensSidebar in [false, true]) {
+    testWidgets('TV startup focuses the first loaded shelf: rail=$opensSidebar', (
+      tester,
+    ) async {
+      final recommendations = Completer<void>();
+      final session = _TvSession()
+        ..coreBridge.homeRecommendationLoad = recommendations.future;
+      await _launch(tester, const Size(960, 540), session: session);
+      final firstTile = find.text('Server-Titel 1');
+      final homeButton = tester.widget<TextButton>(
+        _navigation(TvDestination.home),
+      );
+      expect(firstTile, findsNothing);
+      expect(homeButton.focusNode!.hasFocus, isFalse);
+      if (opensSidebar) {
+        await _press(tester, LogicalKeyboardKey.arrowLeft);
+        expect(homeButton.focusNode!.hasPrimaryFocus, isTrue);
+      }
+
+      recommendations.complete();
+      await tester.pumpAndSettle();
+      if (opensSidebar) {
+        expect(homeButton.focusNode!.hasPrimaryFocus, isTrue);
+        await _press(tester, LogicalKeyboardKey.select);
+      }
+      expect(Focus.of(tester.element(firstTile)).hasPrimaryFocus, isTrue);
+    });
+  }
 
   testWidgets(
     'remote opens all TV destinations and scrolls read-only content',
     (tester) async {
       await _launch(tester, const Size(960, 540));
+      final firstTile = find.text('Server-Titel 1');
+      expect(Focus.of(tester.element(firstTile)).hasPrimaryFocus, isTrue);
       expect(find.text('Mashin TV'), findsOneWidget);
       expect(
         tester.getTopLeft(_navigation(TvDestination.home)).dx,
@@ -467,18 +2351,36 @@ void main() {
       );
 
       const sections = {
-        TvDestination.explore: 'Charts 1',
-        TvDestination.favorites: 'Titel',
+        TvDestination.explore: 'Track-Charts weltweit',
+        TvDestination.favorites: 'Server-Favorit',
         TvDestination.playlists: 'Deine Playlists',
         TvDestination.search: 'Tracks',
         TvDestination.settings: 'Darstellung',
       };
+      await _press(tester, LogicalKeyboardKey.arrowLeft);
       for (final entry in sections.entries) {
         await _press(tester, LogicalKeyboardKey.arrowDown);
         final button = tester.widget<TextButton>(_navigation(entry.key));
-        expect(button.focusNode!.hasFocus, isTrue, reason: entry.key.label);
+        expect(
+          button.focusNode!.hasFocus,
+          isTrue,
+          reason: '${entry.key.label}: ${FocusManager.instance.primaryFocus}',
+        );
         await _press(tester, LogicalKeyboardKey.select);
         expect(find.text(entry.value), findsOneWidget);
+        expect(button.focusNode!.hasFocus, isFalse, reason: entry.key.label);
+        expect(
+          FocusManager.instance.primaryFocus!.ancestors.map(
+            (node) => node.debugLabel,
+          ),
+          contains('TV ${entry.key.label} content'),
+        );
+        if (entry.key == TvDestination.favorites) {
+          expect(
+            find.widgetWithText(MediaListSectionTv, entry.value),
+            findsOneWidget,
+          );
+        }
         if (entry.key == TvDestination.explore) {
           final list = tester.widget<SingleChildScrollView>(
             find.byType(SingleChildScrollView).first,
@@ -505,7 +2407,6 @@ void main() {
     FocusNode railFocus(TvDestination destination) =>
         tester.widget<TextButton>(_navigation(destination)).focusNode!;
 
-    await _press(tester, LogicalKeyboardKey.arrowRight);
     final homeTile = FocusManager.instance.primaryFocus;
     await _press(tester, LogicalKeyboardKey.arrowLeft);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
@@ -522,6 +2423,14 @@ void main() {
     expect(railFocus(TvDestination.settings).hasPrimaryFocus, isTrue);
 
     await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(find.text('Darstellung'), findsNothing);
+    expect(FocusManager.instance.primaryFocus, same(homeTile));
+
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    for (final _ in TvDestination.values.skip(1)) {
+      await _press(tester, LogicalKeyboardKey.arrowDown);
+    }
+    await _press(tester, LogicalKeyboardKey.enter);
     expect(find.text('Darstellung'), findsOneWidget);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     final settingsControl = FocusManager.instance.primaryFocus;
@@ -533,22 +2442,17 @@ void main() {
     await _press(tester, LogicalKeyboardKey.arrowUp);
     expect(railFocus(TvDestination.home).hasPrimaryFocus, isTrue);
     await _press(tester, LogicalKeyboardKey.arrowRight);
-    expect(FocusManager.instance.primaryFocus, same(homeTile));
-    await _press(tester, LogicalKeyboardKey.arrowLeft);
-    for (final _ in TvDestination.values.skip(1)) {
-      await _press(tester, LogicalKeyboardKey.arrowDown);
-    }
-    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(find.text('Darstellung'), findsOneWidget);
     expect(FocusManager.instance.primaryFocus, same(settingsControl));
   });
 
   testWidgets(
-    'lists scroll horizontally and play a server track selected by remote',
+    'home slides scroll horizontally and play a server track selected by remote',
     (tester) async {
       final session = _TvSession();
       await _launch(tester, const Size(960, 540), session: session);
       final list = find.widgetWithText(
-        MediaListSectionTv,
+        MediaSlideSectionTv,
         'Unsere Empfehlungen für dich',
       );
       expect(list, findsOneWidget);
@@ -564,37 +2468,149 @@ void main() {
       expect(last, findsNothing);
       await _press(tester, LogicalKeyboardKey.arrowRight);
       expect(first.hitTestable(), findsOneWidget);
+      final providerIcon = find.descendant(
+        of: find.widgetWithText(TvMediaCard, 'Server-Titel 1'),
+        matching: find.byType(MediaItemProviderIcon),
+      );
+      final provider = tester.widget<MediaItemProviderIcon>(providerIcon);
+      expect(provider.item.name, 'Server-Titel 1');
+      expect(provider.canChangeProvider, isFalse);
+      final slideCard = find.widgetWithText(TvMediaCard, 'Server-Titel 1');
+      final cover = find
+          .descendant(of: slideCard, matching: find.byType(ClipRRect))
+          .first;
+      expect(
+        tester.getTopLeft(providerIcon) - tester.getTopLeft(cover),
+        const Offset(6, 6),
+      );
+      expect(tester.getSize(slideCard).width, 320);
+      final second = find.text('Server-Titel 2');
+      expect(
+        tester.getTopLeft(second).dx,
+        greaterThan(tester.getTopLeft(first).dx),
+      );
+      expect(tester.getTopLeft(second).dy, tester.getTopLeft(first).dy);
       for (var step = 0; step < 19; step++) {
         await _press(tester, LogicalKeyboardKey.arrowRight);
       }
       expect(last.hitTestable(), findsOneWidget);
       await _press(tester, LogicalKeyboardKey.select);
-      expect(session.coreBridge.played.single.name, 'Server-Titel 20');
+      final trackNames = List.generate(20, (index) => 'Server-Titel ${index + 1}');
+      expect(session.coreBridge.played.map((item) => item.name), [
+        trackNames.last,
+      ]);
+      session.coreBridge.played.clear();
       for (var step = 0; step < 19; step++) {
         await _press(tester, LogicalKeyboardKey.arrowLeft);
       }
       expect(first.hitTestable(), findsOneWidget);
       await _press(tester, LogicalKeyboardKey.select);
-      expect(session.coreBridge.played.last.name, 'Server-Titel 1');
+      expect(session.coreBridge.played.map((item) => item.name), trackNames);
     },
   );
+
+  testWidgets('TV Explore orders shelves and matches mobile row details', (
+    tester,
+  ) async {
+    final session = _TvSession();
+    session.coreBridge.hasExploreExamples = true;
+    session.coreBridge.hasFeaturedArtwork = true;
+    await _launch(tester, const Size(960, 540), session: session);
+    await tester.tap(_navigation(TvDestination.explore));
+    await tester.pumpAndSettle();
+
+    Finder moodCover(String title) => find.descendant(
+      of: find.widgetWithText(TvMediaCard, title),
+      matching: find.byType(MoodPlaylistCover),
+    );
+
+    expect(moodCover('Ruhe'), findsOneWidget);
+    expect(find.widgetWithText(TvMediaCard, 'Andere Stimmung'), findsOneWidget);
+    expect(moodCover('Andere Stimmung'), findsNothing);
+
+    final sectionOffsets = [
+      for (final title in [
+        'Track-Charts weltweit',
+        'Künstler-Charts weltweit',
+        'Das hören andere',
+        'Track-Charts Deutschland',
+        'Musik für deine Stimmung',
+        'Alben in Deutschland beliebter Künstler:innen',
+      ])
+        tester.getTopLeft(find.text(title)).dy,
+    ];
+    expect(sectionOffsets, orderedEquals([...sectionOffsets]..sort()));
+    final explorePage = tester.widget<TvPage>(find.byType(TvPage));
+    expect(
+      explorePage.openingShelf?.section,
+      isA<MediaSlideSectionTv>().having(
+        (section) => section.title,
+        'title',
+        'Track-Charts weltweit',
+      ),
+    );
+    expect(find.text('Radio-Mix'), findsOneWidget);
+    final germanCharts = find.widgetWithText(
+      MediaSlideSectionTv,
+      'Track-Charts Deutschland',
+    );
+    expect(germanCharts, findsOneWidget);
+    expect(
+      find.descendant(of: germanCharts, matching: find.text('DE-Interpret')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: germanCharts, matching: find.text('Testalbum')),
+      findsNothing,
+    );
+    expect(find.text('Mood owner'), findsNothing);
+    expect(find.text('Schreibgeschützt'), findsNothing);
+    expect(find.text('Artist'), findsNothing);
+    expect(find.text('Synthpop'), findsNothing);
+    expect(find.text('Album-Interpret'), findsOneWidget);
+    expect(find.text('2024'), findsOneWidget);
+  });
 
   testWidgets('TV search queries Music Assistant at Full HD', (tester) async {
     final session = _TvSession();
     await _launch(tester, const Size(1920, 1080), session: session);
     await tester.tap(_navigation(TvDestination.search));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'mira');
-    await tester.pump(const Duration(milliseconds: 300));
+    final field = find.byType(TextField);
+    final fieldFocus = tester.widget<TextField>(field).focusNode!;
+    final firstResult = find.text('Ergebnis: mira');
+    expect(fieldFocus.hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(
+      tester.widget<TextButton>(_navigation(TvDestination.search)).focusNode!
+          .hasPrimaryFocus,
+      isTrue,
+    );
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(fieldFocus.hasPrimaryFocus, isTrue);
+    await tester.enterText(field, 'mira');
+    await tester.pump(const Duration(seconds: 1));
+    expect(session.coreBridge.searches, isEmpty);
+    expect(firstResult, findsNothing);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
-    expect(find.text('Ergebnis: mira'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), 'Gegenlicht');
-    await tester.pump(const Duration(milliseconds: 300));
+    expect(Focus.of(tester.element(firstResult)).hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    expect(fieldFocus.hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(Focus.of(tester.element(firstResult)).hasPrimaryFocus, isTrue);
+    await tester.enterText(field, 'Gegenlicht');
+    await tester.pump(const Duration(seconds: 1));
+    expect(session.coreBridge.searches, everyElement('mira'));
+    expect(firstResult, findsOneWidget);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
     expect(
       find.widgetWithText(MediaListSectionTv, 'Ergebnis: Gegenlicht'),
       findsOneWidget,
     );
+    final secondResult = find.text('Ergebnis: Gegenlicht');
+    expect(Focus.of(tester.element(secondResult)).hasPrimaryFocus, isTrue);
     expect(find.text('Ergebnis: mira'), findsNothing);
     expect(session.coreBridge.searches, containsAll(['mira', 'Gegenlicht']));
     expect(tester.takeException(), isNull);
@@ -603,6 +2619,15 @@ void main() {
   testWidgets('TV opening shelves show the selected artist behind the row', (
     tester,
   ) async {
+    final originalSourceResolver = MediaItemImage.cachedImageSource;
+    addTearDown(
+      () => MediaItemImage.cachedImageSource = originalSourceResolver,
+    );
+    final backdropSizes = <int>[];
+    MediaItemImage.cachedImageSource = (request) {
+      if (request.image.type == 'fanart') backdropSizes.add(request.size);
+      return request.image.path;
+    };
     final session = _TvSession();
     session.coreBridge.hasFeaturedArtwork = true;
     await _launch(tester, const Size(960, 540), session: session);
@@ -616,10 +2641,25 @@ void main() {
     Future<void> checkOpeningShelf(String prefix) async {
       final first = find.text('$prefix 1');
       final second = find.text('$prefix 2');
+      expect(
+        find.ancestor(of: first, matching: find.byType(MediaSlideSectionTv)),
+        findsOneWidget,
+      );
+      final card = find.widgetWithText(TvMediaCard, '$prefix 1');
+      final artist = find.descendant(of: card, matching: find.text('first'));
+      final album = find.descendant(of: card, matching: find.text('Testalbum'));
+      expect(
+        tester.getTopLeft(artist).dy,
+        greaterThan(tester.getTopLeft(first).dy),
+      );
+      expect(album, findsNothing);
+      expect(tester.getTopLeft(second).dy, tester.getTopLeft(first).dy);
       expect(Focus.of(tester.element(first)).hasPrimaryFocus, isTrue);
       expect(backdrop('first'), findsOneWidget);
       final imageBounds = tester.getRect(backdrop('first'));
-      expect(tester.getCenter(first).dy, closeTo(270, 45));
+      final shelfCenter =
+          (tester.getCenter(first).dy + tester.getCenter(second).dy) / 2;
+      expect(shelfCenter, closeTo(270, 45));
       expect(imageBounds.top, 0);
       expect(imageBounds.right, 960);
       final viewport = tester.getRect(find.byType(SingleChildScrollView).first);
@@ -632,10 +2672,9 @@ void main() {
       expect(backdrop('second'), findsOneWidget);
     }
 
-    await _press(tester, LogicalKeyboardKey.arrowRight);
     await checkOpeningShelf('Server-Titel');
     final openingShelf = find.widgetWithText(
-      MediaListSectionTv,
+      MediaSlideSectionTv,
       'Unsere Empfehlungen für dich',
     );
     expect(
@@ -658,6 +2697,7 @@ void main() {
       'first',
       'second',
     ]);
+    expect(backdropSizes, [0, 0, 0, 0]);
     expect(session.coreBridge.played, isEmpty);
   });
 
@@ -668,7 +2708,6 @@ void main() {
     await _launch(tester, const Size(960, 540), session: session);
     final recent = find.text('Zuletzt gehörter Titel');
     expect(recent.hitTestable(), findsNothing);
-    await _press(tester, LogicalKeyboardKey.arrowRight);
     final firstTile = FocusManager.instance.primaryFocus;
     await _press(tester, LogicalKeyboardKey.arrowDown);
     expect(recent.hitTestable(), findsOneWidget);

@@ -125,7 +125,9 @@ class _MediaSlideSectionMobileState<T>
         if (widget.startsTrackRadio && item is Track) {
           await bridge.startRadio(<MediaItem>[item]);
         } else {
-          await bridge.queuePlayMedia(<MediaItem>[item]);
+          await bridge.queuePlayMedia(
+            item is Track ? _playableTracksFromIndex(index) : [item],
+          );
         }
       } catch (_) {
         // Keep row interactions responsive when playback rejects an item.
@@ -134,6 +136,13 @@ class _MediaSlideSectionMobileState<T>
   }
 
   bool get _isTrackSection => T == Track;
+
+  List<Track> _playableTracksFromIndex(int index) =>
+      playbackOrderFrom(widget.items, index)
+          .map(resolvePlayableMediaItem)
+          .whereType<Track>()
+          .where(isValidPlayable)
+          .toList();
 
   List<MediaItem> _playableItems() {
     final List<MediaItem> playItems = <MediaItem>[];

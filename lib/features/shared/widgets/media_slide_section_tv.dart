@@ -17,13 +17,20 @@ class MediaSlideSectionTv extends StatelessWidget {
   @override
   Widget build(BuildContext context) => TvMediaSection.builder(
     title: title,
-    tileWidth: 230,
-    shelfHeight: 96,
+    tileWidth: 320,
+    shelfHeight: TvMediaCard.heightFor(
+      context,
+      artworkSize: 80,
+      maxDetailLines: 1,
+    ),
     itemCount: items.length,
     itemBuilder: (context, index) => TvMediaCard(
       item: items[index],
+      onOpen: openTvTrackContainer(items, index),
       artworkSize: 80,
       isHorizontal: true,
+      maxDetailLines: 1,
+      showsProviderOnArtwork: true,
       fallbackIcon: icon,
     ),
   );

@@ -257,8 +257,9 @@ class PlaybackSessionCallbackTest {
             assertEquals(expectedCategories, categories.value?.map { it.mediaId })
             assertTrue(categories.value!!.all { it.mediaMetadata.subtitle == null })
             assertFalse(openedCategories.getValue("search:albums?jazz").isDone)
-            assertEquals("browse:track:library:track-1", openedCategories.getValue("search:tracks?jazz")
+            val trackId = checkNotNull(openedCategories.getValue("search:tracks?jazz")
                 .get(1, TimeUnit.SECONDS).value?.last()?.mediaId)
+            assertEquals("track-1", browser.resolveLibraryMediaItem(trackId)?.getString("item_id"))
             assertEquals("browse:playlist:library:playlist-1", openedCategories.getValue("search:playlists?jazz")
                 .get(1, TimeUnit.SECONDS).value?.single()?.mediaId)
             assertEquals(LibraryResult.RESULT_ERROR_UNKNOWN,
@@ -269,7 +270,7 @@ class PlaybackSessionCallbackTest {
                 val tracks = callback.onGetChildren(session, controller, "search:tracks?jazz", 0, 10, null)
                     .get(1, TimeUnit.SECONDS).value!!
                 assertEquals(3, tracks.size)
-                assertEquals("browse:track:library:track-1", tracks.last().mediaId)
+                assertEquals(trackId, tracks.last().mediaId)
                 assertTrue(tracks.last().mediaMetadata.isPlayable == true)
                 assertEquals("track", browser.resolveLibraryMediaItem(tracks.last().mediaId)?.getString("media_type"))
             }

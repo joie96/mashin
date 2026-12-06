@@ -249,10 +249,8 @@ class _MediaRowSectionDesktopState<T> extends State<MediaRowSectionDesktop<T>> {
     }
 
     final List<MediaItem> playItems = <MediaItem>[];
-    for (int index = startIndex; index < widget.items.length; index++) {
-      final MediaItem? resolved = _resolvePlayableMediaItem(
-        widget.items[index],
-      );
+    for (final item in playbackOrderFrom(widget.items, startIndex)) {
+      final MediaItem? resolved = _resolvePlayableMediaItem(item);
       if (resolved == null || !_isValidPlayable(resolved)) {
         continue;
       }

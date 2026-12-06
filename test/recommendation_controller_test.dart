@@ -2818,7 +2818,7 @@ void main() {
       expect(bridge.playedItems, tracks);
       await tester.tap(find.text('Track 1'));
       await tester.pumpAndSettle();
-      expect(bridge.playedItems, tracks.skip(1).toList());
+      expect(bridge.playedItems, tracks.skip(1));
       expect(navigatedTrack, isNull);
       final first = find
           .ancestor(of: find.text('Track 0'), matching: find.byType(Material))
@@ -2904,7 +2904,7 @@ void main() {
       );
       await tester.tap(cover);
       await tester.pumpAndSettle();
-      expect(bridge.playedItems, tracks.skip(3).toList());
+      expect(bridge.playedItems, tracks.skip(3));
       expect(tester.takeException(), isNull);
     },
   );

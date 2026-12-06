@@ -188,7 +188,7 @@ pub(crate) struct SessionConfig {
     pub(crate) local: LocalOutputConfig,
     pub(crate) volume: u8,
     #[serde(default)]
-    pub(crate) theme: ThemePreference,
+    pub(crate) theme: Option<ThemePreference>,
     #[serde(default)]
     pub(crate) accent_color: AccentColorPreference,
     #[serde(default)]
@@ -202,7 +202,7 @@ pub(crate) struct SessionConfig {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct SessionSettingsUpdate {
-    pub(crate) theme: ThemePreference,
+    pub(crate) theme: Option<ThemePreference>,
     #[serde(default)]
     pub(crate) accent_color: AccentColorPreference,
     pub(crate) log_level: LogLevelPreference,
@@ -259,7 +259,7 @@ pub(crate) struct SessionSettings {
     pub(crate) music_assistant_url: String,
     pub(crate) username: Option<String>,
     pub(crate) audio_profile: AudioProfileId,
-    pub(crate) theme: ThemePreference,
+    pub(crate) theme: Option<ThemePreference>,
     pub(crate) accent_color: AccentColorPreference,
     pub(crate) log_level: LogLevelPreference,
     pub(crate) should_show_multi_device_button: bool,
@@ -279,7 +279,7 @@ pub(crate) fn session_settings(session: Option<&SessionConfig>) -> SessionSettin
             DEFAULT_MUSIC_ASSISTANT_URL.to_string(),
             None,
             AudioProfileId::default(),
-            ThemePreference::default(),
+            None,
             LogLevelPreference::Info,
         ),
     };

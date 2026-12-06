@@ -256,8 +256,8 @@ class _MediaTableSectionDesktopState<T>
     }
 
     final List<MediaItem> playItems = <MediaItem>[];
-    for (int i = startIndex; i < widget.items.length; i++) {
-      final MediaItem? resolved = _resolvePlayableMediaItem(widget.items[i]);
+    for (final item in playbackOrderFrom(widget.items, startIndex)) {
+      final MediaItem? resolved = _resolvePlayableMediaItem(item);
       if (resolved == null || !_isValidPlayable(resolved)) {
         continue;
       }

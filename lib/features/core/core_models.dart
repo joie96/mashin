@@ -3045,7 +3045,7 @@ class SessionSettingsUpdate {
     this.accentColor = const AccentColorPreference(),
   });
 
-  final ThemePreference themePreference;
+  final ThemePreference? themePreference;
   final LogLevelPreference logLevel;
   final AccentColorPreference accentColor;
 
@@ -3065,7 +3065,7 @@ class SessionSettingsUpdate {
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'theme': themePreference.name,
+    'theme': themePreference?.name,
     'accentColor': accentColor.toJson(),
     'logLevel': logLevel.name,
     'shouldShowMultiDeviceButton': shouldShowMultiDeviceButton,
@@ -3087,7 +3087,7 @@ class SessionSettings {
   final String musicAssistantUrl;
   final String? username;
   final String audioProfile;
-  final ThemePreference themePreference;
+  final ThemePreference? themePreference;
   final LogLevelPreference logLevel;
   final PreferredProvider? preferredProvider;
   final AccentColorPreference accentColor;
@@ -3101,7 +3101,8 @@ class SessionSettings {
       themePreference: switch (json['theme']) {
         'dark' => ThemePreference.dark,
         'light' => ThemePreference.light,
-        _ => ThemePreference.system,
+        'system' => ThemePreference.system,
+        _ => null,
       },
       logLevel: LogLevelPreference.parse(json['logLevel'] as String? ?? 'info'),
       accentColor: json['accentColor'] == null

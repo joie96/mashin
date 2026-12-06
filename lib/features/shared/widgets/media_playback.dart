@@ -3,6 +3,11 @@ import 'package:flutter/material.dart';
 import '../../core/core_events.dart';
 import '../../core/core_models.dart';
 
+Iterable<T> playbackOrderFrom<T>(List<T> items, int startIndex) sync* {
+  if (startIndex < 0 || startIndex >= items.length) return;
+  yield* items.skip(startIndex);
+}
+
 /// Matches playback selections through their URI or exact provider mappings.
 bool isSamePlaybackTrack(MediaItem left, MediaItem right) {
   if (left.mediaType != right.mediaType) return false;

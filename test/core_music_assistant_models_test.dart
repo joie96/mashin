@@ -2568,7 +2568,7 @@ void main() {
     }
     expect(
       SessionSettings.fromJson({}).themePreference,
-      ThemePreference.system,
+      isNull,
     );
   });
 

@@ -35,8 +35,21 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
     listenable: _controller,
     builder: (context, _) {
       final controller = _controller;
-      final tile = sessionMediaTileBuilder(context, widget.session.coreBridge);
-      ({Widget section, TvMediaTile? firstTile}) shelf(
+      if (controller.isLoadingRecommendations &&
+          controller.recommendationItems.isEmpty) {
+        return const TvPage(
+          title: 'Mashin TV',
+          status: 'Wird geladen…',
+          isContentReadOnly: true,
+          sections: [],
+        );
+      }
+      final tile = sessionMediaTileBuilder(
+        context,
+        widget.session.coreBridge,
+        userDataController: widget.session.userDataController,
+      );
+      ({Widget section, Widget? openingSlide, TvMediaTile? firstTile}) shelf(
         String title,
         Iterable<MediaItem> items,
         Widget Function({
@@ -48,6 +61,9 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
         final tiles = items.map(tile).toList();
         return (
           section: buildShelf(title: title, items: tiles),
+          openingSlide: items.firstOrNull is Track
+              ? MediaSlideSectionTv(title: title, items: tiles)
+              : null,
           firstTile: tiles.firstOrNull,
         );
       }
@@ -56,17 +72,19 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
         shelf(
           'Unsere Empfehlungen für dich',
           controller.recommendationItems,
-          MediaListSectionTv.new,
+          MediaSlideSectionTv.new,
         ),
         shelf(
           'Genres, die du liebst',
           controller.genrePlaylists,
-          MediaSlideSectionTv.new,
+          ({required title, required items}) =>
+              MediaListSectionTv(title: title, items: items, isGenreList: true),
         ),
         shelf(
           'Playlists, die du lieben wirst',
           controller.artistPlaylists,
-          MediaRowSectionTv.new,
+            ({required title, required items}) =>
+              MediaRowSectionTv(title: title, items: items, maxDetailLines: 0),
         ),
         shelf(
           'Deine meistgehörten Tracks',
@@ -76,7 +94,8 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
         shelf(
           'Deine meistgehörten Künstler:innen',
           controller.topArtists,
-          MediaRowSectionTv.new,
+            ({required title, required items}) =>
+              MediaRowSectionTv(title: title, items: items, maxDetailLines: 0),
         ),
         shelf(
           'Künstler-Empfehlungen',
@@ -114,7 +133,9 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
         openingShelf: openingIndex < 0
             ? null
             : (
-                section: shelves[openingIndex].section,
+                section:
+                    shelves[openingIndex].openingSlide ??
+                    shelves[openingIndex].section,
                 firstTile: shelves[openingIndex].firstTile!,
               ),
         status: controller.hasLoadError

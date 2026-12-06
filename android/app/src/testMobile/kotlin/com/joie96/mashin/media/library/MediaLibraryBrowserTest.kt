@@ -86,8 +86,9 @@ class MediaLibraryBrowserTest {
         userData = JSONObject().put("is_loading_favorites", false).put("favorites", JSONObject().put("tracks", tracks))
         val first = checkNotNull(browser.onGetChildren(session, controller, "favorites:tracks", 0, 5, null).get(5, TimeUnit.SECONDS).value)
         assertEquals(listOf("Abspielen", "Zufällige Wiedergabe", "track-0", "track-1", "track-2"), first.map { it.mediaMetadata.title.toString() })
-        assertEquals(LibraryResult.RESULT_SUCCESS, browser.onGetItem(session, controller, "browse:track:test:track-0").get().resultCode)
-        assertEquals(LibraryResult.RESULT_ERROR_BAD_VALUE, browser.onGetItem(session, controller, "browse:track:test:track-50").get().resultCode)
+        val trackId = first[2].mediaId
+        assertEquals(LibraryResult.RESULT_SUCCESS, browser.onGetItem(session, controller, trackId).get().resultCode)
+        assertEquals(LibraryResult.RESULT_ERROR_BAD_VALUE, browser.onGetItem(session, controller, "${trackId.substringBeforeLast(':')}:50").get().resultCode)
         val repeated = checkNotNull(browser.onGetChildren(session, controller, "favorites:tracks", 0, 5, null).get(5, TimeUnit.SECONDS).value)
         assertEquals(first.map { it.mediaId }, repeated.map { it.mediaId })
         first.zip(repeated).forEach { (previous, current) -> assertSame(previous, current) }
@@ -95,6 +96,15 @@ class MediaLibraryBrowserTest {
         assertEquals((3..7).map { "track-$it" }, second.map { it.mediaMetadata.title.toString() })
         browser.startPlayback(first.first().mediaId).get()
         assertEquals(200, JSONObject(requests.single().arguments).getJSONObject("request").getJSONArray("mediaItems").length())
+        browser.startPlayback(first.last().mediaId).get()
+        val selection = requests.last()
+        assertEquals(PlaybackCommandKind.QueuePlayMedia, selection.kind)
+        val request = JSONObject(selection.arguments).getJSONObject("request")
+        assertEquals("replace", request.getString("option"))
+        assertFalse(request.getBoolean("shuffle"))
+        val selectedTracks = request.getJSONArray("mediaItems")
+        assertEquals((2..199).map { "track-$it" },
+            (0 until selectedTracks.length()).map { selectedTracks.getJSONObject(it).getString("item_id") })
         assertTrue(checkNotNull(browser.onGetChildren(session, controller, "favorites:tracks", Int.MAX_VALUE, Int.MAX_VALUE, null).get(5, TimeUnit.SECONDS).value).isEmpty())
     }
 

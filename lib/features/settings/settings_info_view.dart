@@ -10,10 +10,18 @@ import '../../app/updates/update_channel.dart';
 import '../../app/updates/app_update_service.dart';
 
 class SettingsInfoView extends StatefulWidget {
-  const SettingsInfoView({super.key, this.service, this.openProjectLink});
+  const SettingsInfoView({
+    super.key,
+    this.service,
+    this.openProjectLink,
+    this.isEmbedded = false,
+    this.platformName,
+  });
 
   final AppUpdateService? service;
   final Future<bool> Function(Uri uri)? openProjectLink;
+  final bool isEmbedded;
+  final String? platformName;
 
   @override
   State<SettingsInfoView> createState() => _SettingsInfoViewState();
@@ -23,6 +31,7 @@ class _SettingsInfoViewState extends State<SettingsInfoView> {
   static final _projectUri = Uri.https('github.com', '/joie96/mashin');
 
   late final _service = widget.service ?? AppUpdateService();
+  final _updateSearchFocus = FocusNode();
   String _version = 'Wird geladen ...';
   Version? _installedVersion;
   UpdateChannel? _channel;
@@ -42,6 +51,7 @@ class _SettingsInfoViewState extends State<SettingsInfoView> {
   @override
   void dispose() {
     _service.cancelDownload();
+    _updateSearchFocus.dispose();
     super.dispose();
   }
 
@@ -145,10 +155,21 @@ class _SettingsInfoViewState extends State<SettingsInfoView> {
       await showDialog<void>(
         context: context,
         barrierDismissible: false,
-        builder: (_) => AppUpdateDialog(update: update, service: _service),
+        builder: (_) => AppUpdateDialog(
+          update: update,
+          service: _service,
+          isTv: widget.isEmbedded,
+        ),
       );
     } finally {
-      if (mounted) setState(() => _isShowingUpdate = false);
+      if (mounted) {
+        setState(() => _isShowingUpdate = false);
+        if (widget.isEmbedded) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _updateSearchFocus.requestFocus();
+          });
+        }
+      }
     }
   }
 
@@ -197,6 +218,12 @@ class _SettingsInfoViewState extends State<SettingsInfoView> {
                 borderSide: BorderSide.none,
               )
             : null,
+        focusedBorder: widget.isEmbedded
+            ? OutlineInputBorder(
+                borderRadius: BorderRadius.circular(6),
+                borderSide: BorderSide(color: colors.textPrimary, width: 2),
+              )
+            : null,
       ),
       items: const [
         DropdownMenuItem(value: UpdateChannel.stable, child: Text('Stabil')),
@@ -224,6 +251,7 @@ class _SettingsInfoViewState extends State<SettingsInfoView> {
       ],
     );
     final updateButton = OutlinedButton.icon(
+      focusNode: _updateSearchFocus,
       onPressed: isBusy
           ? null
           : (_channel == null ? _loadVersion : _checkForUpdate),
@@ -239,15 +267,20 @@ class _SettingsInfoViewState extends State<SettingsInfoView> {
       label: const Text('Update suchen'),
       style: OutlinedButton.styleFrom(foregroundColor: colors.textPrimary),
     );
-    final platform = switch (Platform.operatingSystem) {
-      'windows' => 'Windows',
-      'android' => 'Android',
-      'linux' => 'Linux',
-      'macos' => 'macOS',
-      'ios' => 'iOS',
-      final name => name,
-    };
+    final platform =
+        widget.platformName ??
+        switch (Platform.operatingSystem) {
+          'windows' => 'Windows',
+          'android' => 'Android',
+          'linux' => 'Linux',
+          'macos' => 'macOS',
+          'ios' => 'iOS',
+          final name => name,
+        };
     return ListView(
+      shrinkWrap: widget.isEmbedded,
+      primary: widget.isEmbedded ? false : null,
+      physics: widget.isEmbedded ? const NeverScrollableScrollPhysics() : null,
       padding: isCompact
           ? const EdgeInsets.all(20)
           : const EdgeInsets.only(top: 12, bottom: 32),
@@ -266,7 +299,9 @@ class _SettingsInfoViewState extends State<SettingsInfoView> {
                   _SettingsInfoRow(
                     label: 'Version',
                     isCompact: isCompact,
-                    child: SelectableText(_version),
+                    child: widget.isEmbedded
+                        ? Text(_version)
+                        : SelectableText(_version),
                   ),
                   SizedBox(height: isCompact ? 16 : 8),
                   _SettingsInfoRow(

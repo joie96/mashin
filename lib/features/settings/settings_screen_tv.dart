@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../../app/updates/app_update_service.dart';
 import '../core/core_bridge.dart';
 import '../core/core_models.dart';
 import '../shared/widgets/media_section_tv.dart';
+import 'accent_color_settings.dart';
+import 'settings_info_view.dart';
 
 class SettingsScreenTv extends StatefulWidget {
   const SettingsScreenTv({
@@ -12,6 +16,8 @@ class SettingsScreenTv extends StatefulWidget {
     required this.serverUrl,
     required this.onLogout,
     required this.coreBridge,
+    required this.accentColor,
+    required this.onAccentColorChanged,
   });
 
   final ThemeMode themeMode;
@@ -19,6 +25,8 @@ class SettingsScreenTv extends StatefulWidget {
   final String serverUrl;
   final Future<void> Function() onLogout;
   final MashinCoreBridgeApi coreBridge;
+  final AccentColorPreference accentColor;
+  final Future<void> Function(AccentColorPreference) onAccentColorChanged;
 
   @override
   State<SettingsScreenTv> createState() => _SettingsScreenTvState();
@@ -77,6 +85,34 @@ class _SettingsScreenTvState extends State<SettingsScreenTv> {
     }
   }
 
+  Future<void> _saveAccentColor(AccentColorPreference color) async {
+    try {
+      await widget.onAccentColorChanged(color);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Farbe konnte nicht gespeichert werden.')),
+      );
+    }
+  }
+
+  Widget _directionalControls(Widget child) => Focus(
+    canRequestFocus: false,
+    onKeyEvent: (_, event) {
+      if (event is KeyUpEvent) return KeyEventResult.ignored;
+      final direction = switch (event.logicalKey) {
+        LogicalKeyboardKey.arrowUp => TraversalDirection.up,
+        LogicalKeyboardKey.arrowDown => TraversalDirection.down,
+        _ => null,
+      };
+      final focused = FocusManager.instance.primaryFocus;
+      return direction != null && (focused?.focusInDirection(direction) ?? false)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    },
+    child: child,
+  );
+
   @override
   Widget build(BuildContext context) => TvPage(
     title: 'Einstellungen',
@@ -130,6 +166,12 @@ class _SettingsScreenTvState extends State<SettingsScreenTv> {
                 ),
             ],
           ),
+          _directionalControls(
+            AccentColorSettings(
+              preference: widget.accentColor,
+              onChanged: _saveAccentColor,
+            ),
+          ),
           TvMediaSection(
             title: 'Cache',
             children: [
@@ -174,11 +216,16 @@ class _SettingsScreenTvState extends State<SettingsScreenTv> {
             children: [],
           ),
         ],
-        _SettingsTab.info => const [
-          TvMediaSection(
-            title: 'Mashin TV',
-            emptyText: 'Android TV',
-            children: [],
+        _SettingsTab.info => [
+          _directionalControls(
+            SettingsInfoView(
+              isEmbedded: true,
+              platformName: 'Android TV',
+              service: AppUpdateService(
+                coreBridge: widget.coreBridge,
+                updateTarget: UpdateTarget.androidTvArm64,
+              ),
+            ),
           ),
         ],
       },
@@ -186,8 +233,9 @@ class _SettingsScreenTvState extends State<SettingsScreenTv> {
   );
 
   String _cacheSize(int? bytes) {
-    if (bytes == null)
+    if (bytes == null) {
       return _isUpdatingCache ? 'Wird ermittelt…' : 'Unbekannt';
+    }
     if (bytes < 1024) return '$bytes B';
     final isMebibytes = bytes >= 1024 * 1024;
     final value = bytes / (isMebibytes ? 1024 * 1024 : 1024);

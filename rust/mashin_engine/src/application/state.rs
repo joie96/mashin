@@ -291,7 +291,7 @@ pub(super) mod tests {
         ] {
             let application = test_application();
             let mut persisted = session_config();
-            persisted.theme = theme;
+            persisted.theme = Some(theme);
             persisted.should_show_multi_device_button = false;
             {
                 let coordinator = application.coordinator.lock().unwrap();
@@ -302,7 +302,7 @@ pub(super) mod tests {
             }
 
             let settings = application.read_session_settings().unwrap();
-            assert_eq!(settings.theme, theme);
+            assert_eq!(settings.theme, Some(theme));
             assert_eq!(
                 settings.username.as_deref(),
                 Some(persisted.username.as_str())
@@ -315,30 +315,30 @@ pub(super) mod tests {
             assert_eq!(coordinator.session_generation, 0);
 
             let mut active = persisted;
-            active.theme = ThemePreference::Light;
+            active.theme = Some(ThemePreference::Light);
             coordinator.session_configuration = Some(active);
             drop(coordinator);
             assert_eq!(
                 application.read_session_settings().unwrap().theme,
-                ThemePreference::Light
+                Some(ThemePreference::Light)
             );
         }
 
         let application = test_application();
         assert_eq!(
             application.read_session_settings().unwrap().theme,
-            ThemePreference::System
+            None
         );
 
         let mut configuration = serde_json::to_value(session_config()).unwrap();
         configuration.as_object_mut().unwrap().remove("theme");
         let session: SessionConfig = serde_json::from_value(configuration).unwrap();
-        assert_eq!(session.theme, ThemePreference::System);
+        assert_eq!(session.theme, None);
     }
 
     fn settings_update() -> crate::domain::settings::SessionSettingsUpdate {
         crate::domain::settings::SessionSettingsUpdate {
-            theme: ThemePreference::Light,
+            theme: Some(ThemePreference::Light),
             accent_color: crate::domain::settings::AccentColorPreference::default(),
             log_level: LogLevelPreference::Warn,
             should_show_multi_device_button: false,
@@ -354,7 +354,7 @@ pub(super) mod tests {
             selected_output: SelectedOutput::Local,
             local: crate::domain::settings::default_local_output("Mashin (Test)".into()),
             volume: 100,
-            theme: ThemePreference::Dark,
+            theme: Some(ThemePreference::Dark),
             accent_color: crate::domain::settings::AccentColorPreference::default(),
             log_level: LogLevelPreference::Info,
             should_show_multi_device_button: true,

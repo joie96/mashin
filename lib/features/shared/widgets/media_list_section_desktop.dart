@@ -330,8 +330,7 @@ class _MediaListSectionDesktopState<T extends MediaItem>
   Future<void> _playTracksFromIndex(int index) async {
     try {
       await widget.coreBridge?.queuePlayMedia(
-        widget.items
-            .skip(index)
+        playbackOrderFrom(widget.items, index)
             .where(_isValidPlayable)
             .toList(growable: false),
       );

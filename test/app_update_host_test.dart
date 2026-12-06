@@ -3,12 +3,15 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:mashin/app/theme/app_theme.dart';
 import 'package:mashin/app/updates/app_update_dialog.dart';
 import 'package:mashin/app/updates/app_update_service.dart';
 import 'package:mashin/app/updates/update_channel.dart';
+import 'package:mashin/features/settings/settings_info_view.dart';
 import 'package:pub_semver/pub_semver.dart';
 
 class _UpdateService extends Fake implements AppUpdateService {
@@ -16,6 +19,14 @@ class _UpdateService extends Fake implements AppUpdateService {
   int failuresRemaining = 0;
   AppUpdate? update;
   Completer<AppUpdate?>? pendingCheck;
+  AppUpdate? requestedDownload;
+  Completer<File>? pendingDownload;
+
+  @override
+  Future<Version> getInstalledVersion() async => Version(1, 0, 0);
+
+  @override
+  Future<UpdateChannel> getUpdateChannel() async => UpdateChannel.stable;
 
   @override
   Future<AppUpdate?> checkForUpdate() async {
@@ -28,7 +39,20 @@ class _UpdateService extends Fake implements AppUpdateService {
   }
 
   @override
-  void cancelDownload() {}
+  Future<File> download(
+    AppUpdate update, {
+    required void Function(double progress) onProgress,
+  }) {
+    requestedDownload = update;
+    onProgress(0.5);
+    return (pendingDownload = Completer<File>()).future;
+  }
+
+  @override
+  void cancelDownload() {
+    pendingDownload?.completeError(UpdateCancelled());
+    pendingDownload = null;
+  }
 }
 
 Widget _app({
@@ -57,14 +81,117 @@ AppUpdate _update() => AppUpdate(
 );
 
 void main() {
+  testWidgets('TV update search opens a dialog operable with the remote', (
+    tester,
+  ) async {
+    final release = AppUpdate(
+      version: Version(2, 0, 0),
+      notes: List.generate(40, (index) => 'Release note $index').join('\n\n'),
+      fileName: 'Mashin-2.0.0-tv-android-arm64.apk',
+      downloadUrl: Uri.https('github.com', '/tv.apk'),
+      checksumUrl: Uri.https('github.com', '/tv.apk.sha256'),
+      size: 100,
+    );
+    final service = _UpdateService()..update = release;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: Scaffold(
+          body: SettingsInfoView(isEmbedded: true, service: service),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    bool hasFocus(String label) =>
+        Focus.of(tester.element(find.text(label))).hasPrimaryFocus;
+    Future<void> press(LogicalKeyboardKey key) async {
+      await tester.sendKeyEvent(key);
+      await tester.pumpAndSettle();
+    }
+
+    Focus.of(tester.element(find.text('Update suchen'))).requestFocus();
+    await tester.pumpAndSettle();
+    await press(LogicalKeyboardKey.select);
+    expect(find.text('Update 2.0.0 verfügbar'), findsOneWidget);
+    expect(hasFocus('Abbrechen'), isTrue);
+
+    await press(LogicalKeyboardKey.arrowUp);
+    expect(hasFocus('See full changelog'), isTrue);
+    await press(LogicalKeyboardKey.arrowUp);
+    final notes = tester.widget<SingleChildScrollView>(
+      find.descendant(
+        of: find.byType(AppUpdateDialog),
+        matching: find.byType(SingleChildScrollView),
+      ),
+    );
+    await press(LogicalKeyboardKey.arrowDown);
+    expect(notes.controller!.offset, greaterThan(0));
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(hasFocus('Update suchen'), isTrue);
+    await press(LogicalKeyboardKey.select);
+    await press(LogicalKeyboardKey.arrowRight);
+    expect(hasFocus('Update'), isTrue);
+    await press(LogicalKeyboardKey.select);
+    expect(service.requestedDownload, same(release));
+    expect(find.text('Download: 50 %'), findsOneWidget);
+    expect(hasFocus('Abbrechen'), isTrue);
+    await press(LogicalKeyboardKey.select);
+    expect(service.pendingDownload, isNull);
+    expect(hasFocus('Update suchen'), isTrue);
+  });
+
+  testWidgets(
+    'embedded update channel shows a distinct keyboard focus border',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark(),
+          home: Scaffold(
+            body: SettingsInfoView(isEmbedded: true, service: _UpdateService()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final project = tester.element(find.text('github.com/joie96/mashin'));
+      Focus.of(project).requestFocus();
+      await tester.pumpAndSettle();
+      final decorator = find.byType(InputDecorator);
+      expect(tester.widget<InputDecorator>(decorator).isFocused, isFalse);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      final focused = tester.widget<InputDecorator>(decorator);
+      expect(focused.isFocused, isTrue);
+      expect(
+        focused.decoration.focusedBorder?.borderSide,
+        BorderSide(
+          color: tester.element(decorator).mashinColors.textPrimary,
+          width: 2,
+        ),
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(tester.widget<InputDecorator>(decorator).isFocused, isFalse);
+      expect(
+        Focus.of(tester.element(find.text('Update suchen'))).hasPrimaryFocus,
+        isTrue,
+      );
+    },
+  );
+
   test('selects the installer for the requested release target', () async {
     const installers = {
       UpdateTarget.androidArm64: 'Mashin-1.1.0-mobile-android-arm64.apk',
+      UpdateTarget.androidTvArm64: 'Mashin-1.1.0-tv-android-arm64.apk',
       UpdateTarget.windowsX64: 'Mashin-1.1.0-desktop-windows-x64.msi',
       UpdateTarget.windowsArm64: 'Mashin-1.1.0-desktop-windows-arm64.msi',
     };
     const otherPackages = [
-      'Mashin-1.1.0-tv-android-arm64.apk',
       'Mashin-1.1.0-desktop-windows-x64-portable.zip',
       'Mashin-1.1.0-desktop-windows-arm64-portable.zip',
     ];
@@ -94,7 +221,10 @@ void main() {
         channel: UpdateChannel.stable,
       );
       expect(update?.fileName, installer.value);
-      expect(update?.checksumUrl.pathSegments.last, '${installer.value}.sha256');
+      expect(
+        update?.checksumUrl.pathSegments.last,
+        '${installer.value}.sha256',
+      );
     }
   });
 

@@ -22,7 +22,7 @@ pub(crate) struct SessionPreferences {
     pub(crate) selected_output: SelectedOutput,
     pub(crate) local: LocalOutputConfig,
     pub(crate) volume: u8,
-    pub(crate) theme: ThemePreference,
+    pub(crate) theme: Option<ThemePreference>,
     #[serde(default)]
     pub(crate) accent_color: crate::domain::settings::AccentColorPreference,
     pub(crate) log_level: LogLevelPreference,
@@ -275,7 +275,7 @@ pub(crate) mod tests {
                     "shouldShowMultiDeviceButton": false,
                 }))
                 .unwrap();
-            assert_eq!(update.theme, theme);
+            assert_eq!(update.theme, Some(theme));
             session.theme = update.theme;
             let preferences = SessionPreferences::from(&session);
             ConfigurationFile::with_path(path.clone())
@@ -290,7 +290,7 @@ pub(crate) mod tests {
                 serde_json::to_value(&restored).unwrap()["theme"],
                 wire_value
             );
-            assert_eq!(restored.into_session(None).theme, theme);
+            assert_eq!(restored.into_session(None).theme, Some(theme));
         }
     }
 
@@ -362,7 +362,7 @@ pub(crate) mod tests {
             selected_output: SelectedOutput::Local,
             local: crate::domain::settings::default_local_output("Mashin (Test)".into()),
             volume: 70,
-            theme: ThemePreference::Light,
+            theme: Some(ThemePreference::Light),
             accent_color: crate::domain::settings::AccentColorPreference::default(),
             log_level: LogLevelPreference::Warn,
             should_show_multi_device_button: false,

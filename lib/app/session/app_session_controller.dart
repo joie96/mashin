@@ -12,8 +12,10 @@ class AppSessionController extends ChangeNotifier {
   static const Duration _startupTimeout = Duration(seconds: 5);
   static const Duration _sessionStartupTimeout = Duration(seconds: 20);
 
-  AppSessionController({MashinCoreBridge? coreBridge})
-    : coreBridge = coreBridge ?? MashinCoreBridge() {
+  AppSessionController({
+    MashinCoreBridge? coreBridge,
+    this._defaultThemePreference = ThemePreference.system,
+  }) : coreBridge = coreBridge ?? MashinCoreBridge() {
     coreEvents = MashinCoreBridgeEvents(coreBridge: this.coreBridge);
     _instance = this;
     PreferredProviderController.instance.addListener(notifyListeners);
@@ -57,7 +59,8 @@ class AppSessionController extends ChangeNotifier {
   bool _isAuthenticated = false;
   bool _isLoading = true;
   bool _isDisposed = false;
-  ThemePreference _themePreference = ThemePreference.system;
+  final ThemePreference _defaultThemePreference;
+  ThemePreference? _themePreference;
   AccentColorPreference _accentColor = const AccentColorPreference();
   bool _shouldShowMultiDeviceButton = true;
   LogLevelPreference _logLevel = LogLevelPreference.info;
@@ -68,7 +71,8 @@ class AppSessionController extends ChangeNotifier {
   String get audioProfile => _audioProfile;
   bool get isLoading => _isLoading;
   bool get isAuthenticated => _isAuthenticated;
-  ThemePreference get themePreference => _themePreference;
+  ThemePreference get themePreference =>
+      _themePreference ?? _defaultThemePreference;
   AccentColorPreference get accentColor => _accentColor;
   bool get shouldShowMultiDeviceButton => _shouldShowMultiDeviceButton;
   LogLevelPreference get logLevel => _logLevel;
@@ -174,12 +178,22 @@ class AppSessionController extends ChangeNotifier {
 
   Future<void> saveSessionSettings(SessionSettingsUpdate settings) async {
     await coreBridge.saveSessionSettings(settings);
-    _themePreference = settings.themePreference;
+    _themePreference = settings.themePreference ?? _themePreference;
     _accentColor = settings.accentColor;
     _logLevel = settings.logLevel;
     _shouldShowMultiDeviceButton = settings.shouldShowMultiDeviceButton;
     notifyListeners();
   }
+
+  Future<void> setAccentColor(AccentColorPreference accentColor) =>
+      saveSessionSettings(
+        SessionSettingsUpdate(
+          themePreference: null,
+          accentColor: accentColor,
+          logLevel: _logLevel,
+          shouldShowMultiDeviceButton: _shouldShowMultiDeviceButton,
+        ),
+      );
 
   // Do not redirect until native logout has removed the persisted credentials.
   Future<void> _logout() async {

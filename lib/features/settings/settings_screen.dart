@@ -218,7 +218,7 @@ class _SettingsEditorState extends State<SettingsEditor> {
       cacheContent: _buildCacheContent(),
       musicAssistantUrl: widget.musicAssistantUrl,
       onLogout: _isLoggingOut ? null : _logout,
-      themePreference: _settings.themePreference,
+      themePreference: _settings.themePreference ?? ThemePreference.system,
       logLevel: _settings.logLevel,
       onThemeChanged: _saveTheme,
       onLogLevelChanged: _saveLogLevel,

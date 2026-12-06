@@ -144,8 +144,8 @@ class _MediaRowSectionMobileState<T> extends State<MediaRowSectionMobile<T>> {
     }
 
     final List<MediaItem> playItems = <MediaItem>[];
-    for (int index = startIndex; index < items.length; index++) {
-      final MediaItem? resolved = _resolvePlayableMediaItem(items[index]);
+    for (final item in playbackOrderFrom(items, startIndex)) {
+      final MediaItem? resolved = _resolvePlayableMediaItem(item);
       if (resolved == null || !_isValidPlayable(resolved)) {
         continue;
       }

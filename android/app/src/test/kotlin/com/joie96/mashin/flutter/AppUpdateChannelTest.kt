@@ -3,6 +3,7 @@ package com.joie96.mashin.flutter
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import io.flutter.plugin.common.BinaryMessenger
@@ -14,6 +15,7 @@ import java.nio.ByteBuffer
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.xmlpull.v1.XmlPullParser
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -42,6 +44,42 @@ class AppUpdateChannelTest {
         envelope.flip()
         return assertThrows(FlutterException::class.java) {
             StandardMethodCodec.INSTANCE.decodeEnvelope(envelope)
+        }
+    }
+
+    @Test
+    fun flavorManifestDeclaresPermissionAndSharesOnlyUpdateCache() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val authority = "${activity.packageName}.updates"
+        try {
+            val manifest = activity.packageManager.getPackageInfo(
+                activity.packageName,
+                PackageManager.GET_PERMISSIONS,
+            )
+            assertTrue("android.permission.REQUEST_INSTALL_PACKAGES" in manifest.requestedPermissions.orEmpty())
+            val provider = checkNotNull(activity.packageManager.resolveContentProvider(
+                authority,
+                PackageManager.GET_META_DATA,
+            ))
+            assertFalse(provider.exported)
+            assertTrue(provider.grantUriPermissions)
+            val paths = checkNotNull(provider.loadXmlMetaData(
+                activity.packageManager,
+                "android.support.FILE_PROVIDER_PATHS",
+            ))
+            paths.use {
+                val sharedPaths = buildList {
+                    while (paths.next() != XmlPullParser.END_DOCUMENT) {
+                        if (paths.eventType == XmlPullParser.START_TAG && paths.depth == 2) {
+                            add(paths.name to paths.getAttributeValue(null, "path"))
+                        }
+                    }
+                }
+                assertEquals(listOf("cache-path" to "mashin-updates/"), sharedPaths)
+            }
+        } finally {
+            controller.pause().stop().destroy()
         }
     }
 

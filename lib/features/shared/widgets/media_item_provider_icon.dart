@@ -14,12 +14,14 @@ class MediaItemProviderIcon extends StatefulWidget {
     this.size = 16,
     this.hitTargetSize = const Size(48, 48),
     this.primaryIconOffset,
+    this.canChangeProvider = true,
   });
 
   final MediaItem item;
   final double size;
   final Size hitTargetSize;
   final Offset? primaryIconOffset;
+  final bool canChangeProvider;
   static final Set<int> _providerPointers = <int>{};
 
   /// Raw selection listeners must ignore provider-button pointer dispatches.
@@ -89,7 +91,7 @@ class _MediaItemProviderIconState extends State<MediaItemProviderIcon> {
               (iconArea.width - widget.size) / 2,
               (iconArea.height - widget.size) / 2,
             );
-        if (!_selection.canCycle) {
+        if (!widget.canChangeProvider || !_selection.canCycle) {
           return SizedBox.fromSize(
             size: iconArea,
             child: Stack(

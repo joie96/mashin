@@ -656,7 +656,7 @@ mod tests {
             selected_output: SelectedOutput::Local,
             local: crate::domain::settings::default_local_output("Mashin (Test)".into()),
             volume: 30,
-            theme: ThemePreference::Dark,
+            theme: Some(ThemePreference::Dark),
             accent_color: crate::domain::settings::AccentColorPreference::default(),
             log_level: LogLevelPreference::Info,
             should_show_multi_device_button: true,

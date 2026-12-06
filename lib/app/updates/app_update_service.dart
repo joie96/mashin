@@ -15,7 +15,8 @@ import 'update_channel.dart';
 enum UpdateTarget {
   windowsX64('desktop-windows-x64.msi'),
   windowsArm64('desktop-windows-arm64.msi'),
-  androidArm64('mobile-android-arm64.apk');
+  androidArm64('mobile-android-arm64.apk'),
+  androidTvArm64('tv-android-arm64.apk');
 
   const UpdateTarget(this.assetSuffix);
 
@@ -54,13 +55,15 @@ class AppUpdateService {
   AppUpdateService({
     http.Client Function()? createClient,
     Future<Directory> Function()? downloadDirectory,
-     this.coreBridge,
+    this.coreBridge,
+    this.updateTarget,
   }) : _createClient = createClient ?? http.Client.new,
        _downloadDirectory = downloadDirectory ?? getTemporaryDirectory;
 
   final http.Client Function() _createClient;
   final Future<Directory> Function() _downloadDirectory;
   final MashinCoreBridgeApi? coreBridge;
+  final UpdateTarget? updateTarget;
   http.Client? _downloadClient;
   bool _isCancelled = false;
 
@@ -75,7 +78,7 @@ class AppUpdateService {
 
   // Release discovery and version selection.
   Future<AppUpdate?> checkForUpdate() async {
-    final target = UpdateTarget.current;
+    final target = updateTarget ?? UpdateTarget.current;
     if (target == null) return null;
     final currentVersion = await getInstalledVersion();
     return findUpdate(
