@@ -3,7 +3,6 @@ package com.joie96.mashin.persistence
 import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
-import com.joie96.mashin.core.RustCoreBridge
 
 object SecureSessionStore {
     private const val preferencesName = "mashin_secure_session"

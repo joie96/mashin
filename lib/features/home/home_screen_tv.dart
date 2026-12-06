@@ -1,0 +1,132 @@
+import 'package:flutter/material.dart';
+
+import '../../app/session/app_session_controller.dart';
+import '../core/core_models.dart';
+import '../shared/widgets/media_list_section_tv.dart';
+import '../shared/widgets/media_row_section_tv.dart';
+import '../shared/widgets/media_section_tv.dart';
+import '../shared/widgets/media_slide_section_tv.dart';
+import '../shared/widgets/session_media_tile_tv.dart';
+import 'home_controller.dart';
+
+class HomeScreenTv extends StatefulWidget {
+  const HomeScreenTv({super.key, required this.session});
+
+  final AppSessionController session;
+
+  @override
+  State<HomeScreenTv> createState() => _HomeScreenTvState();
+}
+
+class _HomeScreenTvState extends State<HomeScreenTv> {
+  late final _controller = HomeController(
+    coreBridge: widget.session.coreBridge,
+    userDataController: widget.session.userDataController,
+  )..load();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _controller,
+    builder: (context, _) {
+      final controller = _controller;
+      final tile = sessionMediaTileBuilder(context, widget.session.coreBridge);
+      ({Widget section, TvMediaTile? firstTile}) shelf(
+        String title,
+        Iterable<MediaItem> items,
+        Widget Function({
+          required String title,
+          required List<TvMediaTile> items,
+        })
+        buildShelf,
+      ) {
+        final tiles = items.map(tile).toList();
+        return (
+          section: buildShelf(title: title, items: tiles),
+          firstTile: tiles.firstOrNull,
+        );
+      }
+
+      final shelves = [
+        shelf(
+          'Unsere Empfehlungen für dich',
+          controller.recommendationItems,
+          MediaListSectionTv.new,
+        ),
+        shelf(
+          'Genres, die du liebst',
+          controller.genrePlaylists,
+          MediaSlideSectionTv.new,
+        ),
+        shelf(
+          'Playlists, die du lieben wirst',
+          controller.artistPlaylists,
+          MediaRowSectionTv.new,
+        ),
+        shelf(
+          'Deine meistgehörten Tracks',
+          controller.topTracks,
+          MediaListSectionTv.new,
+        ),
+        shelf(
+          'Deine meistgehörten Künstler:innen',
+          controller.topArtists,
+          MediaRowSectionTv.new,
+        ),
+        shelf(
+          'Künstler-Empfehlungen',
+          controller.artistRecommendations,
+          MediaRowSectionTv.new,
+        ),
+        shelf(
+          'Deine meistgehörten Alben',
+          controller.topAlbums,
+          MediaRowSectionTv.new,
+        ),
+        shelf(
+          'Album-Empfehlungen',
+          controller.albumRecommendations,
+          MediaRowSectionTv.new,
+        ),
+        shelf(
+          'Lange nicht gehört',
+          controller.rediscoveryTracks,
+          MediaListSectionTv.new,
+        ),
+        for (final section in controller.artistSections)
+          shelf(section.title, section.artists, MediaRowSectionTv.new),
+        shelf(
+          'Kürzlich gespielt',
+          controller.recentListens,
+          MediaListSectionTv.new,
+        ),
+      ];
+      final openingIndex = shelves.indexWhere(
+        (shelf) => shelf.firstTile != null,
+      );
+      return TvPage(
+        title: 'Mashin TV',
+        openingShelf: openingIndex < 0
+            ? null
+            : (
+                section: shelves[openingIndex].section,
+                firstTile: shelves[openingIndex].firstTile!,
+              ),
+        status: controller.hasLoadError
+            ? 'Empfehlungen konnten nicht geladen werden'
+            : controller.isLoadingRecommendations
+            ? 'Wird geladen…'
+            : null,
+        isContentReadOnly: openingIndex < 0,
+        sections: [
+          for (final shelf in shelves.skip(openingIndex + 1)) shelf.section,
+        ],
+      );
+    },
+  );
+}

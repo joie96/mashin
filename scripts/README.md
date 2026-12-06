@@ -37,9 +37,10 @@ layout within the selected UI; they never choose a different UI target.
 | Android TV | `flutter run --flavor tv --target lib/main_tv.dart` |
 
 The equivalent debug configurations are available in VS Code. Select an Android
-TV device or emulator for TV. The TV app currently runs offline, with D-pad focus and two
-placeholder views. It installs beside mobile as `com.joie96.mashin.tv` and does
-not contain the Android mobile playback host or native engine libraries.
+TV device or emulator for TV. It installs beside mobile as `com.joie96.mashin.tv`
+and shares the native engine and Media3 playback service with mobile. TV has
+its own Music Assistant session and artwork provider; Android Auto remains
+mobile-only. TV browsing and playback use the signed-in Music Assistant session.
 The TV debug manifest also exposes a standard launcher for `flutter run`;
 the release launcher is Leanback-only.
 For a standalone TV test APK, use `flutter build apk --debug --flavor tv --target lib/main_tv.dart`.

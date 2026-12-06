@@ -22,7 +22,9 @@ required. Personal recommendations appear on Home; charts, genre discovery,
 artist radios, moods and decades appear on Explore.
 
 Release targets: Windows Desktop (x64/ARM64), Android Mobile (ARM64), and
-Android TV (ARM64). The TV app currently runs offline; see
+Android TV (ARM64). TV shares Android's Music Assistant login and media host
+and loads recommendations, favorites, playlists, and search results from the
+signed-in session. See
 [UI targets](scripts/README.md#ui-targets).
 
 ## Android Auto

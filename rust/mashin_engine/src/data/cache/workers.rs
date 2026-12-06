@@ -22,6 +22,27 @@ type JobReceiver = Arc<Mutex<DatabaseJobQueue>>;
 type ShutdownResult = Result<(), CacheError>;
 type ActiveReads = Arc<Mutex<BTreeMap<u64, ActiveSqlRead>>>;
 
+#[derive(Clone, Copy)]
+pub(super) struct CatalogReadContext {
+    pub(super) read_id: u64,
+    pub(super) query: &'static str,
+}
+
+tokio::task_local! {
+    pub(super) static CATALOG_READ: CatalogReadContext;
+}
+
+struct CatalogReadLog(Option<CatalogReadContext>);
+
+impl std::fmt::Display for CatalogReadLog {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(context) = self.0 {
+            write!(formatter, " read_id={} query={}", context.read_id, context.query)?;
+        }
+        Ok(())
+    }
+}
+
 struct QueuedDatabaseJob {
     operation: DatabaseJob,
     priority: crate::application::repositories::RequestPriority,
@@ -224,14 +245,16 @@ impl DatabaseWorkers {
         Operation: FnOnce(&Transaction<'_>) -> Result<ResultValue, CacheError> + Send + 'static,
     {
         let started = Instant::now();
+        let catalog_read = CATALOG_READ.try_with(|context| *context).ok();
         let priority = crate::application::repositories::current_priority();
         let background = if priority < crate::application::repositories::RequestPriority::Icon {
             Some(self.state.background_read_admission.clone().acquire_owned().await.map_err(|_| CacheError::ShuttingDown)?)
         } else { None };
         let admission = self.state.read_admission.clone().acquire_owned().await.map_err(|_| CacheError::ShuttingDown)?;
         crate::logging::Logger::new("Cache.SQL").trace(format_args!(
-            "stage=admitted priority={priority:?} admission_ms={} admitted_reads={}",
-            started.elapsed().as_millis(), 32 - self.state.read_admission.available_permits()
+            "stage=admitted priority={priority:?} admission_ms={} admitted_reads={}{}",
+            started.elapsed().as_millis(), 32 - self.state.read_admission.available_permits(),
+            CatalogReadLog(catalog_read)
         ));
         self.submit(OperationKind::Read, move |snapshot| {
             let _admission = admission;
@@ -257,6 +280,10 @@ impl DatabaseWorkers {
         Operation: FnOnce(&Transaction<'_>) -> Result<ResultValue, CacheError> + Send + 'static,
     {
         let (response, receiver) = oneshot::channel();
+        let catalog_read = match kind {
+            OperationKind::Read => CATALOG_READ.try_with(|context| *context).ok(),
+            OperationKind::Write => None,
+        };
         static NEXT_SQL_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let sql_id = NEXT_SQL_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let origin = std::any::type_name::<Operation>();
@@ -264,8 +291,9 @@ impl DatabaseWorkers {
         let queued_at = Instant::now();
         let job: DatabaseJob = Box::new(move |connection| {
             let logger = crate::logging::Logger::new("Cache.SQL");
+            let catalog = CatalogReadLog(catalog_read);
             if matches!(kind, OperationKind::Read) && response.is_closed() {
-                logger.trace(format_args!("sql_id={sql_id} operation={kind:?} stage=skipped reason=consumer_canceled origin={origin}"));
+                logger.trace(format_args!("sql_id={sql_id} operation={kind:?} stage=skipped reason=consumer_canceled origin={origin}{catalog}"));
                 return;
             }
             let started = Instant::now();
@@ -273,13 +301,16 @@ impl DatabaseWorkers {
             let worker = thread.name().unwrap_or("unknown");
             let active_read = matches!(kind, OperationKind::Read)
                 .then(|| ActiveReadGuard::new(active_reads, sql_id, origin, started));
-            logger.trace(format_args!("sql_id={sql_id} operation={kind:?} stage=started worker={worker} queue_ms={} autocommit={} origin={origin}", started.duration_since(queued_at).as_millis(), connection.is_autocommit()));
+            logger.trace(format_args!("sql_id={sql_id} operation={kind:?} stage=started worker={worker} queue_ms={} autocommit={} origin={origin}{catalog}", started.duration_since(queued_at).as_millis(), connection.is_autocommit()));
             let result = catch_unwind(AssertUnwindSafe(|| {
                 let transaction = connection.transaction()?;
                 logger.trace(format_args!(
                     "sql_id={sql_id} operation={kind:?} stage=transaction_started worker={worker}"
                 ));
-                let value = operation(&transaction)?;
+                let value = match catalog_read {
+                    Some(context) => CATALOG_READ.sync_scope(context, || operation(&transaction)),
+                    None => operation(&transaction),
+                }?;
                 transaction.commit()?;
                 Ok(value)
             }))
@@ -288,15 +319,17 @@ impl DatabaseWorkers {
             drop(active_read);
             let transaction_state = connection.transaction_state(Some(rusqlite::MAIN_DB));
             logger.trace(format_args!(
-                "sql_id={sql_id} operation={kind:?} stage=finished worker={worker} queue_ms={} execution_ms={} success={} autocommit={} txn_state={transaction_state:?} origin={origin}",
+                "sql_id={sql_id} operation={kind:?} stage=finished worker={worker} queue_ms={} execution_ms={} success={} autocommit={} txn_state={transaction_state:?} origin={origin}{catalog}",
                 started.duration_since(queued_at).as_millis(),
                 elapsed.as_millis(),
                 result.is_ok(),
                 connection.is_autocommit()
             ));
-            if matches!(kind, OperationKind::Read) && elapsed.as_secs() >= 1 {
+            if matches!(kind, OperationKind::Read)
+                && (elapsed.as_secs() >= 1 || started.duration_since(queued_at).as_secs() >= 1)
+            {
                 logger.warn(format_args!(
-                    "sql_id={sql_id} slow_read worker={worker} execution_ms={} queue_ms={} success={} origin={origin}",
+                    "sql_id={sql_id} slow_read worker={worker} execution_ms={} queue_ms={} success={} origin={origin}{catalog}",
                     elapsed.as_millis(),
                     started.duration_since(queued_at).as_millis(),
                     result.is_ok()
@@ -533,6 +566,30 @@ mod tests {
         DatabaseWorkers::initialize(directory.clone(), "synthetic-server".to_owned())
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn catalog_read_context_is_scoped_to_its_worker_job() {
+        let directory = tempfile::tempdir().unwrap();
+        let workers = workers(&directory.path().to_path_buf()).await;
+        let context = CatalogReadContext {
+            read_id: 42,
+            query: "recommendation_folders",
+        };
+        let label = CATALOG_READ
+            .scope(context, workers.read_snapshot(|_| {
+                let context = CATALOG_READ.with(|context| *context);
+                Ok(CatalogReadLog(Some(context)).to_string())
+            }))
+            .await
+            .unwrap();
+        assert_eq!(label, " read_id=42 query=recommendation_folders");
+        let has_context = workers
+            .read_snapshot(|_| Ok(CATALOG_READ.try_with(|_| ()).is_ok()))
+            .await
+            .unwrap();
+        assert!(!has_context);
+        workers.shutdown().await.unwrap();
     }
 
     #[test]

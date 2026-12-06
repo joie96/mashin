@@ -36,6 +36,10 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "com.joie96.mashin"
         // You can update the following values to match your application needs.
@@ -76,9 +80,9 @@ android {
 }
 
 dependencies {
-    add("mobileImplementation", "androidx.media3:media3-common:1.11.1")
-    add("mobileImplementation", "androidx.media3:media3-session:1.11.1")
-    add("mobileImplementation", "androidx.security:security-crypto:1.1.0-alpha06")
+    implementation("androidx.media3:media3-common:1.11.1")
+    implementation("androidx.media3:media3-session:1.11.1")
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16.1")
 }

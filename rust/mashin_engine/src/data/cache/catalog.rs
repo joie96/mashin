@@ -661,7 +661,14 @@ impl CatalogRuntime {
                 priority,
                 async {
                     let mut local = Box::pin(async {
-                        tokio::time::timeout(Duration::from_secs(5), runtime.read_local(&query))
+                        let context = super::workers::CatalogReadContext {
+                            read_id,
+                            query: query.kind_name(),
+                        };
+                        tokio::time::timeout(
+                            Duration::from_secs(5),
+                            super::workers::CATALOG_READ.scope(context, runtime.read_local(&query)),
+                        )
                             .await.map_err(|_| RefreshError::Failed("cache initialization/read exceeded its deadline".into()))?
                     });
                     let mut remote = Box::pin(group.scope(crate::data::music_assistant::catalog::load_catalog(&runtime.client, &query, force_refresh)));

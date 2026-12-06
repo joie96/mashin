@@ -10,7 +10,6 @@ import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.SessionResult
-import com.joie96.mashin.MainActivity
 import com.joie96.mashin.media.library.MediaLibraryBrowser
 import com.joie96.mashin.media.session.PlaybackSessionCallback
 import com.joie96.mashin.media.session.PlaybackSessionActions
@@ -51,9 +50,12 @@ class PlaybackNotificationProviderTest {
 
             notification.contentIntent.send()
             val startedIntent = shadowOf(context).nextStartedActivity
-            assertEquals(MainActivity::class.java.name, startedIntent.component?.className)
+            val isTv = context.packageName.endsWith(".tv")
+            val expectedActivity = if (isTv) "TvActivity" else "MainActivity"
+            val expectedCategory = if (isTv) Intent.CATEGORY_LEANBACK_LAUNCHER else Intent.CATEGORY_LAUNCHER
+            assertEquals("com.joie96.mashin.$expectedActivity", startedIntent.component?.className)
             assertEquals(Intent.ACTION_MAIN, startedIntent.action)
-            assertTrue(startedIntent.hasCategory(Intent.CATEGORY_LAUNCHER))
+            assertTrue(startedIntent.hasCategory(expectedCategory))
             val activityFlags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             assertEquals(activityFlags, startedIntent.flags and activityFlags)
         } finally {

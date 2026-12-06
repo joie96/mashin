@@ -1,14 +1,28 @@
 //! Observed recommendation sections reference canonical media, not a second feed inventory.
 //! User/query coverage and occurrence context are committed in the enclosing writer transaction.
 
+use std::time::{Duration, Instant};
+
 use super::database::CacheError;
 use super::reads::CatalogReadObservation;
+use super::workers::CATALOG_READ;
 use crate::domain::catalog::{CatalogQuery, CatalogValue};
 use crate::domain::identifiers::{MediaId, ProviderInstanceId, UserId};
 use crate::domain::media::{MediaItem, MediaItemImage};
 use crate::domain::recommendations::{RecommendationFolder, RecommendationKnowledge};
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
+
+const LOGGER: crate::logging::Logger = crate::logging::Logger::new("Cache.SQL");
+
+#[derive(Default)]
+struct RecommendationReadTimings {
+    reference_rows: Duration,
+    media_lookup: Duration,
+    context_decode: Duration,
+    item_count: usize,
+    album_lookup_count: usize,
+}
 
 #[derive(Serialize, Deserialize, Default)]
 struct OccurrenceContext {
@@ -157,6 +171,12 @@ pub(super) fn read_recommendation_read(
     user: &UserId,
 ) -> Result<Option<CatalogReadObservation>, CacheError> {
     let key = serde_json::to_string(query)?;
+    let trace_context = if LOGGER.is_trace_enabled() {
+        CATALOG_READ.try_with(|context| *context).ok()
+    } else {
+        None
+    };
+    let started = trace_context.map(|_| Instant::now());
     let time = transaction
         .query_row(
             "SELECT observed_at FROM recommendation_read_states WHERE user_id=?1 AND query=?2",
@@ -167,11 +187,15 @@ pub(super) fn read_recommendation_read(
     let Some(observed_at) = time else {
         return Ok(None);
     };
+    let state_rows = started.map(|started| started.elapsed());
+    let mut section_rows = Duration::ZERO;
+    let mut timings = trace_context.map(|_| RecommendationReadTimings::default());
     let value = match query {
         CatalogQuery::RecommendationItems { .. } => {
-            CatalogValue::RecommendationItems(read_items(transaction, user, &key, 0)?)
+            CatalogValue::RecommendationItems(read_items(transaction, user, &key, 0, &mut timings)?)
         }
         CatalogQuery::RecommendationFolders => {
+            let section_started = trace_context.map(|_| Instant::now());
             let mut statement = transaction.prepare("SELECT section,provider,item_id,title,subtitle,title_known,subtitle_known,items_known,playlist_tracks_known FROM recommendation_sections WHERE user_id=?1 AND query=?2 ORDER BY section")?;
             let rows = statement
                 .query_map(params![user.as_str(), key], |row| {
@@ -196,9 +220,10 @@ pub(super) fn read_recommendation_read(
                     ))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
+            section_rows = section_started.map_or(Duration::ZERO, |started| started.elapsed());
             let mut folders = Vec::new();
             for (section, mut folder) in rows {
-                folder.items = read_items(transaction, user, &key, section)?;
+                folder.items = read_items(transaction, user, &key, section, &mut timings)?;
                 folders.push(folder);
             }
             CatalogValue::RecommendationFolders(folders)
@@ -209,6 +234,18 @@ pub(super) fn read_recommendation_read(
             ))
         }
     };
+    if let (Some(context), Some(state_rows), Some(timings)) = (trace_context, state_rows, timings) {
+        let folder_count = match &value {
+            CatalogValue::RecommendationFolders(folders) => folders.len(),
+            _ => 0,
+        };
+        LOGGER.trace(format_args!(
+            "read_id={} query={} stage=recommendation_snapshot folders={folder_count} items={} album_lookups={} state_rows_us={} section_rows_us={} reference_rows_us={} media_lookup_us={} context_decode_us={}",
+            context.read_id, context.query, timings.item_count, timings.album_lookup_count,
+            state_rows.as_micros(), section_rows.as_micros(), timings.reference_rows.as_micros(),
+            timings.media_lookup.as_micros(), timings.context_decode.as_micros(),
+        ));
+    }
     Ok(Some(CatalogReadObservation { value, observed_at }))
 }
 
@@ -289,7 +326,9 @@ fn read_items(
     user: &UserId,
     query: &str,
     section: i64,
+    timings: &mut Option<RecommendationReadTimings>,
 ) -> Result<Vec<MediaItem>, CacheError> {
+    let rows_started = timings.as_ref().map(|_| Instant::now());
     let mut statement=transaction.prepare("SELECT media_type,provider,item_id,context_album_provider,context_album_id,context FROM recommendation_items WHERE user_id=?1 AND query=?2 AND section=?3 ORDER BY occurrence")?;
     let references = statement
         .query_map(params![user.as_str(), query, section], |row| {
@@ -303,8 +342,13 @@ fn read_items(
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
+    if let (Some(timing), Some(started)) = (timings.as_mut(), rows_started) {
+        timing.reference_rows += started.elapsed();
+        timing.item_count += references.len();
+    }
     let mut items = Vec::new();
     for (kind, provider, item_id, album_provider, album_id, context) in references {
+        let lookup_started = timings.as_ref().map(|_| Instant::now());
         let mut item = match kind.as_str() {
             "artist" => super::artists::read_artist(transaction, &provider, &item_id, user)?
                 .map(MediaItem::Artist),
@@ -319,18 +363,33 @@ fn read_items(
         .ok_or(CacheError::InvalidMediaObservation(
             "canonical recommendation item missing",
         ))?;
+        if let (Some(timing), Some(started)) = (timings.as_mut(), lookup_started) {
+            timing.media_lookup += started.elapsed();
+        }
+        let decode_started = timings.as_ref().map(|_| Instant::now());
         let context: OccurrenceContext = serde_json::from_str(&context)?;
+        if let (Some(timing), Some(started)) = (timings.as_mut(), decode_started) {
+            timing.context_decode += started.elapsed();
+        }
         let media = item.fields_mut();
         media.position = context.position;
         media.knowledge.position = context.position_known;
         if let MediaItem::Track(ref mut track) = item {
             track.album = match (album_provider, album_id) {
-                (Some(provider), Some(item_id)) => super::albums::read_album(
-                    transaction,
-                    &ProviderInstanceId(provider),
-                    &MediaId(item_id),
-                    user,
-                )?,
+                (Some(provider), Some(item_id)) => {
+                    let lookup_started = timings.as_ref().map(|_| Instant::now());
+                    let album = super::albums::read_album(
+                        transaction,
+                        &ProviderInstanceId(provider),
+                        &MediaId(item_id),
+                        user,
+                    )?;
+                    if let (Some(timing), Some(started)) = (timings.as_mut(), lookup_started) {
+                        timing.media_lookup += started.elapsed();
+                        timing.album_lookup_count += 1;
+                    }
+                    album
+                }
                 _ => None,
             };
             track.knowledge.album = context.album_known;

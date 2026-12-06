@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
-        <activity android:name="io.flutter.embedding.android.FlutterActivity">
+        <activity android:name="com.joie96.mashin.TvActivity">
             <!-- Flutter run discovers Android apps through the standard launcher. -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

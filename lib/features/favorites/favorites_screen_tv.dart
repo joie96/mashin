@@ -1,0 +1,83 @@
+import 'package:flutter/material.dart';
+
+import '../../app/session/app_session_controller.dart';
+import '../shared/widgets/media_row_section_tv.dart';
+import '../shared/widgets/media_section_tv.dart';
+import '../shared/widgets/media_table_section_tv.dart';
+import '../shared/widgets/session_media_tile_tv.dart';
+import 'favorites_controller.dart';
+
+class FavoritesScreenTv extends StatefulWidget {
+  const FavoritesScreenTv({super.key, required this.session});
+  final AppSessionController session;
+
+  @override
+  State<FavoritesScreenTv> createState() => _FavoritesScreenTvState();
+}
+
+class _FavoritesScreenTvState extends State<FavoritesScreenTv> {
+  late final _controller = switch (widget.session.userDataController) {
+    final userData? => FavoritesController(
+      coreBridge: widget.session.coreBridge,
+      userDataController: userData,
+    )..load(),
+    null => null,
+  };
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    if (controller == null)
+      return const TvPage(
+        title: 'Favoriten',
+        sections: [],
+        isContentReadOnly: true,
+      );
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final tile = sessionMediaTileBuilder(
+          context,
+          widget.session.coreBridge,
+        );
+        return TvPage(
+          title: 'Favoriten',
+          isContentReadOnly:
+              controller.tracks.isEmpty &&
+              controller.albums.isEmpty &&
+              controller.playlists.isEmpty &&
+              controller.artists.isEmpty,
+          status: controller.hasLoadError
+              ? 'Favoriten konnten nicht geladen werden'
+              : controller.isLoading
+              ? 'Wird geladen…'
+              : null,
+          sections: [
+            MediaTableSectionTv(
+              title: 'Titel',
+              items: controller.tracks.map(tile).toList(),
+            ),
+            MediaRowSectionTv(
+              title: 'Alben',
+              items: controller.albums.map(tile).toList(),
+            ),
+            MediaRowSectionTv(
+              title: 'Playlists',
+              items: controller.playlists.map(tile).toList(),
+            ),
+            MediaRowSectionTv(
+              title: 'Künstler:innen',
+              items: controller.artists.map(tile).toList(),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}

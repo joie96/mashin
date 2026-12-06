@@ -12,7 +12,7 @@ import java.util.Base64
 
 open class MediaArtworkContentProvider : ContentProvider() {
     companion object {
-        internal const val AUTHORITY = "com.joie96.mashin.mediaart"
+        internal const val AUTHORITY = com.joie96.mashin.BuildConfig.APPLICATION_ID + ".mediaart"
         private const val REQUEST_PARAMETER = "request"
         private const val TAG = "MediaArtworkProvider"
 

@@ -25,6 +25,13 @@
       "toolArgs": ["--flavor", "tv"]
     },
     {
+      "name": "Debug (Android TV, Trace)",
+      "type": "dart",
+      "request": "launch",
+      "program": "lib/main_tv.dart",
+      "toolArgs": ["--flavor", "tv", "--dart-define=MASHIN_LOG_LEVEL=trace"]
+    },
+    {
       "name": "Debug (Windows x64)",
       "type": "dart",
       "request": "launch",

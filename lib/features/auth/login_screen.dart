@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app/theme/app_theme.dart';
 
@@ -13,12 +14,14 @@ class LoginScreen extends StatefulWidget {
   final String initialBaseUrl;
   final String? initialUsername;
   final LoginSubmit onSubmit;
+  final bool isTvLayout;
 
   const LoginScreen({
     super.key,
     required this.initialBaseUrl,
     required this.onSubmit,
     this.initialUsername,
+    this.isTvLayout = false,
   });
 
   @override
@@ -56,9 +59,9 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     final colors = context.mashinColors;
 
-    return Center(
+    final form = Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
+        constraints: BoxConstraints(maxWidth: widget.isTvLayout ? 560 : 460),
         child: Card(
           margin: const EdgeInsets.all(24),
           child: Padding(
@@ -78,6 +81,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 16),
                   TextFormField(
                     controller: _serverController,
+                    autofocus: widget.isTvLayout,
+                    textInputAction: TextInputAction.next,
                     keyboardType: TextInputType.url,
                     decoration: const InputDecoration(
                       labelText: 'Server URL',
@@ -101,6 +106,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _usernameController,
+                    textInputAction: TextInputAction.next,
                     decoration: const InputDecoration(
                       labelText: 'Benutzername',
                     ),
@@ -116,6 +122,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   TextFormField(
                     controller: _passwordController,
                     obscureText: true,
+                    textInputAction: TextInputAction.done,
                     decoration: const InputDecoration(labelText: 'Passwort'),
                     validator: (String? value) {
                       if ((value ?? '').isEmpty) {
@@ -157,6 +164,44 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
       ),
     );
+    if (!widget.isTvLayout) return form;
+    return Theme(
+      data: Theme.of(context).copyWith(
+        inputDecorationTheme: InputDecorationThemeData(
+          border: const OutlineInputBorder(),
+          focusedBorder: OutlineInputBorder(
+            borderSide: BorderSide(color: colors.accent, width: 2),
+          ),
+        ),
+      ),
+      child: FocusTraversalGroup(
+        policy: WidgetOrderTraversalPolicy(),
+        child: Focus(
+          canRequestFocus: false,
+          onKeyEvent: _handleTvNavigation,
+          child: Center(child: SingleChildScrollView(child: form)),
+        ),
+      ),
+    );
+  }
+
+  KeyEventResult _handleTvNavigation(FocusNode scope, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final isUp = event.logicalKey == LogicalKeyboardKey.arrowUp;
+    if (!isUp && event.logicalKey != LogicalKeyboardKey.arrowDown) {
+      return KeyEventResult.ignored;
+    }
+    final focusedControl = FocusManager.instance.primaryFocus;
+    if (focusedControl == null) return KeyEventResult.ignored;
+    final controls = scope.traversalDescendants.toList();
+    final current = controls.indexOf(focusedControl);
+    final next = current + (isUp ? -1 : 1);
+    if (current >= 0 && next >= 0 && next < controls.length) {
+      FocusTraversalPolicy.defaultTraversalRequestFocusCallback(controls[next]);
+    }
+    return KeyEventResult.handled;
   }
 
   Future<void> _submit() async {

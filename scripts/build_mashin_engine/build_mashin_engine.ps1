@@ -84,7 +84,7 @@ function Build-WindowsEngine([string]$target) {
 
 function Build-AndroidEngine {
     if ($Action -eq 'Test') { throw 'Run Rust unit tests on a Windows host target, not through cargo ndk.' }
-    $jniDirectory = Join-Path $workspaceRoot 'android/app/src/mobile/jniLibs'
+    $jniDirectory = Join-Path $workspaceRoot 'android/app/src/main/jniLibs'
     $cargoArguments = @('ndk', '-t', 'arm64-v8a', '-P', '26', '-o', $jniDirectory, 'build')
     if ($isRelease) {
         $cargoArguments += '--release'

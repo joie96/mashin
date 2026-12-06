@@ -4,7 +4,7 @@
 
     <application android:label="Mashin TV" android:banner="@drawable/tv_banner">
         <activity
-            android:name="io.flutter.embedding.android.FlutterActivity"
+            android:name="com.joie96.mashin.TvActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:theme="@style/LaunchTheme"

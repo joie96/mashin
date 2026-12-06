@@ -246,7 +246,7 @@ try {
         $nativeTarget = switch ($platform) {
             'windows-x64' { 'WindowsX64' }
             'windows-arm64' { 'WindowsArm64' }
-            'android-arm64' { 'AndroidArm64' }
+            { $_ -in 'android-arm64', 'android-tv-arm64' } { 'AndroidArm64' }
         }
         if ($nativeTarget) {
             & (Join-Path $PSScriptRoot 'build_mashin_engine/build_mashin_engine.ps1') -Profile Release -PlatformSelection $nativeTarget

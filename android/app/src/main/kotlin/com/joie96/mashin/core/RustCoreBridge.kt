@@ -7,8 +7,9 @@ import com.joie96.mashin.persistence.SecureSessionStore
 
 object RustCoreBridge {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var isCoreInitialized = false
 
-    // The Android media service is the sole event consumer and receives callbacks on the main thread.
+    // The Android playback service receives JNI events on the main thread.
     private var eventListener: ((String) -> Unit)? = null
 
     init {
@@ -19,9 +20,12 @@ object RustCoreBridge {
     external fun initialize(context: Context, secureSessionStore: Any)
 
     // Secure storage must be initialized before the Rust core restores its persisted session.
+    @Synchronized
     fun initializeCore(context: Context) {
+        if (isCoreInitialized) return
         SecureSessionStore.initialize(context)
         initialize(context.applicationContext, SecureSessionStore)
+        isCoreInitialized = true
     }
 
     external fun restorePersistedSession(): Boolean

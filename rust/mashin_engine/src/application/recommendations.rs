@@ -26,6 +26,8 @@ type FolderKey = (String, String);
 type ReadStreams<'read> =
     SelectAll<BoxStream<'read, (ReadTarget, CatalogQuery, CatalogLoadSnapshot)>>;
 
+const ITEM_READ_LIMIT_PER_VIEW_REQUEST: usize = 2;
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum ReadTarget {
     Folders,
@@ -214,16 +216,6 @@ impl Recommendations {
                                 } else if folder.knowledge.items && read.has_embedded_items {
                                     read.has_embedded_items = false;
                                     read.items_are_finished = false;
-                                    self.start_read(
-                                        &mut streams,
-                                        &mut handles,
-                                        ReadTarget::Items(key.clone()),
-                                        CatalogQuery::RecommendationItems {
-                                            provider: key.0.clone().into(),
-                                            item_id: MediaId(key.1.clone()),
-                                        },
-                                        force_refresh,
-                                    );
                                 }
                                 read
                             } else {
@@ -235,16 +227,6 @@ impl Recommendations {
                                 };
                                 if needs_items {
                                     read.value.knowledge.items = false;
-                                    self.start_read(
-                                        &mut streams,
-                                        &mut handles,
-                                        ReadTarget::Items(key.clone()),
-                                        CatalogQuery::RecommendationItems {
-                                            provider: key.0.clone().into(),
-                                            item_id: MediaId(key.1.clone()),
-                                        },
-                                        force_refresh,
-                                    );
                                 }
                                 read
                             };
@@ -280,6 +262,37 @@ impl Recommendations {
             }
             if !has_folders {
                 continue;
+            }
+            let mut pending = order
+                .iter()
+                .filter(|key| {
+                    !selected[*key].items_are_finished
+                        && !handles.contains_key(&ReadTarget::Items((*key).clone()))
+                })
+                .collect::<Vec<_>>();
+            let (preferred_folders, _) = view.folder_selection();
+            pending.sort_by_key(|key| {
+                preferred_folders
+                    .iter()
+                    .position(|folder| *folder == key.1)
+                    .unwrap_or(preferred_folders.len())
+            });
+            let active = handles
+                .keys()
+                .filter(|target| matches!(target, ReadTarget::Items(_)))
+                .count();
+            pending.truncate(ITEM_READ_LIMIT_PER_VIEW_REQUEST.saturating_sub(active));
+            for key in pending {
+                self.start_read(
+                    &mut streams,
+                    &mut handles,
+                    ReadTarget::Items(key.clone()),
+                    CatalogQuery::RecommendationItems {
+                        provider: key.0.clone().into(),
+                        item_id: MediaId(key.1.clone()),
+                    },
+                    force_refresh,
+                );
             }
             projected.retain(|key, _| selected.contains_key(key));
             let mut changed = Vec::new();
@@ -444,6 +457,90 @@ mod tests {
     fn collect_snapshots(sender: mpsc::UnboundedSender<RecommendationSnapshot>) -> impl FnMut(RecommendationSnapshot) + Send {
         let mut previous = None;
         move |snapshot| { sender.send(materialize_update(&mut previous, snapshot)).unwrap(); }
+    }
+
+    #[tokio::test]
+    async fn home_prioritizes_upper_shelves_and_refills_the_read_window() {
+        assert_view_refills_the_read_window(
+            RecommendationView::Home,
+            "user_recommendations",
+            "user_genre_playlists_monthly",
+            "user_rediscovery_tracks",
+        ).await;
+    }
+
+    #[tokio::test]
+    async fn explore_prioritizes_upper_shelves_and_refills_the_read_window() {
+        assert_view_refills_the_read_window(
+            RecommendationView::Explore,
+            "global_top_tracks",
+            "de_top_tracks",
+            "global_decade_playlists",
+        ).await;
+    }
+
+    async fn assert_view_refills_the_read_window(
+        view: RecommendationView,
+        first_id: &str,
+        second_id: &str,
+        deferred_id: &str,
+    ) {
+        let catalog = Arc::new(ObservedCatalog {
+            reads: Mutex::new(HashMap::new()),
+            starts: Mutex::new(Vec::new()),
+        });
+        let item_query = |id: &str| CatalogQuery::RecommendationItems {
+            provider: "source".into(),
+            item_id: MediaId(id.into()),
+        };
+        let first = item_query(first_id);
+        let second = item_query(second_id);
+        let deferred = item_query(deferred_id);
+        let subscribe = |query| {
+            let (sender, receiver) = mpsc::unbounded_channel();
+            catalog.reads.lock().unwrap().entry(format!("{query:?}"))
+                .or_default().push_back(receiver);
+            sender
+        };
+        let folders_sender = subscribe(CatalogQuery::RecommendationFolders);
+        let first_sender = subscribe(first.clone());
+        let second_sender = subscribe(second.clone());
+        let deferred_sender = subscribe(deferred.clone());
+        let folders = serde_json::from_value(serde_json::json!([
+            {"provider":"source","item_id":deferred_id,"name":"Deferred"},
+            {"provider":"source","item_id":second_id,"name":"Second"},
+            {"provider":"source","item_id":first_id,"name":"First"}
+        ])).unwrap();
+        folders_sender.send(observation(
+            Some(CatalogValue::RecommendationFolders(folders)), CatalogLoadPhase::Ready,
+        )).unwrap();
+        drop(folders_sender);
+
+        let service = Recommendations::new(catalog.clone());
+        let item_order = RecommendationItemOrder::default();
+        let mut request = std::pin::pin!(service.get_recommendation_data(
+            view, false, &item_order, |_| {}, |_, _| {},
+        ));
+        assert!(futures_util::poll!(&mut request).is_pending());
+        let mut expected = vec![(CatalogQuery::RecommendationFolders, false), (first, false), (second, false)];
+        assert_eq!(*catalog.starts.lock().unwrap(), expected);
+
+        let ready = || observation(
+            Some(CatalogValue::RecommendationItems(Vec::new())), CatalogLoadPhase::Ready,
+        );
+        second_sender.send(ready()).unwrap();
+        drop(second_sender);
+        assert!(futures_util::poll!(&mut request).is_pending());
+        expected.push((deferred, false));
+        assert_eq!(*catalog.starts.lock().unwrap(), expected);
+
+        first_sender.send(ready()).unwrap();
+        deferred_sender.send(ready()).unwrap();
+        drop((first_sender, deferred_sender));
+        let snapshot = request.await.unwrap();
+        assert!(!snapshot.is_loading);
+        assert_eq!(snapshot.folders.len(), 3);
+        assert_eq!(snapshot.folders[0].item_id.as_str(), deferred_id);
     }
 
     #[tokio::test]

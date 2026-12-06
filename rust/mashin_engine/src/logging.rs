@@ -176,6 +176,10 @@ impl Logger {
         self.log(LogLevel::Trace, message);
     }
 
+    pub(crate) fn is_trace_enabled(&self) -> bool {
+        MINIMUM_LOG_LEVEL.load(Ordering::Relaxed) <= LogLevel::Trace as u8
+    }
+
     pub(crate) fn info(&self, message: impl fmt::Display) {
         self.log(LogLevel::Info, message);
     }

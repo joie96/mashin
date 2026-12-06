@@ -1,9 +1,11 @@
 package com.joie96.mashin.media
 
+import com.joie96.mashin.BuildConfig
+
 /** Requests service stops on the main thread; Android bindings retain ownership until onDestroy. */
-internal class PlaybackSessionLifecycle {
+internal class PlaybackSessionLifecycle(private val shouldStopOnTaskClose: Boolean = false) {
     companion object {
-        val shared = PlaybackSessionLifecycle()
+        val shared = PlaybackSessionLifecycle(shouldStopOnTaskClose = BuildConfig.FLAVOR == "tv")
     }
 
     private val activities = mutableSetOf<Any>()
@@ -11,10 +13,10 @@ internal class PlaybackSessionLifecycle {
     private var shouldKeepSessionForPlayback = false
     private var isForegroundRequired = false
     private var hasRequestedServiceStop = false
-    private var requestServiceStop: (() -> Unit)? = null
+    private var requestServiceStop: ((Boolean) -> Unit)? = null
 
     // Session ownership and activity lifecycle.
-    fun attachSession(requestServiceStop: () -> Unit) {
+    fun attachSession(requestServiceStop: (Boolean) -> Unit) {
         this.requestServiceStop = requestServiceStop
         hasRequestedServiceStop = false
     }
@@ -32,16 +34,17 @@ internal class PlaybackSessionLifecycle {
         hasRequestedServiceStop = false
     }
 
-    fun detachActivity(activity: Any, isChangingConfigurations: Boolean) {
+    fun detachActivity(activity: Any, isChangingConfigurations: Boolean, isFinishing: Boolean = false) {
         if (!activities.remove(activity)) return
         isActivityRecreating = isChangingConfigurations
-        stopServiceIfIdle()
+        val isClosingTask = isFinishing && !isChangingConfigurations && activities.isEmpty()
+        requestStopIfNeeded(isClosingTask)
     }
 
     fun removeActivityTask() {
         activities.clear()
         isActivityRecreating = false
-        stopServiceIfIdle()
+        requestStopIfNeeded(isClosingTask = true)
     }
 
     // Media3 owns the paused foreground grace; queued starts also prevent service stops.
@@ -49,23 +52,25 @@ internal class PlaybackSessionLifecycle {
         val shouldKeepSession = hasPlaybackIntent || isPlaybackStarting
         if (shouldKeepSessionForPlayback == shouldKeepSession) return
         shouldKeepSessionForPlayback = shouldKeepSession
-        stopServiceIfIdle()
+        requestStopIfNeeded()
     }
 
     fun updateForegroundState(isForegroundRequired: Boolean) {
         this.isForegroundRequired = isForegroundRequired
-        stopServiceIfIdle()
+        requestStopIfNeeded()
     }
 
     // stopSelf relinquishes started ownership without releasing sessions held by bound browsers.
-    private fun stopServiceIfIdle() {
-        if (activities.isNotEmpty() || isActivityRecreating || shouldKeepSessionForPlayback || isForegroundRequired) {
+    private fun requestStopIfNeeded(isClosingTask: Boolean = false) {
+        val shouldReleaseSession = shouldStopOnTaskClose && isClosingTask
+        if (!shouldReleaseSession &&
+            (activities.isNotEmpty() || isActivityRecreating || shouldKeepSessionForPlayback || isForegroundRequired)) {
             hasRequestedServiceStop = false
             return
         }
         val requestStop = requestServiceStop ?: return
-        if (hasRequestedServiceStop) return
+        if (hasRequestedServiceStop && !shouldReleaseSession) return
         hasRequestedServiceStop = true
-        requestStop()
+        requestStop(shouldReleaseSession)
     }
 }

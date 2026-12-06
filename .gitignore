@@ -68,7 +68,7 @@ app.*.map.json
 /windows/native/licenses/
 
 # Native Android artifacts
-/android/app/src/mobile/jniLibs/
+/android/app/src/main/jniLibs/
 /android/app/src/main/assets/licenses/ffmpeg/
 
 other_projects

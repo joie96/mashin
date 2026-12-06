@@ -635,7 +635,11 @@ abstract class MashinCoreBridgeApi {
 }
 
 class MashinCoreBridge implements MashinCoreBridgeApi {
-  MashinCoreBridge() : _bindings = _RustBindings(_openLibrary()) {
+  MashinCoreBridge()
+    : _bindings = _RustBindings(_openLibrary()),
+      _androidBridge = Platform.isAndroid
+          ? AndroidBridge()
+          : null {
     _instance = this;
     _setRustLogLevel(
       const String.fromEnvironment('MASHIN_LOG_LEVEL', defaultValue: 'info'),
@@ -683,9 +687,7 @@ class MashinCoreBridge implements MashinCoreBridgeApi {
       _instance ?? (throw StateError('Mashin core bridge is not initialized.'));
 
   final _RustBindings _bindings;
-  final AndroidBridge? _androidBridge = Platform.isAndroid
-      ? AndroidBridge()
-      : null;
+  final AndroidBridge? _androidBridge;
   late final ffi.NativeCallable<_NativeEventCallbackFn> _nativeEventCallback;
   final StreamController<Queue> _queueController =
       StreamController<Queue>.broadcast();
