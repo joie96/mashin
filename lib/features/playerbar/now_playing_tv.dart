@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart' hide RepeatMode;
 
 import '../../app/session/app_session_controller.dart';
@@ -15,17 +17,107 @@ import '../shared/widgets/tv_action_button_style.dart';
 import 'playback_seek_slider.dart';
 import 'player_page_tv.dart';
 
-class NowPlayingEntryTv extends StatelessWidget {
+class NowPlayingEntryTv extends StatefulWidget {
   const NowPlayingEntryTv({
     super.key,
     required this.session,
+    required this.hasPendingPlayerLaunch,
     required this.isExpanded,
     required this.coverSlotWidth,
   });
 
   final AppSessionController session;
+  final ValueNotifier<bool> hasPendingPlayerLaunch;
   final bool isExpanded;
   final double coverSlotWidth;
+
+  @override
+  State<NowPlayingEntryTv> createState() => _NowPlayingEntryTvState();
+}
+
+class _NowPlayingEntryTvState extends State<NowPlayingEntryTv> {
+  (MediaType, String, String)? _requestedMediaIdentity;
+  bool _isPlayerOpen = false;
+
+  AppSessionController get session => widget.session;
+
+  // Only explicit media requests open the player, not queue advancement.
+  @override
+  void initState() {
+    super.initState();
+    _requestedMediaIdentity = _readRequestedMediaIdentity();
+    session.coreEvents.addListener(_handlePlaybackRequest);
+    widget.hasPendingPlayerLaunch.addListener(_schedulePlayerLaunch);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (ModalRoute.isCurrentOf(context) == true) _schedulePlayerLaunch();
+  }
+
+  @override
+  void didUpdateWidget(NowPlayingEntryTv oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.hasPendingPlayerLaunch != widget.hasPendingPlayerLaunch) {
+      oldWidget.hasPendingPlayerLaunch.removeListener(_schedulePlayerLaunch);
+      widget.hasPendingPlayerLaunch.addListener(_schedulePlayerLaunch);
+      _schedulePlayerLaunch();
+    }
+    if (oldWidget.session == session) return;
+    oldWidget.session.coreEvents.removeListener(_handlePlaybackRequest);
+    _requestedMediaIdentity = _readRequestedMediaIdentity();
+    session.coreEvents.addListener(_handlePlaybackRequest);
+  }
+
+  @override
+  void dispose() {
+    session.coreEvents.removeListener(_handlePlaybackRequest);
+    widget.hasPendingPlayerLaunch.removeListener(_schedulePlayerLaunch);
+    super.dispose();
+  }
+
+  (MediaType, String, String)? _readRequestedMediaIdentity() {
+    final media =
+        session.coreEvents.mediaSessionState.playerState.requestedMedia;
+    return media == null
+        ? null
+        : (media.mediaType, media.provider, media.itemId);
+  }
+
+  void _handlePlaybackRequest() {
+    final previous = _requestedMediaIdentity;
+    final requested = _requestedMediaIdentity = _readRequestedMediaIdentity();
+    if (requested != null && requested != previous) _openPlayer();
+  }
+
+  // A cold launch can arrive before the shell has a navigator route.
+  void _schedulePlayerLaunch() {
+    if (!widget.hasPendingPlayerLaunch.value) return;
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      if (!mounted || !widget.hasPendingPlayerLaunch.value) return;
+      if (!_isPlayerOpen && ModalRoute.isCurrentOf(context) != true) return;
+      widget.hasPendingPlayerLaunch.value = false;
+      if (!_isPlayerOpen) unawaited(_openPlayer());
+    });
+    binding.ensureVisualUpdate();
+  }
+
+  Future<void> _openPlayer() async {
+    if (_isPlayerOpen || ModalRoute.isCurrentOf(context) != true) return;
+    final playbackSession = session;
+    _isPlayerOpen = true;
+    try {
+      await Navigator.of(context, rootNavigator: true).push<void>(
+        MaterialPageRoute(
+          builder: (_) => NowPlayingTv(session: playbackSession),
+        ),
+      );
+    } finally {
+      _isPlayerOpen = false;
+    }
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -42,6 +134,11 @@ class NowPlayingEntryTv extends StatelessWidget {
               index < state.queue.items.length
           ? state.queue.items[index]
           : null;
+      final playbackState = state.playerState.playbackState;
+      final showsPlaybackBadge =
+          queueItem?.mediaItem is Track &&
+          (playbackState == PlayState.playing ||
+              playbackState == PlayState.paused);
       final source =
           queueItem?.imageUriForSize(128) ?? item.imageUriForSize(128);
       final colors = context.mashinColors;
@@ -50,7 +147,7 @@ class NowPlayingEntryTv extends StatelessWidget {
         child: const Icon(Icons.music_note_outlined, size: 18),
       );
       return SizedBox(
-        height: coverSlotWidth,
+        height: widget.coverSlotWidth,
         child: TextButton(
           key: const ValueKey('tv-now-playing'),
           style: tvActionButtonStyle(context).copyWith(
@@ -58,12 +155,7 @@ class NowPlayingEntryTv extends StatelessWidget {
             minimumSize: const WidgetStatePropertyAll(Size.zero),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
-          onPressed: () =>
-              Navigator.of(context, rootNavigator: true).push<void>(
-                MaterialPageRoute(
-                  builder: (_) => NowPlayingTv(session: session),
-                ),
-              ),
+          onPressed: _openPlayer,
           child: Semantics(
             label: item.name,
             excludeSemantics: true,
@@ -71,24 +163,38 @@ class NowPlayingEntryTv extends StatelessWidget {
               children: [
                 SizedBox(
                   key: const ValueKey('tv-now-playing-cover'),
-                  width: coverSlotWidth,
+                  width: widget.coverSlotWidth,
                   child: Center(
                     child: SizedBox.square(
                       dimension: 28,
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(4),
-                        child: source == null
-                            ? fallback
-                            : MediaImage(
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (source == null)
+                              fallback
+                            else
+                              MediaImage(
                                 source: source,
                                 fit: BoxFit.cover,
                                 fallback: fallback,
                               ),
+                            if (showsPlaybackBadge)
+                              Positioned(
+                                right: 0,
+                                bottom: 0,
+                                child: _PlaybackBadgeTv(
+                                  isPlaying: playbackState == PlayState.playing,
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-                if (isExpanded)
+                if (widget.isExpanded)
                   Expanded(
                     child: Text(
                       item.name,
@@ -103,6 +209,94 @@ class NowPlayingEntryTv extends StatelessWidget {
       );
     },
   );
+}
+
+class _PlaybackBadgeTv extends StatefulWidget {
+  const _PlaybackBadgeTv({required this.isPlaying});
+
+  final bool isPlaying;
+
+  @override
+  State<_PlaybackBadgeTv> createState() => _PlaybackBadgeTvState();
+}
+
+class _PlaybackBadgeTvState extends State<_PlaybackBadgeTv> {
+  static const _frames = <(double, double, double)>[
+    (4, 8, 5),
+    (7, 5, 9),
+    (9, 3, 6),
+    (6, 9, 4),
+    (3, 6, 8),
+    (5, 9, 6),
+  ];
+  Timer? _timer;
+  int _frame = 0;
+
+  // A low frame rate keeps the small cover overlay inexpensive.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _updateAnimation();
+  }
+
+  @override
+  void didUpdateWidget(_PlaybackBadgeTv oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _updateAnimation();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _updateAnimation() {
+    if (widget.isPlaying &&
+        TickerMode.of(context) &&
+        !MediaQuery.disableAnimationsOf(context)) {
+      _timer ??= Timer.periodic(const Duration(milliseconds: 125), (_) {
+        setState(() => _frame = (_frame + 1) % _frames.length);
+      });
+    } else {
+      _timer?.cancel();
+      _timer = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final (left, center, right) = _frames[_frame];
+    return RepaintBoundary(
+      child: ColoredBox(
+        color: Colors.black87,
+        child: SizedBox.square(
+          dimension: 14,
+          child: _timer == null
+              ? const Icon(Icons.equalizer, size: 12, color: Colors.white)
+              : Center(
+                  child: SizedBox(
+                    height: 9,
+                    child: Row(
+                      key: const ValueKey('tv-playing-equalizer'),
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      spacing: 1,
+                      children: [
+                        for (final height in [left, center, right])
+                          SizedBox(
+                            width: 2,
+                            height: height,
+                            child: const ColoredBox(color: Colors.white),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
 }
 
 class NowPlayingTv extends StatefulWidget {
@@ -241,7 +435,7 @@ class _NowPlayingTvState extends State<NowPlayingTv> {
           progress: PlaybackProgressBuilder(
             coreEvents: events,
             builder: (context, player) =>
-              _buildProgress(context, player, current),
+                _buildProgress(context, player, current),
           ),
           controls: _buildControls(context, state, track),
           queue: TvSectionSelection(
@@ -524,8 +718,10 @@ class _NowPlayingTvState extends State<NowPlayingTv> {
             tileWidth: _queueTileWidth,
             scrollController: _queueScroll,
             scrollPadding: EdgeInsets.symmetric(
-              horizontal: ((constraints.maxWidth - _queueTileWidth) / 2)
-                  .clamp(0.0, double.infinity),
+              horizontal: ((constraints.maxWidth - _queueTileWidth) / 2).clamp(
+                0.0,
+                double.infinity,
+              ),
             ),
             shelfHeight: shelfHeight,
             itemCount: queue.items.length,
@@ -655,15 +851,22 @@ class _NowPlayingTvState extends State<NowPlayingTv> {
     }
     if (!_queueScroll.hasClients) return;
     final position = _queueScroll.position;
-    final offset = (anchor.$1 * (_queueTileWidth + TvMediaSection.columnSpacing))
-      .clamp(0.0, position.maxScrollExtent);
+    final offset =
+        (anchor.$1 * (_queueTileWidth + TvMediaSection.columnSpacing)).clamp(
+          0.0,
+          position.maxScrollExtent,
+        );
     if (position.pixels != offset) _queueScroll.jumpTo(offset);
     if (!shouldFocus) return;
 
     final key = ValueKey(anchor.$2);
-    FocusNode? findAnchorFocus() => _queueFocus.traversalDescendants.where(
-      (node) => node.context?.findAncestorWidgetOfExactType<TvMediaCard>()?.key == key,
-    ).firstOrNull;
+    FocusNode? findAnchorFocus() => _queueFocus.traversalDescendants
+        .where(
+          (node) =>
+              node.context?.findAncestorWidgetOfExactType<TvMediaCard>()?.key ==
+              key,
+        )
+        .firstOrNull;
     if (findAnchorFocus() case final target?) {
       target.requestFocus();
     } else {

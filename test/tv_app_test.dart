@@ -189,7 +189,10 @@ class _TvCatalog extends Fake implements MashinCoreBridge {
   void log(LogLevelPreference level, String category, String message) {}
 
   @override
-  Stream<PlayerState> get playerStateChanges => const Stream.empty();
+  Stream<PlayerState> get playerStateChanges =>
+      playerStateUpdates ?? const Stream.empty();
+
+  Stream<PlayerState>? playerStateUpdates;
 
   @override
   Stream<Queue> get queueChanges async* {
@@ -218,6 +221,13 @@ class _TvCatalog extends Fake implements MashinCoreBridge {
     ) async => playlistRemoval = (playlistId, uris);
 
   final seekTargets = <double>[];
+  final mediaTransportCommands = <String>[];
+
+  @override
+  Future<void> transportPlay() async => mediaTransportCommands.add('play');
+
+  @override
+  Future<void> transportPause() async => mediaTransportCommands.add('pause');
 
   @override
   Future<void> transportSeek(double position) async => seekTargets.add(position);
@@ -452,7 +462,7 @@ class _TvSession extends ChangeNotifier implements AppSessionController {
   @override
   bool isAuthenticated;
   @override
-  bool get isLoading => false;
+  bool isLoading = false;
   @override
   ThemePreference get themePreference => ThemePreference.dark;
   @override
@@ -1923,6 +1933,140 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<Icon>(favoritesIcon).icon, Icons.favorite);
     expect(tester.widget<Icon>(homeIcon).icon, Icons.home_outlined);
+  });
+
+  testWidgets('TV media entry opens the player and remote keys seek by seconds', (
+    tester,
+  ) async {
+    final session = _TvSession()..isLoading = true;
+    final playerLaunches = StreamController<void>.broadcast();
+    final playerUpdates = StreamController<PlayerState>.broadcast();
+    addTearDown(playerLaunches.close);
+    addTearDown(playerUpdates.close);
+    session.coreBridge.playerStateUpdates = playerUpdates.stream;
+    await session.coreEvents.start();
+
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(960, 540);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(
+      MashinTvApp(session: session, playerLaunches: playerLaunches.stream),
+    );
+    final panel = find.byKey(const ValueKey('tv-player-panel'));
+    playerLaunches.add(null);
+    await tester.pump();
+    expect(panel, findsNothing);
+    session
+      ..isLoading = false
+      ..notifyListeners();
+    await tester.pumpAndSettle();
+    expect(panel, findsOneWidget);
+
+    playerLaunches.add(null);
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(panel, findsNothing);
+
+    playerUpdates.add(const PlayerState(
+      playbackState: PlayState.playing,
+      positionMillis: 3000,
+      durationMillis: 7000,
+    ));
+    await tester.pump();
+    await _press(tester, LogicalKeyboardKey.mediaPlayPause);
+    await _press(tester, LogicalKeyboardKey.mediaTrackNext);
+    await _press(tester, LogicalKeyboardKey.mediaTrackPrevious);
+    expect(session.coreBridge.seekTargets, [7, 0]);
+    expect(session.coreBridge.mediaTransportCommands, ['pause']);
+    expect(panel, findsNothing);
+
+    playerLaunches.add(null);
+    await tester.pumpAndSettle();
+    expect(panel, findsOneWidget);
+    await _press(tester, LogicalKeyboardKey.mediaPlay);
+    await _press(tester, LogicalKeyboardKey.mediaPause);
+    await _press(tester, LogicalKeyboardKey.mediaFastForward);
+    await _press(tester, LogicalKeyboardKey.mediaRewind);
+    await tester.sendKeyEvent(
+      LogicalKeyboardKey.mediaStepForward,
+      physicalKey: PhysicalKeyboardKey.mediaTrackNext,
+    );
+    await tester.sendKeyEvent(
+      LogicalKeyboardKey.mediaStepBackward,
+      physicalKey: PhysicalKeyboardKey.mediaTrackPrevious,
+    );
+    expect(session.coreBridge.mediaTransportCommands, ['pause', 'play', 'pause']);
+    expect(session.coreBridge.seekTargets, [7, 0, 7, 0, 7, 0]);
+  });
+
+  testWidgets('TV opens explicit playback and hides idle player controls', (
+    tester,
+  ) async {
+    final session = _TvSession();
+    final playerUpdates = StreamController<PlayerState>.broadcast();
+    addTearDown(playerUpdates.close);
+    final track = _TvCatalog.track('Aktueller Titel');
+    session.coreBridge.playerStateUpdates = playerUpdates.stream;
+    session.coreBridge.queue = Queue(
+      currentIndex: 0,
+      items: [QueueItem(queueItemId: 'current', mediaItem: track, duration: 245)],
+    );
+    await session.coreEvents.start();
+    await _launch(tester, const Size(960, 540), session: session);
+
+    final entry = find.byKey(const ValueKey('tv-now-playing'));
+    final panel = find.byKey(const ValueKey('tv-player-panel'));
+    final play = find.widgetWithIcon(IconButton, Icons.play_arrow_sharp);
+    final equalizer = find.byKey(const ValueKey('tv-playing-equalizer'));
+    final pausedBadge = find.byIcon(Icons.equalizer);
+
+    playerUpdates.add(PlayerState(requestedMedia: track));
+    await tester.pumpAndSettle();
+    expect(panel, findsOneWidget);
+    expect(entry, findsNothing);
+    playerUpdates.add(const PlayerState(playbackState: PlayState.paused));
+    await tester.pumpAndSettle();
+    expect(tester.widget<IconButton>(play).focusNode!.hasPrimaryFocus, isTrue);
+
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    expect(panel, findsOneWidget);
+    expect(tester.widget<IconButton>(play).focusNode!.hasPrimaryFocus, isFalse);
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    expect(panel, findsNothing);
+    await _press(tester, LogicalKeyboardKey.select);
+    expect(tester.widget<IconButton>(play).focusNode!.hasPrimaryFocus, isTrue);
+
+    await tester.pump(const Duration(minutes: 4, seconds: 59));
+    expect(panel, findsOneWidget);
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    await tester.pump(const Duration(minutes: 4, seconds: 59));
+    expect(panel, findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(panel, findsNothing);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(panel, findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(entry, findsOneWidget);
+    expect(pausedBadge, findsOneWidget);
+    expect(equalizer, findsNothing);
+
+    playerUpdates.add(const PlayerState(playbackState: PlayState.playing));
+    await tester.pumpAndSettle();
+    expect(panel, findsNothing);
+    expect(pausedBadge, findsNothing);
+    final bars = find.descendant(of: equalizer, matching: find.byType(SizedBox));
+    final initialHeight = tester.getSize(bars.first).height;
+    await tester.pump(const Duration(milliseconds: 125));
+    expect(tester.getSize(bars.first).height, isNot(initialHeight));
+    playerUpdates.add(const PlayerState(playbackState: PlayState.paused));
+    await tester.pumpAndSettle();
+    expect(pausedBadge, findsOneWidget);
+    expect(equalizer, findsNothing);
   });
 
   testWidgets('TV player raises the queue and restores remote focus', (

@@ -54,7 +54,8 @@ class PlaybackNotificationProviderTest {
             val expectedActivity = if (isTv) "TvActivity" else "MainActivity"
             val expectedCategory = if (isTv) Intent.CATEGORY_LEANBACK_LAUNCHER else Intent.CATEGORY_LAUNCHER
             assertEquals("com.joie96.mashin.$expectedActivity", startedIntent.component?.className)
-            assertEquals(Intent.ACTION_MAIN, startedIntent.action)
+            val expectedAction = if (isTv) PlaybackNotificationProvider.ACTION_OPEN_TV_PLAYER else Intent.ACTION_MAIN
+            assertEquals(expectedAction, startedIntent.action)
             assertTrue(startedIntent.hasCategory(expectedCategory))
             val activityFlags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             assertEquals(activityFlags, startedIntent.flags and activityFlags)

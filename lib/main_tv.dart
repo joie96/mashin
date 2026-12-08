@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'app/session/app_session_controller.dart';
 import 'app/shell/tv_shell.dart';
@@ -18,26 +19,122 @@ import 'features/settings/settings_screen_tv.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final session = AppSessionController(defaultThemePreference: ThemePreference.dark);
+  final session = AppSessionController(
+    defaultThemePreference: ThemePreference.dark,
+  );
   await session.initializeSettings();
-  runApp(MashinTvApp(session: session));
+  runApp(
+    MashinTvApp(
+      session: session,
+      playerLaunches: const EventChannel(
+        'mashin/tv_player_launch',
+      ).receiveBroadcastStream().map<void>((_) {}),
+    ),
+  );
   unawaited(session.initialize());
 }
 
 class MashinTvApp extends StatefulWidget {
-  const MashinTvApp({super.key, required this.session});
+  const MashinTvApp({super.key, required this.session, this.playerLaunches});
 
   final AppSessionController session;
+  final Stream<void>? playerLaunches;
 
   @override
   State<MashinTvApp> createState() => _MashinTvAppState();
 }
 
 class _MashinTvAppState extends State<MashinTvApp> {
+  static const _seekStepMillis = 5000;
+  final _hasPendingPlayerLaunch = ValueNotifier(false);
+  StreamSubscription<void>? _playerLaunchSubscription;
+
+  // The pending launch survives the loading screen before the TV shell mounts.
+  @override
+  void initState() {
+    super.initState();
+    _listenForPlayerLaunches();
+    FocusManager.instance.addLateKeyEventHandler(_handleMediaKey);
+  }
+
+  @override
+  void didUpdateWidget(MashinTvApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playerLaunches != widget.playerLaunches) {
+      _listenForPlayerLaunches();
+    }
+  }
+
   @override
   void dispose() {
+    FocusManager.instance.removeLateKeyEventHandler(_handleMediaKey);
+    unawaited(_playerLaunchSubscription?.cancel());
+    _hasPendingPlayerLaunch.dispose();
     widget.session.dispose();
     super.dispose();
+  }
+
+  void _listenForPlayerLaunches() {
+    unawaited(_playerLaunchSubscription?.cancel());
+    _playerLaunchSubscription = widget.playerLaunches?.listen((_) {
+      _hasPendingPlayerLaunch.value = true;
+    });
+  }
+
+  // The player can consume a key to wake its backdrop before transport sees it.
+  KeyEventResult _handleMediaKey(KeyEvent event) {
+    final session = widget.session;
+    if (session.isLoading || !session.isAuthenticated) {
+      return KeyEventResult.ignored;
+    }
+    final bridge = session.coreBridge;
+    final player = session.coreEvents.mediaSessionState.playerState;
+    final command = switch (event.logicalKey) {
+      LogicalKeyboardKey.mediaPlay => bridge.transportPlay,
+      LogicalKeyboardKey.mediaPause => bridge.transportPause,
+      LogicalKeyboardKey.mediaPlayPause =>
+        player.playbackState == PlayState.playing
+            ? bridge.transportPause
+            : bridge.transportPlay,
+      LogicalKeyboardKey.mediaTrackNext ||
+      LogicalKeyboardKey.mediaFastForward ||
+      LogicalKeyboardKey.mediaSkipForward ||
+      LogicalKeyboardKey.mediaStepForward => () => _seekBy(_seekStepMillis),
+      LogicalKeyboardKey.mediaTrackPrevious ||
+      LogicalKeyboardKey.mediaRewind ||
+      LogicalKeyboardKey.mediaSkipBackward ||
+      LogicalKeyboardKey.mediaStepBackward => () => _seekBy(-_seekStepMillis),
+      _ => null,
+    };
+    if (command == null) return KeyEventResult.ignored;
+    if (event is KeyDownEvent) unawaited(_runMediaCommand(command));
+    return KeyEventResult.handled;
+  }
+
+  Future<void> _seekBy(int offsetMillis) async {
+    final session = widget.session;
+    final state = session.coreEvents.mediaSessionState;
+    final player = state.playerState;
+    final position = player.positionMillis;
+    if (position == null || player.requestedMedia != null) return;
+    final index = state.queue.currentIndex;
+    final duration =
+        player.durationMillis ??
+        (index != null && index >= 0 && index < state.queue.items.length
+            ? (state.queue.items[index].duration ?? 0) * 1000
+            : 0);
+    if (duration <= 0) return;
+    await session.coreBridge.transportSeek(
+      (position + offsetMillis).clamp(0, duration) / 1000,
+    );
+  }
+
+  Future<void> _runMediaCommand(Future<void> Function() command) async {
+    try {
+      await command();
+    } catch (error) {
+      widget.session.coreBridge.log(LogLevelPreference.warn, 'tv', '$error');
+    }
   }
 
   @override
@@ -54,8 +151,14 @@ class _MashinTvAppState extends State<MashinTvApp> {
       builder: (light, dark) => MaterialApp(
         title: 'Mashin TV',
         debugShowCheckedModeBanner: false,
-        theme: AppTheme.light(colorScheme: isAutomatic ? light : null, seedColor: seedColor),
-        darkTheme: AppTheme.dark(colorScheme: isAutomatic ? dark : null, seedColor: seedColor),
+        theme: AppTheme.light(
+          colorScheme: isAutomatic ? light : null,
+          seedColor: seedColor,
+        ),
+        darkTheme: AppTheme.dark(
+          colorScheme: isAutomatic ? dark : null,
+          seedColor: seedColor,
+        ),
         themeMode: AppTheme.modeFor(widget.session.themePreference),
         home: _buildHome(),
       ),
@@ -82,6 +185,7 @@ class _MashinTvAppState extends State<MashinTvApp> {
     return TvShell(
       buildNowPlaying: (isExpanded, coverSlotWidth) => NowPlayingEntryTv(
         session: session,
+        hasPendingPlayerLaunch: _hasPendingPlayerLaunch,
         isExpanded: isExpanded,
         coverSlotWidth: coverSlotWidth,
       ),
