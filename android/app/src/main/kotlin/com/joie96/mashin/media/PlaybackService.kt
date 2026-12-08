@@ -90,10 +90,7 @@ class PlaybackService : MediaLibraryService() {
             .build()
         mediaLibrarySession = session
         addSession(session)
-        PlaybackSessionLifecycle.shared.attachSession { shouldReleaseSession ->
-            if (shouldReleaseSession) releaseSession()
-            stopSelf()
-        }
+        PlaybackSessionLifecycle.shared.attachSession { stopSelf() }
         setListener(object : androidx.media3.session.MediaSessionService.Listener {
             override fun onForegroundServiceStartNotAllowedException() {
                 Log.e(TAG, "Foreground playback was rejected by Android")

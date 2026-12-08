@@ -64,26 +64,24 @@ class PlaybackSessionLifecycleTest {
     }
 
     @Test
-    fun tvKeepsPlaybackUntilActivityFinishesOrTaskIsRemoved() {
+    fun closingActivityOrRemovingTaskKeepsSessionUntilPlaybackAndForegroundEnd() {
         for (isTaskRemoved in listOf(false, true)) {
-            val tvLifecycle = PlaybackSessionLifecycle(shouldStopOnTaskClose = true)
-            val stopRequests = mutableListOf<Boolean>()
-            tvLifecycle.attachSession { stopRequests.add(it) }
+            val lifecycle = PlaybackSessionLifecycle()
+            var stopRequests = 0
+            lifecycle.attachSession { stopRequests++ }
             val activity = Any()
-            tvLifecycle.attachActivity(activity)
-            tvLifecycle.updatePlaybackState(hasPlaybackIntent = true, isPlaybackStarting = false)
-            tvLifecycle.updateForegroundState(isForegroundRequired = true)
-            tvLifecycle.detachActivity(activity, isChangingConfigurations = true)
-            assertEquals(emptyList<Boolean>(), stopRequests)
-            val replacement = Any()
-            tvLifecycle.attachActivity(replacement)
-            tvLifecycle.updateForegroundState(isForegroundRequired = false)
-            tvLifecycle.updateForegroundState(isForegroundRequired = true)
-            assertEquals(emptyList<Boolean>(), stopRequests)
+            lifecycle.attachActivity(activity)
+            lifecycle.updatePlaybackState(hasPlaybackIntent = true, isPlaybackStarting = false)
+            lifecycle.updateForegroundState(isForegroundRequired = true)
 
-            if (isTaskRemoved) tvLifecycle.removeActivityTask()
-            else tvLifecycle.detachActivity(replacement, isChangingConfigurations = false, isFinishing = true)
-            assertEquals(listOf(true), stopRequests)
+            if (isTaskRemoved) lifecycle.removeActivityTask()
+            else lifecycle.detachActivity(activity, isChangingConfigurations = false)
+            assertEquals(0, stopRequests)
+
+            lifecycle.updatePlaybackState(hasPlaybackIntent = false, isPlaybackStarting = false)
+            assertEquals(0, stopRequests)
+            lifecycle.updateForegroundState(isForegroundRequired = false)
+            assertEquals(1, stopRequests)
         }
     }
 
@@ -176,7 +174,7 @@ class PlaybackSessionLifecycleTest {
         val activity = Any()
         lifecycle.attachActivity(activity)
         lifecycle.updatePlaybackState(hasPlaybackIntent = true, isPlaybackStarting = false)
-        lifecycle.detachActivity(activity, isChangingConfigurations = false, isFinishing = true)
+        lifecycle.detachActivity(activity, isChangingConfigurations = false)
         assertEquals(0, serviceStopRequests)
     }
 

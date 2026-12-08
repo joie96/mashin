@@ -24,7 +24,7 @@ abstract class PlaybackActivity : FlutterActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        PlaybackSessionLifecycle.shared.detachActivity(this, isChangingConfigurations, isFinishing)
+        PlaybackSessionLifecycle.shared.detachActivity(this, isChangingConfigurations)
     }
 
     // Flutter connects to the playback service, which owns the native session.
