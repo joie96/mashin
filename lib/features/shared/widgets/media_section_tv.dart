@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart' show RenderAbstractViewport, ScrollCache
 import 'package:flutter/services.dart';
 
 import '../../../app/theme/app_theme.dart';
+import '../../core/core_events.dart';
 import '../../core/core_models.dart';
 import '../selection/tv_section_selection.dart';
 import 'media_image.dart';
@@ -1118,6 +1119,23 @@ class TvMediaSection extends StatelessWidget {
 
 const double _tvCardPadding = 8;
 
+class TvPlaybackScope extends InheritedWidget {
+  const TvPlaybackScope({
+    super.key,
+    required this.coreEvents,
+    required super.child,
+  });
+
+  final MashinCoreBridgeEvents coreEvents;
+
+  static MashinCoreBridgeEvents? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<TvPlaybackScope>()?.coreEvents;
+
+  @override
+  bool updateShouldNotify(TvPlaybackScope oldWidget) =>
+      coreEvents != oldWidget.coreEvents;
+}
+
 class TvMediaCard extends StatelessWidget {
   static const double _leadingContentGap = 12;
   static const double _titleSize = 14;
@@ -1150,7 +1168,7 @@ class TvMediaCard extends StatelessWidget {
     this.showsProviderOnArtwork = false,
     this.leadingAccentWidth,
     this.hasIdleBackground = true,
-    this.hasAccentedTitle = false,
+    this.isCurrentQueueItem,
     this.fallbackIcon = Icons.album_outlined,
     this.isListRow = false,
     this.buildRow,
@@ -1166,10 +1184,10 @@ class TvMediaCard extends StatelessWidget {
   final bool showsProviderOnArtwork;
   final double? leadingAccentWidth;
   final bool hasIdleBackground;
-  final bool hasAccentedTitle;
+  final bool? isCurrentQueueItem;
   final IconData fallbackIcon;
   final bool isListRow;
-  final Widget Function(Widget cover)? buildRow;
+  final Widget Function(Widget cover, Color? titleColor)? buildRow;
   final VoidCallback? onOpen;
   final TvSelectionActions? buildAdditionalSelectionActions;
   final FocusNode? focusNode;
@@ -1191,6 +1209,19 @@ class TvMediaCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final media = item.mediaItem;
+    if (isCurrentQueueItem case final isCurrent?) {
+      return _buildCard(context, isCurrent);
+    }
+    if (media is! Track) return _buildCard(context, false);
+    return PlaybackAwareBuilder(
+      coreEvents: TvPlaybackScope.maybeOf(context),
+      item: media,
+      builder: _buildCard,
+    );
+  }
+
+  Widget _buildCard(BuildContext context, bool isCurrent) {
     final colors = context.mashinColors;
     final shouldPaintIdleBackground = hasIdleBackground && !item.isCircular;
     void notifyFocus(bool isFocused) {
@@ -1224,20 +1255,11 @@ class TvMediaCard extends StatelessWidget {
         height: _lineHeight,
       ),
     );
-    final labels = Column(
+    Widget buildLabels(Color? titleColor) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (hasAccentedTitle)
-          Builder(
-            builder: (context) => buildTitle(
-              color: Focus.of(context).hasFocus
-                  ? _focusedTitleColor(colors.accent, colors.textPrimary)
-                  : colors.accent,
-            ),
-          )
-        else
-          buildTitle(),
+        buildTitle(color: titleColor),
         for (final detail in [
           if (maxDetailLines >= 1) item.subtitle,
           if (maxDetailLines >= 2) item.tertiary,
@@ -1261,18 +1283,21 @@ class TvMediaCard extends StatelessWidget {
             ],
           )
         : artwork;
-    final trailingLabels = providerIcon == null || hasProviderOverlay
-        ? labels
-        : Row(
-            spacing: 8,
-            children: [
-              Expanded(child: labels),
-              providerIcon,
-            ],
-          );
-    Widget buildContent(double scale) {
+    Widget buildContent(double scale) => Builder(builder: (context) {
+      final titleColor = !isCurrent
+          ? null
+          : Focus.of(context).hasFocus
+          ? _focusedTitleColor(colors.accent, colors.textPrimary)
+          : colors.accent;
       final scaledCover = Transform.scale(scale: scale, child: cover);
-      if (buildRow case final builder?) return builder(scaledCover);
+      if (buildRow case final builder?) return builder(scaledCover, titleColor);
+      final labels = buildLabels(titleColor);
+      final trailingLabels = providerIcon == null || hasProviderOverlay
+          ? labels
+          : Row(
+              spacing: 8,
+              children: [Expanded(child: labels), providerIcon],
+            );
       final rowLabels = isListRow
           ? Padding(
               padding: const EdgeInsets.only(right: 28),
@@ -1299,7 +1324,7 @@ class TvMediaCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [scaledCover, labels],
             );
-    }
+    });
 
     final open = onOpen ?? item.onOpen;
     if (open == null) {

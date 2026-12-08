@@ -20,21 +20,20 @@ import com.google.common.collect.ImmutableList
 // Media notification presentation.
 @UnstableApi
 internal class PlaybackNotificationProvider(private val context: Context) : DefaultMediaNotificationProvider(context) {
-    companion object {
-        const val ACTION_OPEN_TV_PLAYER = "com.joie96.mashin.action.OPEN_TV_PLAYER"
-    }
-
-    val sessionActivity: PendingIntent = PendingIntent.getActivity(
-        context,
-        0,
-        requireNotNull(
-            context.packageManager.getLeanbackLaunchIntentForPackage(context.packageName)
-                ?.setAction(ACTION_OPEN_TV_PLAYER)
-                ?: context.packageManager.getLaunchIntentForPackage(context.packageName),
+    // The TV launcher opens the package directly when there is no session activity.
+    val sessionActivity: PendingIntent? = if (
+        context.packageManager.getLeanbackLaunchIntentForPackage(context.packageName) != null
+    ) {
+        null
+    } else {
+        PendingIntent.getActivity(
+            context,
+            0,
+            requireNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
+    }
 
     // Notification channel configuration.
     init {

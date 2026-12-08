@@ -85,7 +85,7 @@ class PlaybackService : MediaLibraryService() {
         sessionPlayer = player
         val callback = PlaybackSessionCallback(packageName, initializedBrowser, readSnapshot = { snapshot }, dispatchCommand = ::dispatchCoreCommand)
         val session = MediaLibrarySession.Builder(this, player, callback)
-            .setSessionActivity(notificationProvider.sessionActivity)
+            .apply { notificationProvider.sessionActivity?.let { setSessionActivity(it) } }
             .setMediaButtonPreferences(PlaybackSessionActions.buttons(snapshot))
             .build()
         mediaLibrarySession = session

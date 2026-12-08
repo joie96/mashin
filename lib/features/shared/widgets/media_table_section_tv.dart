@@ -144,10 +144,11 @@ class _MediaTableSectionTvState extends State<MediaTableSectionTv> {
       isHorizontal: true,
       hasIdleBackground: false,
       fallbackIcon: Icons.music_note,
-      buildRow: (cover) => _cells(
+      buildRow: (cover, titleColor) => _cells(
         number: '${index + 1}',
         cover: cover,
         title: tile.title,
+        titleColor: titleColor,
         duration: track.duration > 0 ? formatDuration(track.duration) : '–',
         album: track.album?.name ?? '–',
         artist: artists.isEmpty ? '–' : artists,
@@ -160,6 +161,7 @@ class _MediaTableSectionTvState extends State<MediaTableSectionTv> {
   Widget _cells({
     required String number,
     required String title,
+    required Color? titleColor,
     required String duration,
     required String album,
     required String artist,
@@ -169,9 +171,9 @@ class _MediaTableSectionTvState extends State<MediaTableSectionTv> {
   }) => Row(
     spacing: 8,
     children: [
-      SizedBox(width: 28, child: _text(number, align: TextAlign.center)),
+      SizedBox(width: 28, child: _buildPlaybackIndicator(number, titleColor)),
       SizedBox(width: 36, child: cover),
-      Expanded(flex: 5, child: _text(title)),
+      Expanded(flex: 5, child: _text(title, color: titleColor)),
       SizedBox(width: 54, child: _text(duration, align: TextAlign.right)),
       Expanded(flex: 3, child: _text(album)),
       Expanded(flex: 3, child: _text(artist)),
@@ -181,9 +183,48 @@ class _MediaTableSectionTvState extends State<MediaTableSectionTv> {
     ],
   );
 
-  Widget _text(String value, {TextAlign align = TextAlign.start}) => Text(
+  Widget _buildPlaybackIndicator(String number, Color? accentColor) {
+    final coreEvents = accentColor == null
+        ? null
+        : TvPlaybackScope.maybeOf(context);
+    if (accentColor == null || coreEvents == null) {
+      return _text(number, align: TextAlign.center);
+    }
+    return ListenableBuilder(
+      listenable: coreEvents,
+      builder: (context, child) {
+        final playbackState =
+          coreEvents.mediaSessionState.playerState.playbackState;
+        return Center(
+          child: switch (playbackState) {
+            PlayState.buffering || PlayState.seeking => SizedBox.square(
+              dimension: 16,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: accentColor,
+              ),
+            ),
+            _ => Icon(
+                playbackState == PlayState.playing
+                  ? Icons.pause
+                  : Icons.play_arrow,
+              size: 16,
+              color: accentColor,
+            ),
+          },
+        );
+      },
+    );
+  }
+
+  Widget _text(
+    String value, {
+    TextAlign align = TextAlign.start,
+    Color? color,
+  }) => Text(
     value,
     textAlign: align,
+    style: color == null ? null : TextStyle(color: color),
     maxLines: 1,
     overflow: TextOverflow.ellipsis,
   );

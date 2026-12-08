@@ -16,6 +16,7 @@ import 'features/playerbar/now_playing_tv.dart';
 import 'features/playlist/playlists_page_tv.dart';
 import 'features/search/search_screen_tv.dart';
 import 'features/settings/settings_screen_tv.dart';
+import 'features/shared/widgets/media_section_tv.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,22 +24,14 @@ Future<void> main() async {
     defaultThemePreference: ThemePreference.dark,
   );
   await session.initializeSettings();
-  runApp(
-    MashinTvApp(
-      session: session,
-      playerLaunches: const EventChannel(
-        'mashin/tv_player_launch',
-      ).receiveBroadcastStream().map<void>((_) {}),
-    ),
-  );
+  runApp(MashinTvApp(session: session));
   unawaited(session.initialize());
 }
 
 class MashinTvApp extends StatefulWidget {
-  const MashinTvApp({super.key, required this.session, this.playerLaunches});
+  const MashinTvApp({super.key, required this.session});
 
   final AppSessionController session;
-  final Stream<void>? playerLaunches;
 
   @override
   State<MashinTvApp> createState() => _MashinTvAppState();
@@ -46,39 +39,17 @@ class MashinTvApp extends StatefulWidget {
 
 class _MashinTvAppState extends State<MashinTvApp> {
   static const _seekStepMillis = 5000;
-  final _hasPendingPlayerLaunch = ValueNotifier(false);
-  StreamSubscription<void>? _playerLaunchSubscription;
-
-  // The pending launch survives the loading screen before the TV shell mounts.
   @override
   void initState() {
     super.initState();
-    _listenForPlayerLaunches();
     FocusManager.instance.addLateKeyEventHandler(_handleMediaKey);
-  }
-
-  @override
-  void didUpdateWidget(MashinTvApp oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.playerLaunches != widget.playerLaunches) {
-      _listenForPlayerLaunches();
-    }
   }
 
   @override
   void dispose() {
     FocusManager.instance.removeLateKeyEventHandler(_handleMediaKey);
-    unawaited(_playerLaunchSubscription?.cancel());
-    _hasPendingPlayerLaunch.dispose();
     widget.session.dispose();
     super.dispose();
-  }
-
-  void _listenForPlayerLaunches() {
-    unawaited(_playerLaunchSubscription?.cancel());
-    _playerLaunchSubscription = widget.playerLaunches?.listen((_) {
-      _hasPendingPlayerLaunch.value = true;
-    });
   }
 
   // The player can consume a key to wake its backdrop before transport sees it.
@@ -160,6 +131,10 @@ class _MashinTvAppState extends State<MashinTvApp> {
           seedColor: seedColor,
         ),
         themeMode: AppTheme.modeFor(widget.session.themePreference),
+        builder: (context, child) => TvPlaybackScope(
+          coreEvents: widget.session.coreEvents,
+          child: child!,
+        ),
         home: _buildHome(),
       ),
     );
@@ -185,7 +160,6 @@ class _MashinTvAppState extends State<MashinTvApp> {
     return TvShell(
       buildNowPlaying: (isExpanded, coverSlotWidth) => NowPlayingEntryTv(
         session: session,
-        hasPendingPlayerLaunch: _hasPendingPlayerLaunch,
         isExpanded: isExpanded,
         coverSlotWidth: coverSlotWidth,
       ),

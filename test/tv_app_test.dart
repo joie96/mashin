@@ -1187,6 +1187,13 @@ void main() {
     tester,
   ) async {
     final session = _TvSession()..coreBridge.hasExploreExamples = true;
+    final queueUpdates = StreamController<Queue>.broadcast();
+    final playerUpdates = StreamController<PlayerState>.broadcast();
+    addTearDown(queueUpdates.close);
+    addTearDown(playerUpdates.close);
+    session.coreBridge.queueUpdates = queueUpdates.stream;
+    session.coreBridge.playerStateUpdates = playerUpdates.stream;
+    await session.coreEvents.start();
     await _launch(tester, const Size(960, 540), session: session);
     await tester.tap(_navigation(TvDestination.explore));
     await tester.pumpAndSettle();
@@ -1205,7 +1212,65 @@ void main() {
     expect(session.coreBridge.played.single.itemId, 'Test-Playlisttitel');
     await _press(tester, LogicalKeyboardKey.arrowDown);
     final track = find.text('Test-Playlisttitel');
-    expect(Focus.of(tester.element(track)).hasPrimaryFocus, isTrue);
+    final trackFocus = Focus.of(tester.element(track));
+    final colors = tester.element(track).mashinColors;
+    Color? titleColor() => tester.widget<Text>(track).style?.color;
+    final trackRow = find.ancestor(of: track, matching: find.byType(TvMediaCard));
+    Finder rowChild(Finder matching) =>
+      find.descendant(of: trackRow, matching: matching);
+    final rowNumber = rowChild(find.text('1'));
+    final pauseIcon = rowChild(find.byIcon(Icons.pause));
+    final playIcon = rowChild(find.byIcon(Icons.play_arrow));
+    expect(trackFocus.hasPrimaryFocus, isTrue);
+    expect(titleColor(), isNull);
+    expect(rowNumber, findsOneWidget);
+
+    queueUpdates.add(Queue(
+      currentIndex: 0,
+      items: [QueueItem(
+        queueItemId: 'playlist-track',
+        mediaItem: _TvCatalog.track('Test-Playlisttitel'),
+      )],
+    ));
+    playerUpdates.add(const PlayerState(playbackState: PlayState.playing));
+    await tester.pump();
+    await tester.pump();
+    expect(
+      session.coreEvents.mediaSessionState.displayedMedia?.itemId,
+      'Test-Playlisttitel',
+    );
+    expect(TvPlaybackScope.maybeOf(tester.element(track)), session.coreEvents);
+    expect(trackFocus.hasPrimaryFocus, isTrue);
+    expect(titleColor(), isNot(anyOf(isNull, colors.accent)));
+    expect(pauseIcon, findsOneWidget);
+    expect(tester.widget<Icon>(pauseIcon).color, titleColor());
+    expect(playIcon, findsNothing);
+    expect(rowNumber, findsNothing);
+    expect(find.byKey(const ValueKey('tv-player-panel')), findsNothing);
+
+    playerUpdates.add(const PlayerState(playbackState: PlayState.buffering));
+    await tester.pump();
+    expect(rowChild(find.byType(CircularProgressIndicator)), findsOneWidget);
+    expect(pauseIcon, findsNothing);
+
+    playerUpdates.add(const PlayerState(playbackState: PlayState.paused));
+    await tester.pumpAndSettle();
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    expect(titleColor(), colors.accent);
+    expect(playIcon, findsOneWidget);
+    expect(pauseIcon, findsNothing);
+    queueUpdates.add(Queue(
+      currentIndex: 0,
+      items: [QueueItem(
+        queueItemId: 'other-track',
+        mediaItem: _TvCatalog.track('Anderer Titel'),
+      )],
+    ));
+    await tester.pumpAndSettle();
+    expect(titleColor(), isNull);
+    expect(playIcon, findsNothing);
+    expect(rowNumber, findsOneWidget);
+
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(track, findsNothing);
@@ -1935,38 +2000,26 @@ void main() {
     expect(tester.widget<Icon>(homeIcon).icon, Icons.home_outlined);
   });
 
-  testWidgets('TV media entry opens the player and remote keys seek by seconds', (
+  testWidgets('TV remote media keys seek on the shell and in the player', (
     tester,
   ) async {
-    final session = _TvSession()..isLoading = true;
-    final playerLaunches = StreamController<void>.broadcast();
+    final session = _TvSession();
+    session.coreBridge.queue = Queue(
+      currentIndex: 0,
+      items: [
+        QueueItem(
+          queueItemId: 'current',
+          mediaItem: _TvCatalog.track('Aktueller Titel'),
+        ),
+      ],
+    );
     final playerUpdates = StreamController<PlayerState>.broadcast();
-    addTearDown(playerLaunches.close);
     addTearDown(playerUpdates.close);
     session.coreBridge.playerStateUpdates = playerUpdates.stream;
     await session.coreEvents.start();
 
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(960, 540);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
-    await tester.pumpWidget(
-      MashinTvApp(session: session, playerLaunches: playerLaunches.stream),
-    );
+    await _launch(tester, const Size(960, 540), session: session);
     final panel = find.byKey(const ValueKey('tv-player-panel'));
-    playerLaunches.add(null);
-    await tester.pump();
-    expect(panel, findsNothing);
-    session
-      ..isLoading = false
-      ..notifyListeners();
-    await tester.pumpAndSettle();
-    expect(panel, findsOneWidget);
-
-    playerLaunches.add(null);
-    await tester.pumpAndSettle();
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
     expect(panel, findsNothing);
 
     playerUpdates.add(const PlayerState(
@@ -1975,14 +2028,25 @@ void main() {
       durationMillis: 7000,
     ));
     await tester.pump();
-    await _press(tester, LogicalKeyboardKey.mediaPlayPause);
-    await _press(tester, LogicalKeyboardKey.mediaTrackNext);
-    await _press(tester, LogicalKeyboardKey.mediaTrackPrevious);
+    for (final key in [
+      LogicalKeyboardKey.mediaPlayPause,
+      LogicalKeyboardKey.mediaTrackNext,
+      LogicalKeyboardKey.mediaTrackPrevious,
+    ]) {
+      await tester.sendKeyEvent(key);
+      await tester.pump();
+    }
     expect(session.coreBridge.seekTargets, [7, 0]);
     expect(session.coreBridge.mediaTransportCommands, ['pause']);
     expect(panel, findsNothing);
 
-    playerLaunches.add(null);
+    playerUpdates.add(const PlayerState(
+      playbackState: PlayState.paused,
+      positionMillis: 3000,
+      durationMillis: 7000,
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('tv-now-playing')));
     await tester.pumpAndSettle();
     expect(panel, findsOneWidget);
     await _press(tester, LogicalKeyboardKey.mediaPlay);
@@ -2001,7 +2065,7 @@ void main() {
     expect(session.coreBridge.seekTargets, [7, 0, 7, 0, 7, 0]);
   });
 
-  testWidgets('TV opens explicit playback and hides idle player controls', (
+  testWidgets('TV playback stays on the current page until opening the player', (
     tester,
   ) async {
     final session = _TvSession();
@@ -2020,22 +2084,45 @@ void main() {
     final panel = find.byKey(const ValueKey('tv-player-panel'));
     final play = find.widgetWithIcon(IconButton, Icons.play_arrow_sharp);
     final equalizer = find.byKey(const ValueKey('tv-playing-equalizer'));
-    final pausedBadge = find.byIcon(Icons.equalizer);
+    final pausedBadge = find.descendant(
+      of: entry,
+      matching: find.byIcon(Icons.pause_sharp),
+    );
+    final cover = find.descendant(of: entry, matching: find.byType(ClipRRect));
 
     playerUpdates.add(PlayerState(requestedMedia: track));
     await tester.pumpAndSettle();
-    expect(panel, findsOneWidget);
-    expect(entry, findsNothing);
+    expect(panel, findsNothing);
+    expect(entry, findsOneWidget);
     playerUpdates.add(const PlayerState(playbackState: PlayState.paused));
+    await tester.pumpAndSettle();
+    expect(panel, findsNothing);
+    await tester.tap(entry);
     await tester.pumpAndSettle();
     expect(tester.widget<IconButton>(play).focusNode!.hasPrimaryFocus, isTrue);
 
     await _press(tester, LogicalKeyboardKey.arrowUp);
     expect(panel, findsOneWidget);
     expect(tester.widget<IconButton>(play).focusNode!.hasPrimaryFocus, isFalse);
-    await _press(tester, LogicalKeyboardKey.arrowUp);
+    final fade = find.byKey(const ValueKey('tv-player-controls-fade'));
+    double controlsOpacity() => tester.widget<FadeTransition>(
+      find.descendant(of: fade, matching: find.byType(FadeTransition)).first,
+    ).opacity.value;
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 280));
+    expect(panel, findsOneWidget);
+    expect(controlsOpacity(), allOf(greaterThan(0), lessThan(1)));
+    await tester.pumpAndSettle();
     expect(panel, findsNothing);
-    await _press(tester, LogicalKeyboardKey.select);
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(panel, findsOneWidget);
+    expect(controlsOpacity(), allOf(greaterThan(0), lessThan(1)));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(controlsOpacity(), 1);
     expect(tester.widget<IconButton>(play).focusNode!.hasPrimaryFocus, isTrue);
 
     await tester.pump(const Duration(minutes: 4, seconds: 59));
@@ -2044,25 +2131,40 @@ void main() {
     await tester.pump(const Duration(minutes: 4, seconds: 59));
     expect(panel, findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(milliseconds: 130));
+    expect(panel, findsOneWidget);
+    expect(controlsOpacity(), allOf(greaterThan(0), lessThan(1)));
+    await tester.pumpAndSettle();
     expect(panel, findsNothing);
 
     await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(controlsOpacity(), allOf(greaterThan(0), lessThan(1)));
     await tester.pumpAndSettle();
     expect(panel, findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(entry, findsOneWidget);
     expect(pausedBadge, findsOneWidget);
+    expect(tester.getCenter(pausedBadge), tester.getCenter(cover));
     expect(equalizer, findsNothing);
 
     playerUpdates.add(const PlayerState(playbackState: PlayState.playing));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump();
     expect(panel, findsNothing);
     expect(pausedBadge, findsNothing);
+    expect(tester.getCenter(equalizer), tester.getCenter(cover));
+    expect(tester.getSize(equalizer).height, 8);
     final bars = find.descendant(of: equalizer, matching: find.byType(SizedBox));
+    expect(bars, findsNWidgets(3));
     final initialHeight = tester.getSize(bars.first).height;
-    await tester.pump(const Duration(milliseconds: 125));
-    expect(tester.getSize(bars.first).height, isNot(initialHeight));
+    await tester.pump(const Duration(milliseconds: 16));
+    final nextHeight = tester.getSize(bars.first).height;
+    expect(nextHeight, greaterThan(initialHeight));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(tester.getSize(bars.first).height, greaterThan(nextHeight));
     playerUpdates.add(const PlayerState(playbackState: PlayState.paused));
     await tester.pumpAndSettle();
     expect(pausedBadge, findsOneWidget);

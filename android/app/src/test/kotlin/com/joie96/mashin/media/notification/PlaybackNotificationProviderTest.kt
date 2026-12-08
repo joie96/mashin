@@ -40,25 +40,28 @@ class PlaybackNotificationProviderTest {
             Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
         val session = MediaLibrarySession.Builder(context, player, callback)
-            .setSessionActivity(provider.sessionActivity)
+            .apply { provider.sessionActivity?.let { setSessionActivity(it) } }
             .build()
         try {
             val notification = provider.createStartupNotification(session)
             assertEquals(provider.sessionActivity, session.sessionActivity)
             assertEquals(session.sessionActivity, notification.contentIntent)
-            assertTrue(notification.contentIntent.isImmutable)
-
-            notification.contentIntent.send()
-            val startedIntent = shadowOf(context).nextStartedActivity
             val isTv = context.packageName.endsWith(".tv")
-            val expectedActivity = if (isTv) "TvActivity" else "MainActivity"
-            val expectedCategory = if (isTv) Intent.CATEGORY_LEANBACK_LAUNCHER else Intent.CATEGORY_LAUNCHER
-            assertEquals("com.joie96.mashin.$expectedActivity", startedIntent.component?.className)
-            val expectedAction = if (isTv) PlaybackNotificationProvider.ACTION_OPEN_TV_PLAYER else Intent.ACTION_MAIN
-            assertEquals(expectedAction, startedIntent.action)
-            assertTrue(startedIntent.hasCategory(expectedCategory))
-            val activityFlags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            assertEquals(activityFlags, startedIntent.flags and activityFlags)
+            if (isTv) {
+                assertEquals(null, session.sessionActivity)
+                assertEquals("com.joie96.mashin.TvActivity",
+                    context.packageManager.getLaunchIntentForPackage(context.packageName)?.component?.className)
+            } else {
+                val contentIntent = checkNotNull(notification.contentIntent)
+                assertTrue(contentIntent.isImmutable)
+                contentIntent.send()
+                val startedIntent = shadowOf(context).nextStartedActivity
+                assertEquals("com.joie96.mashin.MainActivity", startedIntent.component?.className)
+                assertEquals(Intent.ACTION_MAIN, startedIntent.action)
+                assertTrue(startedIntent.hasCategory(Intent.CATEGORY_LAUNCHER))
+                val activityFlags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                assertEquals(activityFlags, startedIntent.flags and activityFlags)
+            }
         } finally {
             session.release()
             player.release()
@@ -77,15 +80,16 @@ class PlaybackNotificationProviderTest {
         }
         val session = MediaLibrarySession.Builder(context, player, callback).build()
         val actions = mutableListOf<String>()
+        val actionIntent = PendingIntent.getBroadcast(context, 0, Intent("test.media.action"), PendingIntent.FLAG_IMMUTABLE)
         val factory = object : MediaNotification.ActionFactory {
             override fun createMediaAction(mediaSession: MediaSession, icon: IconCompat,
                 title: CharSequence, command: Int): NotificationCompat.Action =
-                NotificationCompat.Action.Builder(icon, title, provider.sessionActivity).build()
+                NotificationCompat.Action.Builder(icon, title, actionIntent).build()
 
             override fun createCustomAction(mediaSession: MediaSession, icon: IconCompat,
                 title: CharSequence, customAction: String, extras: Bundle): NotificationCompat.Action {
                 actions.add(customAction)
-                return NotificationCompat.Action.Builder(icon, title, provider.sessionActivity).build()
+                return NotificationCompat.Action.Builder(icon, title, actionIntent).build()
             }
 
             override fun createCustomActionFromCustomCommandButton(mediaSession: MediaSession,
@@ -94,7 +98,7 @@ class PlaybackNotificationProviderTest {
                 customCommandButton.sessionCommand!!.customAction, Bundle.EMPTY)
 
             override fun createMediaActionPendingIntent(mediaSession: MediaSession, command: Int): PendingIntent =
-                provider.sessionActivity
+                actionIntent
         }
         try {
             for (isEnabled in listOf(false, true)) {

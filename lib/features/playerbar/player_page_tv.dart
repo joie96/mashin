@@ -33,11 +33,14 @@ class PlayerPageTv extends StatefulWidget {
 
 class _PlayerPageTvState extends State<PlayerPageTv> {
   static const _inactivityDelay = Duration(minutes: 5);
+  static const _fadeOutDuration = Duration(milliseconds: 360);
+  static const _fadeInDuration = Duration(milliseconds: 160);
   final _progressFocus = FocusNode(debugLabel: 'TV player progress group');
   Timer? _inactivityTimer;
   LogicalKeyboardKey? _wakeKey;
   bool _isCurrentRoute = false;
   bool _isBackdropOnly = false;
+  bool _showsFadingControls = true;
   bool _isQueueExpanded = false;
 
   // Only the foreground player route owns the timeout and remote input.
@@ -81,7 +84,10 @@ class _PlayerPageTvState extends State<PlayerPageTv> {
   }
 
   void _restorePlayerControls() {
-    setState(() => _isBackdropOnly = false);
+    setState(() {
+      _isBackdropOnly = false;
+      _showsFadingControls = true;
+    });
     _restartInactivityTimer();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _isCurrentRoute && !_isBackdropOnly) {
@@ -140,6 +146,9 @@ class _PlayerPageTvState extends State<PlayerPageTv> {
   @override
   Widget build(BuildContext context) {
     final colors = context.mashinColors;
+    final fadeDuration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+      : (_isBackdropOnly ? _fadeOutDuration : _fadeInDuration);
     return PopScope(
       canPop: !_isQueueExpanded && !_isBackdropOnly,
       onPopInvokedWithResult: (didPop, _) {
@@ -162,69 +171,38 @@ class _PlayerPageTvState extends State<PlayerPageTv> {
               return Stack(
                 children: [
                   Positioned.fill(child: widget.backdrop),
-                  if (!_isBackdropOnly)
-                    Positioned.fill(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              colors.bgPrimary.withValues(alpha: 0.48),
-                              colors.bgPrimary.withValues(alpha: 0.76),
-                              colors.bgPrimary,
-                            ],
+                  Positioned.fill(
+                    child: AnimatedOpacity(
+                      key: const ValueKey('tv-player-controls-fade'),
+                      opacity: _isBackdropOnly ? 0 : 1,
+                      duration: fadeDuration,
+                      curve: Curves.easeInOut,
+                      onEnd: () {
+                        if (_isBackdropOnly) {
+                          setState(() => _showsFadingControls = false);
+                        }
+                      },
+                      child: ExcludeFocus(
+                        excluding: _isBackdropOnly,
+                        child: IgnorePointer(
+                          ignoring: _isBackdropOnly,
+                          child: ExcludeSemantics(
+                            excluding: _isBackdropOnly,
+                            child: _showsFadingControls
+                                ? Stack(
+                                    children: _buildControls(
+                                      context,
+                                      height,
+                                      inset,
+                                      colors.bgPrimary,
+                                    ),
+                                  )
+                                : const SizedBox.shrink(),
                           ),
                         ),
                       ),
                     ),
-                  if (!_isBackdropOnly)
-                    Positioned(
-                      top: height * 0.11,
-                      left: inset,
-                      right: inset,
-                      child: AnimatedOpacity(
-                        duration: const Duration(milliseconds: 200),
-                        opacity: _isQueueExpanded ? 0 : 1,
-                        child: ExcludeSemantics(
-                          excluding: _isQueueExpanded,
-                          child: widget.heading,
-                        ),
-                      ),
-                    ),
-                  if (!_isBackdropOnly)
-                    AnimatedPositioned(
-                      key: const ValueKey('tv-player-panel'),
-                      duration: const Duration(milliseconds: 260),
-                      curve: Curves.easeOutCubic,
-                      top: height * (_isQueueExpanded ? 0.09 : 0.59),
-                      left: 0,
-                      right: 0,
-                      child: Column(
-                        children: [
-                          Padding(
-                            padding: EdgeInsets.symmetric(horizontal: inset),
-                            child: Column(
-                              children: [
-                                Focus(
-                                  focusNode: _progressFocus,
-                                  canRequestFocus: false,
-                                  child: widget.progress,
-                                ),
-                                widget.controls,
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            'Warteschlange',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          const SizedBox(height: 10),
-                          widget.queue,
-                        ],
-                      ),
-                    ),
+                  ),
                 ],
               );
             },
@@ -233,4 +211,69 @@ class _PlayerPageTvState extends State<PlayerPageTv> {
       ),
     );
   }
+
+  List<Widget> _buildControls(
+    BuildContext context,
+    double height,
+    double inset,
+    Color background,
+  ) => [
+    Positioned.fill(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              background.withValues(alpha: 0.48),
+              background.withValues(alpha: 0.76),
+              background,
+            ],
+          ),
+        ),
+      ),
+    ),
+    Positioned(
+      top: height * 0.11,
+      left: inset,
+      right: inset,
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 200),
+        opacity: _isQueueExpanded ? 0 : 1,
+        child: ExcludeSemantics(
+          excluding: _isQueueExpanded,
+          child: widget.heading,
+        ),
+      ),
+    ),
+    AnimatedPositioned(
+      key: const ValueKey('tv-player-panel'),
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      top: height * (_isQueueExpanded ? 0.09 : 0.59),
+      left: 0,
+      right: 0,
+      child: Column(
+        children: [
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: inset),
+            child: Column(
+              children: [
+                Focus(
+                  focusNode: _progressFocus,
+                  canRequestFocus: false,
+                  child: widget.progress,
+                ),
+                widget.controls,
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text('Warteschlange', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 10),
+          widget.queue,
+        ],
+      ),
+    ),
+  ];
 }
