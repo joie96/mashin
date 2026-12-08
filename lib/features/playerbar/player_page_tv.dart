@@ -11,6 +11,7 @@ class PlayerPageTv extends StatefulWidget {
     required this.backdrop,
     required this.heading,
     required this.progress,
+    required this.compactSummary,
     required this.controls,
     required this.queue,
     required this.transportFocus,
@@ -21,6 +22,7 @@ class PlayerPageTv extends StatefulWidget {
   final Widget backdrop;
   final Widget heading;
   final Widget progress;
+  final Widget compactSummary;
   final Widget controls;
   final Widget queue;
   final FocusNode transportFocus;
@@ -39,7 +41,7 @@ class _PlayerPageTvState extends State<PlayerPageTv> {
   Timer? _inactivityTimer;
   LogicalKeyboardKey? _wakeKey;
   bool _isCurrentRoute = false;
-  bool _isBackdropOnly = false;
+  bool _isCompact = false;
   bool _showsFadingControls = true;
   bool _isQueueExpanded = false;
 
@@ -69,28 +71,28 @@ class _PlayerPageTvState extends State<PlayerPageTv> {
 
   void _restartInactivityTimer() {
     _inactivityTimer?.cancel();
-    if (_isCurrentRoute && !_isBackdropOnly) {
-      _inactivityTimer = Timer(_inactivityDelay, _showBackdropOnly);
+    if (_isCurrentRoute && !_isCompact) {
+      _inactivityTimer = Timer(_inactivityDelay, _showCompactPlayer);
     }
   }
 
-  void _showBackdropOnly() {
+  void _showCompactPlayer() {
     _inactivityTimer?.cancel();
     if (_isQueueExpanded) widget.onQueueCollapsed();
     setState(() {
       _isQueueExpanded = false;
-      _isBackdropOnly = true;
+      _isCompact = true;
     });
   }
 
   void _restorePlayerControls() {
     setState(() {
-      _isBackdropOnly = false;
+      _isCompact = false;
       _showsFadingControls = true;
     });
     _restartInactivityTimer();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _isCurrentRoute && !_isBackdropOnly) {
+      if (mounted && _isCurrentRoute && !_isCompact) {
         widget.transportFocus.requestFocus();
       }
     });
@@ -103,7 +105,7 @@ class _PlayerPageTvState extends State<PlayerPageTv> {
       return KeyEventResult.handled;
     }
     if (event is KeyUpEvent) return KeyEventResult.ignored;
-    if (_isBackdropOnly) {
+    if (_isCompact) {
       if (event is! KeyDownEvent) return KeyEventResult.handled;
       _wakeKey = event.logicalKey;
       _restorePlayerControls();
@@ -113,7 +115,7 @@ class _PlayerPageTvState extends State<PlayerPageTv> {
     if (event is KeyDownEvent &&
         event.logicalKey == LogicalKeyboardKey.arrowUp &&
         _progressFocus.hasFocus) {
-      _showBackdropOnly();
+      _showCompactPlayer();
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -148,12 +150,12 @@ class _PlayerPageTvState extends State<PlayerPageTv> {
     final colors = context.mashinColors;
     final fadeDuration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
-      : (_isBackdropOnly ? _fadeOutDuration : _fadeInDuration);
+        : (_isCompact ? _fadeOutDuration : _fadeInDuration);
     return PopScope(
-      canPop: !_isQueueExpanded && !_isBackdropOnly,
+      canPop: !_isQueueExpanded && !_isCompact,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        if (_isBackdropOnly) {
+        if (_isCompact) {
           _restorePlayerControls();
         } else if (_isQueueExpanded) {
           _restartInactivityTimer();
@@ -172,30 +174,77 @@ class _PlayerPageTvState extends State<PlayerPageTv> {
                 children: [
                   Positioned.fill(child: widget.backdrop),
                   Positioned.fill(
+                    child: IgnorePointer(
+                      child: AnimatedContainer(
+                        key: const ValueKey('tv-player-scrim'),
+                        duration: fadeDuration,
+                        curve: Curves.easeInOut,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: _isCompact
+                                ? const [
+                                    Color(0x73000000),
+                                    Color(0x99000000),
+                                    Color(0xE6000000),
+                                  ]
+                                : [
+                                    colors.bgPrimary.withValues(alpha: 0.48),
+                                    colors.bgPrimary.withValues(alpha: 0.76),
+                                    colors.bgPrimary,
+                                  ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned.fill(
                     child: AnimatedOpacity(
                       key: const ValueKey('tv-player-controls-fade'),
-                      opacity: _isBackdropOnly ? 0 : 1,
+                      opacity: _isCompact ? 0 : 1,
                       duration: fadeDuration,
                       curve: Curves.easeInOut,
                       onEnd: () {
-                        if (_isBackdropOnly) {
+                        if (_isCompact) {
                           setState(() => _showsFadingControls = false);
                         }
                       },
                       child: ExcludeFocus(
-                        excluding: _isBackdropOnly,
+                        excluding: _isCompact,
                         child: IgnorePointer(
-                          ignoring: _isBackdropOnly,
+                          ignoring: _isCompact,
                           child: ExcludeSemantics(
-                            excluding: _isBackdropOnly,
+                            excluding: _isCompact,
                             child: _showsFadingControls
                                 ? Stack(
                                     children: _buildControls(
                                       context,
                                       height,
                                       inset,
-                                      colors.bgPrimary,
                                     ),
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: inset,
+                    right: inset,
+                    bottom: height * 0.10,
+                    child: Align(
+                      alignment: Alignment.bottomLeft,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 360),
+                        child: IgnorePointer(
+                          child: AnimatedSwitcher(
+                            duration: fadeDuration,
+                            child: _isCompact
+                                ? KeyedSubtree(
+                                    key: const ValueKey('tv-player-summary'),
+                                    child: widget.compactSummary,
                                   )
                                 : const SizedBox.shrink(),
                           ),
@@ -216,23 +265,7 @@ class _PlayerPageTvState extends State<PlayerPageTv> {
     BuildContext context,
     double height,
     double inset,
-    Color background,
   ) => [
-    Positioned.fill(
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              background.withValues(alpha: 0.48),
-              background.withValues(alpha: 0.76),
-              background,
-            ],
-          ),
-        ),
-      ),
-    ),
     Positioned(
       top: height * 0.11,
       left: inset,

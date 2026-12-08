@@ -310,10 +310,6 @@ abstract class SessionShellState<Shell extends SessionShell>
 
   Future<void> _setAudioProfile(String audioProfile) async {
     Navigator.of(context, rootNavigator: true).pop();
-    if (audioProfile == audioProfile) {
-      return;
-    }
-
     try {
       await widget.session.setAudioProfile(audioProfile);
     } catch (error) {

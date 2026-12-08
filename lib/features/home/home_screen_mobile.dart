@@ -191,16 +191,17 @@ class _HomeScreenMobileState extends State<HomeScreenMobile> {
     }
 
     final UserData? userData = widget.userDataController;
-    if (tracks.isNotEmpty &&
-        userData != null &&
-        userData.playlists.isNotEmpty) {
+    final editablePlaylists = userData?.playlists.where(
+      (playlist) => playlist.isEditable,
+    );
+    if (tracks.isNotEmpty && userData != null && editablePlaylists!.isNotEmpty) {
       actions
         ..add(const ContextMenuAction.separator())
         ..add(
           ContextMenuAction.submenu(
             label: 'Zu Wiedergabeliste hinzufügen',
             icon: Icons.playlist_add_outlined,
-            children: userData.playlists
+            children: editablePlaylists
                 .map(
                   (Playlist playlist) => ContextMenuAction(
                     label: playlist.name,

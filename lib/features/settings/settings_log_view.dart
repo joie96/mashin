@@ -1,8 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app/logging/app_log_buffer.dart';
 import '../../app/theme/app_theme.dart';
 import '../core/core_models.dart';
+
+const settingsLogLevels = [
+  (LogLevelPreference.trace, 'Trace'),
+  (LogLevelPreference.debug, 'Debug'),
+  (LogLevelPreference.info, 'Info'),
+  (LogLevelPreference.warn, 'Warnung'),
+  (LogLevelPreference.error, 'Fehler'),
+];
 
 class SettingsLogLevelField extends StatelessWidget {
   const SettingsLogLevelField({
@@ -47,18 +56,9 @@ class SettingsLogLevelField extends StatelessWidget {
               )
             : null,
       ),
-      items: const <DropdownMenuItem<LogLevelPreference>>[
-        DropdownMenuItem(value: LogLevelPreference.trace, child: Text('Trace')),
-        DropdownMenuItem(value: LogLevelPreference.debug, child: Text('Debug')),
-        DropdownMenuItem(value: LogLevelPreference.info, child: Text('Info')),
-        DropdownMenuItem(
-          value: LogLevelPreference.warn,
-          child: Text('Warnung'),
-        ),
-        DropdownMenuItem(
-          value: LogLevelPreference.error,
-          child: Text('Fehler'),
-        ),
+      items: <DropdownMenuItem<LogLevelPreference>>[
+        for (final (level, label) in settingsLogLevels)
+          DropdownMenuItem(value: level, child: Text(label)),
       ],
       onChanged: (LogLevelPreference? value) {
         if (value != null) {
@@ -70,7 +70,9 @@ class SettingsLogLevelField extends StatelessWidget {
 }
 
 class SettingsLogOutput extends StatefulWidget {
-  const SettingsLogOutput({super.key});
+  const SettingsLogOutput({super.key, this.usesDirectionalScrolling = false});
+
+  final bool usesDirectionalScrolling;
 
   @override
   State<SettingsLogOutput> createState() => _SettingsLogOutputState();
@@ -80,6 +82,7 @@ class _SettingsLogOutputState extends State<SettingsLogOutput> {
   final ScrollController _scrollController = ScrollController();
   bool _shouldFollowLog = true;
   bool _isScrollScheduled = false;
+  bool _hasFocus = false;
 
   @override
   void initState() {
@@ -120,42 +123,75 @@ class _SettingsLogOutputState extends State<SettingsLogOutput> {
     });
   }
 
+  KeyEventResult _handleScrollKey(FocusNode _, KeyEvent event) {
+    if (event is KeyUpEvent || !_scrollController.hasClients) {
+      return KeyEventResult.ignored;
+    }
+    final direction = switch (event.logicalKey) {
+      LogicalKeyboardKey.arrowUp => -1,
+      LogicalKeyboardKey.arrowDown => 1,
+      _ => 0,
+    };
+    if (direction == 0) return KeyEventResult.ignored;
+    final position = _scrollController.position;
+    final target = (position.pixels + direction * 96).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if (target == position.pixels) return KeyEventResult.ignored;
+    _scrollController.jumpTo(target);
+    return KeyEventResult.handled;
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.mashinColors;
-    return AnimatedBuilder(
+    final output = AnimatedBuilder(
       animation: AppLogBuffer.shared,
       builder: (BuildContext context, Widget? child) {
         final lines = AppLogBuffer.shared.lines;
-        if (lines.isEmpty) {
-          return Center(
-            child: Text(
-              'Noch keine Logausgaben.',
-              style: TextStyle(color: colors.textSecondary),
-            ),
-          );
+        final emptyOutput = lines.isEmpty
+            ? Center(
+                child: Text(
+                  'Noch keine Logausgaben.',
+                  style: TextStyle(color: colors.textSecondary),
+                ),
+              )
+            : null;
+        if (emptyOutput != null && !widget.usesDirectionalScrolling) {
+          return emptyOutput;
         }
 
         return DecoratedBox(
           decoration: BoxDecoration(
             color: colors.bgSecondary,
-            border: Border.all(color: colors.border),
+            border: Border.all(color: _hasFocus ? colors.accent : colors.border),
             borderRadius: BorderRadius.circular(4),
           ),
-          child: ListView.builder(
+          child: emptyOutput ?? ListView.builder(
             controller: _scrollController,
             padding: const EdgeInsets.all(12),
             itemCount: lines.length,
-            itemBuilder: (BuildContext context, int index) => SelectableText(
-              lines[index],
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            itemBuilder: (BuildContext context, int index) {
+              final style = Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: colors.textSecondary,
                 fontFamily: 'monospace',
-              ),
-            ),
+              );
+              return widget.usesDirectionalScrolling
+                  ? Text(lines[index], style: style)
+                  : SelectableText(lines[index], style: style);
+            },
           ),
         );
       },
+    );
+    if (!widget.usesDirectionalScrolling) return output;
+    return Focus(
+      debugLabel: 'Logausgabe',
+      descendantsAreFocusable: false,
+      onFocusChange: (hasFocus) => setState(() => _hasFocus = hasFocus),
+      onKeyEvent: _handleScrollKey,
+      child: output,
     );
   }
 }

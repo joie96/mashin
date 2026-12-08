@@ -7,6 +7,7 @@ import '../core/core_models.dart';
 import '../shared/widgets/media_section_tv.dart';
 import 'accent_color_settings.dart';
 import 'settings_info_view.dart';
+import 'settings_log_view.dart';
 
 class SettingsScreenTv extends StatefulWidget {
   const SettingsScreenTv({
@@ -18,6 +19,8 @@ class SettingsScreenTv extends StatefulWidget {
     required this.coreBridge,
     required this.accentColor,
     required this.onAccentColorChanged,
+    required this.logLevel,
+    required this.onLogLevelChanged,
   });
 
   final ThemeMode themeMode;
@@ -27,6 +30,8 @@ class SettingsScreenTv extends StatefulWidget {
   final MashinCoreBridgeApi coreBridge;
   final AccentColorPreference accentColor;
   final Future<void> Function(AccentColorPreference) onAccentColorChanged;
+  final LogLevelPreference logLevel;
+  final Future<void> Function(LogLevelPreference) onLogLevelChanged;
 
   @override
   State<SettingsScreenTv> createState() => _SettingsScreenTvState();
@@ -39,6 +44,7 @@ class _SettingsScreenTvState extends State<SettingsScreenTv> {
   bool _isLoggingOut = false;
   bool _hasLogoutFailed = false;
   bool _isUpdatingCache = false;
+  bool _isSavingLogLevel = false;
   CacheUsage? _cacheUsage;
   String? _cacheError;
 
@@ -93,6 +99,24 @@ class _SettingsScreenTvState extends State<SettingsScreenTv> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Farbe konnte nicht gespeichert werden.')),
       );
+    }
+  }
+
+  Future<void> _saveLogLevel(LogLevelPreference logLevel) async {
+    if (_isSavingLogLevel || logLevel == widget.logLevel) return;
+    _isSavingLogLevel = true;
+    try {
+      await widget.onLogLevelChanged(logLevel);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Log-Level konnte nicht gespeichert werden.'),
+          ),
+        );
+      }
+    } finally {
+      _isSavingLogLevel = false;
     }
   }
 
@@ -204,16 +228,36 @@ class _SettingsScreenTvState extends State<SettingsScreenTv> {
           ),
           if (_cacheError case final error?) Text(error),
         ],
-        _SettingsTab.log => const [
+        _SettingsTab.log => [
           TvMediaSection(
-            title: 'Protokollierung',
-            emptyText: 'Keine Server-Protokollierung verfügbar',
-            children: [],
+            title: 'Log-Level',
+            children: [
+              for (final (level, label) in settingsLogLevels)
+                FilledButton(
+                  onPressed: () => _saveLogLevel(level),
+                  style: tvButtonStyle(
+                    context,
+                    isSelected: widget.logLevel == level,
+                  ),
+                  child: Text(label),
+                ),
+            ],
           ),
-          TvMediaSection(
-            title: 'Logausgabe',
-            emptyText: 'Keine Einträge',
-            children: [],
+          const Text('Logausgabe'),
+          Focus(
+            canRequestFocus: false,
+            onKeyEvent: (node, event) {
+              if (event is! KeyDownEvent ||
+                  event.logicalKey != LogicalKeyboardKey.arrowLeft) {
+                return KeyEventResult.ignored;
+              }
+              const TvShelfStartNotification().dispatch(node.context!);
+              return KeyEventResult.handled;
+            },
+            child: const SizedBox(
+              height: 260,
+              child: SettingsLogOutput(usesDirectionalScrolling: true),
+            ),
           ),
         ],
         _SettingsTab.info => [

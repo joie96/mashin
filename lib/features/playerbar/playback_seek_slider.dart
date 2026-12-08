@@ -33,6 +33,7 @@ class PlaybackSeekSlider extends StatefulWidget {
     required this.enabled,
     required this.onSeek,
     this.min = 0,
+    this.displayValue,
     this.bufferedValue,
     this.keyboardSeekDelay,
   });
@@ -40,6 +41,7 @@ class PlaybackSeekSlider extends StatefulWidget {
   final double value;
   final double min;
   final double max;
+  final double? displayValue;
   final double? bufferedValue;
   final bool enabled;
   final Future<void> Function(double) onSeek;
@@ -122,7 +124,8 @@ class _PlaybackSeekSliderState extends State<PlaybackSeekSlider> {
   // Drag previews stay local; playback commands are sent only on release.
   @override
   Widget build(BuildContext context) {
-    final double value = (_dragValue ?? _keyboardTarget ?? widget.value)
+    final double value =
+      (_dragValue ?? _keyboardTarget ?? widget.displayValue ?? widget.value)
         .clamp(widget.min, widget.max)
         .toDouble();
     final double? bufferedValue = widget.bufferedValue

@@ -65,10 +65,12 @@ class MobileContextMenuPresenter implements ContextMenuPresenter {
                     ),
                   ),
                 ),
-              _buildMobileContextMenuList(
-                context: context,
-                menuContext: dialogContext,
-                actions: actions,
+              Flexible(
+                child: _buildMobileContextMenuList(
+                  context: context,
+                  menuContext: dialogContext,
+                  actions: actions,
+                ),
               ),
             ],
           ),
@@ -135,7 +137,7 @@ class MobileContextMenuPresenter implements ContextMenuPresenter {
     required List<ContextMenuAction> actions,
     ScrollController? scrollController,
   }) => ListView.builder(
-    primary: scrollController == null,
+    primary: false,
     controller: scrollController,
     shrinkWrap: true,
     itemCount: actions.length,

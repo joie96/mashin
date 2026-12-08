@@ -13,6 +13,7 @@ import 'package:mashin/app/theme/app_theme.dart';
 import 'package:mashin/features/core/core_bridge.dart';
 import 'package:mashin/features/core/core_events.dart';
 import 'package:mashin/features/core/core_models.dart';
+import 'package:mashin/features/core/core_userdata.dart';
 import 'package:mashin/features/explore/explore_controller.dart';
 import 'package:mashin/features/explore/explore_screen_desktop.dart';
 import 'package:mashin/features/explore/explore_screen_mobile.dart';
@@ -39,6 +40,91 @@ import 'package:mashin/features/shared/widgets/mood_playlist_cover.dart';
 import 'package:mashin/features/shared/widgets/media_image.dart';
 
 void main() {
+  for (final isMobile in [false, true]) {
+    testWidgets('Home recommendations offer playlist targets, mobile=$isMobile', (
+      tester,
+    ) async {
+      tester.view.physicalSize = isMobile
+          ? const Size(390, 640)
+          : const Size(1200, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final bridge = _RecommendationBridge();
+      final events = MashinCoreBridgeEvents(coreBridge: bridge);
+      final userData = _HomePlaylistUserData(coreBridge: bridge);
+      addTearDown(bridge.eventsController.close);
+      addTearDown(events.dispose);
+      addTearDown(userData.dispose);
+      bridge.result.complete(
+        RecommendationSnapshot.fromJson({
+          'is_loading': false,
+          'has_load_error': false,
+          'folders': [
+            _folder('user_recommendations', 'track', ['recommended-track']),
+          ],
+        }),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: isMobile
+                ? HomeScreenMobile(
+                    coreBridge: bridge,
+                    coreEvents: events,
+                    userDataController: userData,
+                  )
+                : HomeScreenDesktop(
+                    coreBridge: bridge,
+                    coreEvents: events,
+                    userDataController: userData,
+                  ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (isMobile) {
+        final section = tester.widget<MediaSlideSectionMobile<Track>>(
+          find.byType(MediaSlideSectionMobile<Track>),
+        );
+        section.onSelectionMenuTap!([section.items.single]);
+      } else {
+        final sectionFinder = find.byType(MediaSlideSectionDesktop<Track>);
+        final section = tester.widget<MediaSlideSectionDesktop<Track>>(
+          sectionFinder,
+        );
+        section.onRowMoreAnchorTap!(
+          section.items.single,
+          0,
+          tester.element(sectionFinder),
+        );
+      }
+      await tester.pumpAndSettle();
+      final action = find.text('Zu Wiedergabeliste hinzufügen');
+      expect(action.hitTestable(), findsOneWidget);
+      if (isMobile) {
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text('Read-only playlist'), findsNothing);
+        final lastPlaylist = find.text('Playlist 24');
+        final scrollable = find.descendant(
+          of: find.byType(Dialog),
+          matching: find.byType(Scrollable),
+        );
+        expect(lastPlaylist.hitTestable(), findsNothing);
+        await tester.scrollUntilVisible(lastPlaylist, 220, scrollable: scrollable);
+        await tester.tap(lastPlaylist);
+        await tester.pumpAndSettle();
+        expect(userData.targetPlaylist, 'playlist-24');
+        expect(userData.addedTracks.map((track) => track.itemId), [
+          'recommended-track',
+        ]);
+      }
+    });
+  }
+
   for (final isDark in [false, true]) {
     for (final width in [280.0, 380.0]) {
       testWidgets(
@@ -3940,6 +4026,36 @@ Map<String, dynamic> _folder(
       },
   ],
 };
+
+class _HomePlaylistUserData extends UserData {
+  _HomePlaylistUserData({required super.coreBridge});
+
+  @override
+  final List<Playlist> playlists = [
+    Playlist.fromJson({
+      'item_id': 'readonly',
+      'provider': 'library',
+      'name': 'Read-only playlist',
+    }),
+    for (var index = 0; index < 25; index++)
+      Playlist.fromJson({
+        'item_id': 'playlist-$index',
+        'provider': 'library',
+        'name': 'Playlist $index',
+        'is_editable': true,
+      }),
+  ];
+
+  String? targetPlaylist;
+  List<Track> addedTracks = [];
+
+  @override
+  Future<bool> addPlaylistTracks(String playlistId, Iterable<Track> tracks) async {
+    targetPlaylist = playlistId;
+    addedTracks = tracks.toList();
+    return true;
+  }
+}
 
 class _RecommendationBridge implements MashinCoreBridgeApi {
   _RecommendationBridge({this.recentResult, this.recentLoader});

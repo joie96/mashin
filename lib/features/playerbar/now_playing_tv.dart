@@ -17,6 +17,63 @@ import '../shared/widgets/tv_action_button_style.dart';
 import 'playback_seek_slider.dart';
 import 'player_page_tv.dart';
 
+class _TvProgressAnimation extends StatefulWidget {
+  const _TvProgressAnimation({
+    required this.position,
+    required this.timelineIdentity,
+    required this.shouldAnimate,
+    required this.builder,
+  });
+
+  final double position;
+  final Object timelineIdentity;
+  final bool shouldAnimate;
+  final Widget Function(double position) builder;
+
+  @override
+  State<_TvProgressAnimation> createState() => _TvProgressAnimationState();
+}
+
+class _TvProgressAnimationState extends State<_TvProgressAnimation>
+    with SingleTickerProviderStateMixin {
+  static const _presentationInterval = Duration(milliseconds: 250);
+  static const _maxContinuousStepSeconds = 0.5;
+  late final _position = AnimationController.unbounded(
+    vsync: this,
+    value: widget.position,
+  );
+
+  @override
+  void didUpdateWidget(covariant _TvProgressAnimation oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.shouldAnimate ||
+      !oldWidget.shouldAnimate ||
+      widget.timelineIdentity != oldWidget.timelineIdentity) {
+      _position.value = widget.position;
+      return;
+    }
+    final step = widget.position - oldWidget.position;
+    if (step == 0) return;
+    if (step > 0 && step <= _maxContinuousStepSeconds) {
+      _position.animateTo(widget.position, duration: _presentationInterval);
+    } else {
+      _position.value = widget.position;
+    }
+  }
+
+  @override
+  void dispose() {
+    _position.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _position,
+    builder: (context, child) => widget.builder(_position.value),
+  );
+}
+
 class NowPlayingEntryTv extends StatefulWidget {
   const NowPlayingEntryTv({
     super.key,
@@ -360,6 +417,7 @@ class _NowPlayingTvState extends State<NowPlayingTv> {
             builder: (context, player) =>
                 _buildProgress(context, player, current),
           ),
+          compactSummary: _buildCompactSummary(context, item, cover, current),
           controls: _buildControls(context, state, track),
           queue: TvSectionSelection(
             controller: _queueSelection,
@@ -409,15 +467,108 @@ class _NowPlayingTvState extends State<NowPlayingTv> {
     );
   }
 
+  Widget _buildCompactSummary(
+    BuildContext context,
+    MediaItem? item,
+    String? cover,
+    QueueItem? current,
+  ) {
+    final theme = Theme.of(context).textTheme;
+    final artists = _artists(item);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        Row(
+          spacing: 12,
+          children: [
+            SizedBox.square(
+              dimension: 48,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: _image(cover, showFallback: true),
+              ),
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 2,
+                children: [
+                  Text(
+                    item?.name ?? 'Keine Wiedergabe',
+                    style: theme.titleLarge?.copyWith(color: Colors.white),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (artists != null)
+                    Text(
+                      artists,
+                      style: theme.bodyMedium?.copyWith(color: Colors.white70),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        PlaybackProgressBuilder(
+          coreEvents: widget.session.coreEvents,
+          builder: (context, player) =>
+              _buildProgress(context, player, current, isCompact: true),
+        ),
+      ],
+    );
+  }
+
   Widget _buildProgress(
     BuildContext context,
     PlayerState player,
-    QueueItem? current,
-  ) {
-    final accent = context.mashinColors.accent;
+    QueueItem? current, {
+    bool isCompact = false,
+  }) {
     final duration =
         (player.durationMillis ?? (current?.duration ?? 0) * 1000) / 1000;
     final position = ((player.positionMillis ?? 0) / 1000).clamp(0.0, duration);
+    final accent = context.mashinColors.accent;
+    final track = _TvProgressAnimation(
+      timelineIdentity: (
+        current?.queueItemId,
+        player.currentQueueItemId,
+        player.activeMode,
+        duration,
+      ),
+      position: position,
+      shouldAnimate:
+          player.playbackState == PlayState.playing &&
+          player.requestedMedia == null &&
+          player.positionMillis != null &&
+          !MediaQuery.disableAnimationsOf(context),
+      builder: (displayPosition) => isCompact
+          ? LinearProgressIndicator(
+              value: duration > 0 ? displayPosition / duration : 0,
+              color: Colors.white70,
+              backgroundColor: Colors.white24,
+              minHeight: 3,
+              borderRadius: BorderRadius.circular(2),
+              stopIndicatorRadius: 0,
+              trackGap: 0,
+              semanticsLabel: 'Wiedergabefortschritt',
+            )
+          : PlaybackSeekSlider(
+              key: ValueKey(current?.queueItemId),
+              value: position,
+              displayValue: displayPosition,
+              max: duration > 0 ? duration : 1,
+              enabled: duration > 0 && player.requestedMedia == null,
+              bufferedValue: (player.bufferedPositionMillis ?? 0) / 1000,
+              keyboardSeekDelay: const Duration(milliseconds: 250),
+              onSeek: (seconds) =>
+                  _run(() => widget.session.coreBridge.transportSeek(seconds)),
+            ),
+    );
+    if (isCompact) return track;
     return Column(
       children: [
         Row(
@@ -433,16 +584,7 @@ class _NowPlayingTvState extends State<NowPlayingTv> {
             data: SliderTheme.of(
               context,
             ).copyWith(activeTrackColor: accent, thumbColor: accent),
-            child: PlaybackSeekSlider(
-              key: ValueKey(current?.queueItemId),
-              value: position,
-              max: duration > 0 ? duration : 1,
-              enabled: duration > 0 && player.requestedMedia == null,
-              bufferedValue: (player.bufferedPositionMillis ?? 0) / 1000,
-              keyboardSeekDelay: const Duration(milliseconds: 250),
-              onSeek: (seconds) =>
-                  _run(() => widget.session.coreBridge.transportSeek(seconds)),
-            ),
+            child: track,
           ),
         ),
       ],

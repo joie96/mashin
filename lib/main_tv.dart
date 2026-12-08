@@ -179,6 +179,15 @@ class _MashinTvAppState extends State<MashinTvApp> {
           coreBridge: session.coreBridge,
           accentColor: session.accentColor,
           onAccentColorChanged: session.setAccentColor,
+          logLevel: session.logLevel,
+          onLogLevelChanged: (logLevel) => session.saveSessionSettings(
+            SessionSettingsUpdate(
+              themePreference: null,
+              accentColor: session.accentColor,
+              logLevel: logLevel,
+              shouldShowMultiDeviceButton: session.shouldShowMultiDeviceButton,
+            ),
+          ),
           serverUrl: session.baseUrl,
           onLogout: session.logout,
         ),

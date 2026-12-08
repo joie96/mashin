@@ -102,6 +102,11 @@ class _HomeScreenDesktopState extends State<HomeScreenDesktop> {
     final playableItems = items
         .where((item) => item.canPlay)
         .toList(growable: false);
+    final tracks = items.whereType<Track>().toList(growable: false);
+    final userData = widget.userDataController;
+    final editablePlaylists = userData?.playlists.where(
+      (playlist) => playlist.isEditable,
+    );
     final bool isFavorite = items.every(_controller.isItemFavorite);
     final Artist? primaryArtist = isSingleItem ? _primaryArtistOf(item) : null;
     final Album? primaryAlbum = isSingleItem && item is Track
@@ -164,6 +169,22 @@ class _HomeScreenDesktopState extends State<HomeScreenDesktop> {
           ),
       ],
       const ContextMenuAction.separator(),
+      if (tracks.isNotEmpty &&
+          userData != null &&
+          editablePlaylists!.isNotEmpty)
+        ContextMenuAction.submenu(
+          label: 'Zu Wiedergabeliste hinzufügen',
+          icon: Icons.playlist_add_outlined,
+          children: [
+            for (final playlist in editablePlaylists)
+              ContextMenuAction(
+                label: playlist.name,
+                icon: Icons.playlist_play_outlined,
+                onSelected: () =>
+                    userData.addPlaylistTracks(playlist.itemId, tracks),
+              ),
+          ],
+        ),
       ContextMenuAction(
         label: isFavorite
             ? 'Aus Favoriten entfernen'

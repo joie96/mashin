@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mashin/app/logging/app_log_buffer.dart';
 import 'package:mashin/app/session/app_session_controller.dart';
 import 'package:mashin/app/shell/tv_shell.dart';
 import 'package:mashin/app/theme/app_theme.dart';
@@ -13,6 +14,7 @@ import 'package:mashin/features/core/core_bridge.dart';
 import 'package:mashin/features/core/core_events.dart';
 import 'package:mashin/features/core/core_models.dart';
 import 'package:mashin/features/core/core_userdata.dart';
+import 'package:mashin/features/settings/settings_log_view.dart';
 import 'package:mashin/features/shared/selection/tv_section_selection.dart';
 import 'package:mashin/features/shared/widgets/media_formatting.dart';
 import 'package:mashin/features/shared/widgets/media_image.dart';
@@ -465,6 +467,19 @@ class _TvSession extends ChangeNotifier implements AppSessionController {
   bool isLoading = false;
   @override
   ThemePreference get themePreference => ThemePreference.dark;
+  @override
+  LogLevelPreference logLevel = LogLevelPreference.info;
+  @override
+  bool get shouldShowMultiDeviceButton => true;
+  SessionSettingsUpdate? savedSettings;
+
+  @override
+  Future<void> saveSessionSettings(SessionSettingsUpdate settings) async {
+    savedSettings = settings;
+    logLevel = settings.logLevel;
+    notifyListeners();
+  }
+
   @override
   AccentColorPreference accentColor = const AccentColorPreference();
   @override
@@ -1429,6 +1444,73 @@ void main() {
     ]);
   });
 
+  testWidgets('TV saves Debug and scrolls live logs with the remote', (
+    tester,
+  ) async {
+    final session = _TvSession();
+    await _launch(tester, const Size(960, 540), session: session);
+    final settings = _navigation(TvDestination.settings);
+    final railFocus = tester.widget<TextButton>(settings).focusNode!;
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    await _press(tester, LogicalKeyboardKey.select);
+    expect(find.text('Log-Level'), findsOneWidget);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    final debugFocus = Focus.of(tester.element(find.text('Debug')));
+    final levels = ['Trace', 'Debug', 'Info', 'Warnung', 'Fehler'];
+    final levelRow = find.ancestor(
+      of: find.text('Debug'),
+      matching: find.byType(TvMediaSection),
+    );
+    final focusedIndex = levels.indexWhere((label) {
+      final buttonLabel = find.descendant(
+        of: levelRow,
+        matching: find.text(label),
+      );
+      return Focus.of(tester.element(buttonLabel)).hasPrimaryFocus;
+    });
+    expect(focusedIndex, greaterThanOrEqualTo(0));
+    for (var step = 0; step < (focusedIndex - 1).abs(); step++) {
+      await _press(
+        tester,
+        focusedIndex > 1
+            ? LogicalKeyboardKey.arrowLeft
+            : LogicalKeyboardKey.arrowRight,
+      );
+    }
+    expect(debugFocus.hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.select);
+    expect(session.savedSettings?.logLevel, LogLevelPreference.debug);
+    expect(session.savedSettings?.shouldShowMultiDeviceButton, isTrue);
+    expect(session.savedSettings?.accentColor, session.accentColor);
+    expect(session.savedSettings?.themePreference, isNull);
+
+    for (var index = 0; index < 60; index++) {
+      AppLogBuffer.shared.add('tv log entry $index');
+    }
+    await tester.pumpAndSettle();
+    final scrollable = find.descendant(
+      of: find.byType(SettingsLogOutput),
+      matching: find.byType(Scrollable),
+    );
+    final position = tester.state<ScrollableState>(scrollable).position;
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Logausgabe');
+    expect(find.text('tv log entry 59').hitTestable(), findsOneWidget);
+    final end = position.pixels;
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    expect(position.pixels, lessThan(end));
+    AppLogBuffer.shared.add('tv log entry 60');
+    await tester.pumpAndSettle();
+    expect(position.pixels, lessThan(end));
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(find.text('tv log entry 60').hitTestable(), findsOneWidget);
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(railFocus.hasPrimaryFocus, isTrue);
+  });
+
   testWidgets('TV login moves focus up and down without wrapping', (
     tester,
   ) async {
@@ -2065,6 +2147,78 @@ void main() {
     expect(session.coreBridge.seekTargets, [7, 0, 7, 0, 7, 0]);
   });
 
+  testWidgets('TV interpolates only continuous playback position changes', (
+    tester,
+  ) async {
+    final session = _TvSession();
+    final updates = StreamController<PlayerState>.broadcast();
+    addTearDown(updates.close);
+    session.coreBridge.playerStateUpdates = updates.stream;
+    session.coreBridge.queue = Queue(
+      currentIndex: 0,
+      items: [
+        QueueItem(queueItemId: 'current', mediaItem: _TvCatalog.track('Title')),
+      ],
+    );
+    await session.coreEvents.start();
+    await _launch(tester, const Size(1920, 1080), session: session);
+
+    Future<void> updatePosition(
+      int milliseconds, {
+      PlayState state = PlayState.playing,
+      String trackId = 'current',
+    }) async {
+      updates.add(PlayerState(
+        currentQueueItemId: trackId,
+        playbackState: state,
+        positionMillis: milliseconds,
+        durationMillis: 200000,
+      ));
+      await tester.idle();
+      await tester.pump();
+    }
+
+    await updatePosition(20000);
+    await tester.tap(find.byKey(const ValueKey('tv-now-playing')));
+    await tester.pumpAndSettle();
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    double sliderPosition() => tester.widget<Slider>(find.byType(Slider)).value;
+    expect(sliderPosition(), 20);
+    await updatePosition(20250);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 125));
+    expect(sliderPosition(), inExclusiveRange(20, 20.25));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(sliderPosition(), 25.25);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(session.coreBridge.seekTargets, [25.25]);
+    expect(sliderPosition(), 20.25);
+
+    await updatePosition(60000);
+    expect(sliderPosition(), 60);
+    await updatePosition(59000);
+    expect(sliderPosition(), 59);
+    await updatePosition(59250);
+    await updatePosition(59300, state: PlayState.paused);
+    expect(sliderPosition(), 59.3);
+    await updatePosition(59300);
+    await updatePosition(59400, trackId: 'next');
+    expect(sliderPosition(), 59.4);
+
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    double compactPosition() => tester
+        .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator))
+        .value!;
+    expect(compactPosition(), closeTo(59.4 / 200, 0.00001));
+    await updatePosition(59650, trackId: 'next');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 125));
+    expect(compactPosition(), inExclusiveRange(59.4 / 200, 59.65 / 200));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(compactPosition(), closeTo(59.65 / 200, 0.00001));
+  });
+
   testWidgets('TV playback stays on the current page until opening the player', (
     tester,
   ) async {
@@ -2082,6 +2236,8 @@ void main() {
 
     final entry = find.byKey(const ValueKey('tv-now-playing'));
     final panel = find.byKey(const ValueKey('tv-player-panel'));
+    final summary = find.byKey(const ValueKey('tv-player-summary'));
+    final scrim = find.byKey(const ValueKey('tv-player-scrim'));
     final play = find.widgetWithIcon(IconButton, Icons.play_arrow_sharp);
     final equalizer = find.byKey(const ValueKey('tv-playing-equalizer'));
     final pausedBadge = find.descendant(
@@ -2094,12 +2250,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(panel, findsNothing);
     expect(entry, findsOneWidget);
-    playerUpdates.add(const PlayerState(playbackState: PlayState.paused));
+    playerUpdates.add(const PlayerState(
+      playbackState: PlayState.paused,
+      positionMillis: 50000,
+      durationMillis: 200000,
+    ));
     await tester.pumpAndSettle();
     expect(panel, findsNothing);
     await tester.tap(entry);
     await tester.pumpAndSettle();
     expect(tester.widget<IconButton>(play).focusNode!.hasPrimaryFocus, isTrue);
+    expect(summary, findsNothing);
 
     await _press(tester, LogicalKeyboardKey.arrowUp);
     expect(panel, findsOneWidget);
@@ -2108,6 +2269,26 @@ void main() {
     double controlsOpacity() => tester.widget<FadeTransition>(
       find.descendant(of: fade, matching: find.byType(FadeTransition)).first,
     ).opacity.value;
+    final compactProgress = find.descendant(
+      of: summary,
+      matching: find.byType(LinearProgressIndicator),
+    );
+
+    void expectCompactPlayer() {
+      expect(panel, findsNothing);
+      expect(play, findsNothing);
+      expect(find.text('Warteschlange'), findsNothing);
+      expect(
+        find.descendant(of: summary, matching: find.text(track.name)),
+        findsOneWidget,
+      );
+      expect(tester.getSize(compactProgress).height, 3);
+      expect(tester.getSize(compactProgress).width, lessThan(400));
+      final decoration = tester.widget<AnimatedContainer>(scrim).decoration!;
+      final gradient = (decoration as BoxDecoration).gradient! as LinearGradient;
+      expect(gradient.colors.every((color) => color.a >= 0.45), isTrue);
+      expect(gradient.colors.last.a, greaterThan(0.85));
+    }
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     await tester.pump();
@@ -2115,7 +2296,15 @@ void main() {
     expect(panel, findsOneWidget);
     expect(controlsOpacity(), allOf(greaterThan(0), lessThan(1)));
     await tester.pumpAndSettle();
-    expect(panel, findsNothing);
+    expectCompactPlayer();
+    expect(tester.widget<LinearProgressIndicator>(compactProgress).value, 0.25);
+    playerUpdates.add(const PlayerState(
+      playbackState: PlayState.paused,
+      positionMillis: 100000,
+      durationMillis: 200000,
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.widget<LinearProgressIndicator>(compactProgress).value, 0.5);
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
@@ -2123,6 +2312,8 @@ void main() {
     expect(controlsOpacity(), allOf(greaterThan(0), lessThan(1)));
     await tester.pump(const Duration(milliseconds: 100));
     expect(controlsOpacity(), 1);
+    await tester.pumpAndSettle();
+    expect(summary, findsNothing);
     expect(tester.widget<IconButton>(play).focusNode!.hasPrimaryFocus, isTrue);
 
     await tester.pump(const Duration(minutes: 4, seconds: 59));
@@ -2135,7 +2326,7 @@ void main() {
     expect(panel, findsOneWidget);
     expect(controlsOpacity(), allOf(greaterThan(0), lessThan(1)));
     await tester.pumpAndSettle();
-    expect(panel, findsNothing);
+    expectCompactPlayer();
 
     await tester.binding.handlePopRoute();
     await tester.pump();
