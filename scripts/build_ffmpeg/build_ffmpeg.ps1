@@ -118,19 +118,21 @@ try {
         '--disable-static', '--enable-shared', '--enable-pic',
         '--enable-avcodec', '--enable-avformat', '--enable-avutil', '--enable-swresample',
         '--enable-decoder=flac,opus', '--enable-demuxer=flac,ogg',
-        '--enable-parser=flac', '--disable-debug', '--disable-asm', '--host-cc=clang'
+        '--enable-parser=flac', '--disable-debug', '--disable-asm'
     )
     if ($Target -like '*-windows-*') {
         $architecture = if ($Target -like 'aarch64-*') { 'aarch64' } else { 'x86_64' }
         $configureArguments += @(
             '--target-os=win32', "--arch=$architecture", '--enable-cross-compile',
             '--toolchain=msvc', "--cc=clang-cl --target=$Target",
+            "--host-cc=clang --target=$Target",
             '--ld=lld-link', '--ar=llvm-lib', '--nm=llvm-nm'
         )
     } else {
         $toolchain = ConvertTo-ShellPath (Join-Path $ndkRoot 'toolchains/llvm/prebuilt/windows-x86_64/bin')
         $configureArguments += @(
             '--target-os=android', '--arch=aarch64', '--enable-cross-compile',
+            '--host-cc=clang',
             "--cc=$toolchain/aarch64-linux-android26-clang.cmd",
             "--ld=$toolchain/aarch64-linux-android26-clang.cmd",
             "--ar=$toolchain/llvm-ar.exe", "--nm=$toolchain/llvm-nm.exe",
@@ -140,6 +142,15 @@ try {
     }
     $buildRoot = Join-Path $installRoot 'build'
     New-Item -ItemType Directory -Path $buildRoot -Force | Out-Null
+    # A cached helper may still have been compiled for a different Windows architecture.
+    if ($Target -like '*-windows-*') {
+        foreach ($helper in 'ffbuild/mscl.o', 'ffbuild/mscl.exe') {
+            $helperPath = Join-Path $buildRoot $helper
+            if (Test-Path -LiteralPath $helperPath) {
+                Remove-Item -LiteralPath $helperPath -Force
+            }
+        }
+    }
     $makeExecutable = if ($make) { $make.Source } else { Join-Path $tools 'usr/bin/make.exe' }
     $jobs = if ($env:NUMBER_OF_PROCESSORS) { $env:NUMBER_OF_PROCESSORS } else { '4' }
     Push-Location $buildRoot
