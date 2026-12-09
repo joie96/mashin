@@ -44,9 +44,7 @@ class SettingsScreenDesktop extends StatelessWidget {
         logLevel: presentation.logLevel,
         onThemeChanged: presentation.onThemeChanged,
         onLogLevelChanged: presentation.onLogLevelChanged,
-        shouldShowMultiDeviceButton: presentation.shouldShowMultiDeviceButton,
-        onMultiDeviceButtonVisibilityChanged:
-            presentation.onMultiDeviceButtonVisibilityChanged,
+        buildPlaybackDevicesField: presentation.buildPlaybackDevicesField,
       );
 
   const SettingsScreenDesktop({
@@ -58,8 +56,7 @@ class SettingsScreenDesktop extends StatelessWidget {
     required this.logLevel,
     required this.onThemeChanged,
     required this.onLogLevelChanged,
-    required this.shouldShowMultiDeviceButton,
-    required this.onMultiDeviceButtonVisibilityChanged,
+    required this.buildPlaybackDevicesField,
   });
 
   final Widget cacheContent;
@@ -69,8 +66,7 @@ class SettingsScreenDesktop extends StatelessWidget {
   final LogLevelPreference logLevel;
   final ValueChanged<ThemePreference> onThemeChanged;
   final ValueChanged<LogLevelPreference> onLogLevelChanged;
-  final bool shouldShowMultiDeviceButton;
-  final ValueChanged<bool> onMultiDeviceButtonVisibilityChanged;
+  final Widget Function(InputDecoration decoration) buildPlaybackDevicesField;
 
   @override
   Widget build(BuildContext context) {
@@ -120,9 +116,7 @@ class SettingsScreenDesktop extends StatelessWidget {
                       musicAssistantUrl: musicAssistantUrl,
                       themePreference: themePreference,
                       onThemeChanged: onThemeChanged,
-                      shouldShowMultiDeviceButton: shouldShowMultiDeviceButton,
-                      onMultiDeviceButtonVisibilityChanged:
-                          onMultiDeviceButtonVisibilityChanged,
+                      buildPlaybackDevicesField: buildPlaybackDevicesField,
                     ),
                     _DesktopLogTab(
                       logLevel: logLevel,
@@ -189,8 +183,7 @@ class _DesktopSettingsForm extends StatelessWidget {
     required this.musicAssistantUrl,
     required this.themePreference,
     required this.onThemeChanged,
-    required this.shouldShowMultiDeviceButton,
-    required this.onMultiDeviceButtonVisibilityChanged,
+    required this.buildPlaybackDevicesField,
   });
 
   final Widget cacheContent;
@@ -198,8 +191,7 @@ class _DesktopSettingsForm extends StatelessWidget {
   final String musicAssistantUrl;
   final ThemePreference themePreference;
   final ValueChanged<ThemePreference> onThemeChanged;
-  final bool shouldShowMultiDeviceButton;
-  final ValueChanged<bool> onMultiDeviceButtonVisibilityChanged;
+  final Widget Function(InputDecoration decoration) buildPlaybackDevicesField;
 
   @override
   Widget build(BuildContext context) {
@@ -283,21 +275,14 @@ class _DesktopSettingsForm extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: _DesktopSettingRow(
-            title: 'Mehrgeräte-Button anzeigen',
+            title: 'Mehrgeräte-Auswahl',
             description: '',
             control: SizedBox(
               width: _desktopSettingsControlWidth,
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: Transform.scale(
-                  scale: .7,
-                  alignment: Alignment.centerRight,
-                  child: Switch(
-                    key: const Key('settings-multi-device-button'),
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    value: shouldShowMultiDeviceButton,
-                    onChanged: onMultiDeviceButtonVisibilityChanged,
-                  ),
+              child: buildPlaybackDevicesField(
+                _desktopSettingsFieldDecoration(
+                  colors: colors,
+                  icon: Icons.devices_outlined,
                 ),
               ),
             ),

@@ -274,8 +274,10 @@ class _DesktopShellState extends SessionShellState<DesktopShell> {
               builder: (BuildContext context, Widget? currentTrackInfo) =>
                   _DesktopPlayerBar(
                     coreEvents: coreEvents,
-                    shouldShowMultiDeviceButton:
-                        widget.session.shouldShowMultiDeviceButton,
+                    onOpenPlaybackDevices:
+                      widget.session.selectedRemotePlayerIds.isEmpty
+                      ? null
+                      : showPlaybackDevices,
                     currentTrackInfo:
                         currentTrackInfo ?? const SizedBox.shrink(),
                     playStateType:
@@ -1066,7 +1068,7 @@ class _DesktopPlayerBar extends StatelessWidget {
 
   final MashinCoreBridgeEvents coreEvents;
   final Widget currentTrackInfo;
-  final bool shouldShowMultiDeviceButton;
+  final ValueChanged<BuildContext>? onOpenPlaybackDevices;
   final PlayState playStateType;
   final PlayerState playbackState;
   final Queue playbackQueue;
@@ -1087,7 +1089,7 @@ class _DesktopPlayerBar extends StatelessWidget {
 
   const _DesktopPlayerBar({
     required this.coreEvents,
-    required this.shouldShowMultiDeviceButton,
+    required this.onOpenPlaybackDevices,
     required this.currentTrackInfo,
     required this.playStateType,
     required this.playbackState,
@@ -1319,11 +1321,16 @@ class _DesktopPlayerBar extends StatelessWidget {
                         ? colors.accent
                         : colors.textSecondary,
                   ),
-                  if (shouldShowMultiDeviceButton)
-                    _PlayerBarIconButton(
-                      icon: Icons.devices_outlined,
-                      onTap: () {},
-                      color: colors.textSecondary,
+                  if (onOpenPlaybackDevices != null)
+                    Builder(
+                      builder: (buttonContext) => Tooltip(
+                        message: 'Wiedergabegerät wechseln',
+                        child: _PlayerBarIconButton(
+                          icon: Icons.devices_outlined,
+                          onTap: () => onOpenPlaybackDevices!(buttonContext),
+                          color: colors.textSecondary,
+                        ),
+                      ),
                     ),
                   _PlayerBarIconButton(
                     icon: playbackState.muted

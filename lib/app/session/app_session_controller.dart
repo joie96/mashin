@@ -62,7 +62,7 @@ class AppSessionController extends ChangeNotifier {
   final ThemePreference _defaultThemePreference;
   ThemePreference? _themePreference;
   AccentColorPreference _accentColor = const AccentColorPreference();
-  bool _shouldShowMultiDeviceButton = true;
+  List<String> _selectedRemotePlayerIds = const [];
   LogLevelPreference _logLevel = LogLevelPreference.info;
 
   UserData? get userDataController => _userDataController;
@@ -74,7 +74,7 @@ class AppSessionController extends ChangeNotifier {
   ThemePreference get themePreference =>
       _themePreference ?? _defaultThemePreference;
   AccentColorPreference get accentColor => _accentColor;
-  bool get shouldShowMultiDeviceButton => _shouldShowMultiDeviceButton;
+  List<String> get selectedRemotePlayerIds => _selectedRemotePlayerIds;
   LogLevelPreference get logLevel => _logLevel;
   PreferredProvider? get preferredProvider =>
       PreferredProviderController.instance.preferredProvider;
@@ -171,7 +171,7 @@ class AppSessionController extends ChangeNotifier {
         themePreference: themePreference,
         accentColor: _accentColor,
         logLevel: _logLevel,
-        shouldShowMultiDeviceButton: _shouldShowMultiDeviceButton,
+        selectedRemotePlayerIds: _selectedRemotePlayerIds,
       ),
     );
   }
@@ -181,7 +181,7 @@ class AppSessionController extends ChangeNotifier {
     _themePreference = settings.themePreference ?? _themePreference;
     _accentColor = settings.accentColor;
     _logLevel = settings.logLevel;
-    _shouldShowMultiDeviceButton = settings.shouldShowMultiDeviceButton;
+    _selectedRemotePlayerIds = List.unmodifiable(settings.selectedRemotePlayerIds);
     notifyListeners();
   }
 
@@ -191,7 +191,7 @@ class AppSessionController extends ChangeNotifier {
           themePreference: null,
           accentColor: accentColor,
           logLevel: _logLevel,
-          shouldShowMultiDeviceButton: _shouldShowMultiDeviceButton,
+          selectedRemotePlayerIds: _selectedRemotePlayerIds,
         ),
       );
 
@@ -228,7 +228,7 @@ class AppSessionController extends ChangeNotifier {
     _themePreference = settings.themePreference;
     _accentColor = settings.accentColor;
     _logLevel = settings.logLevel;
-    _shouldShowMultiDeviceButton = settings.shouldShowMultiDeviceButton;
+    _selectedRemotePlayerIds = settings.selectedRemotePlayerIds;
     PreferredProviderController.instance.initialize(
       preferredProvider: settings.preferredProvider,
       persist: coreBridge.setPreferredProvider,

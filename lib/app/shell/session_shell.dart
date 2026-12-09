@@ -287,24 +287,43 @@ abstract class SessionShellState<Shell extends SessionShell>
     }
   }
 
-  void onAudioOptionsVisibilityChanged(bool isOpen) {}
+  // Both flyouts participate in the shell's modal navigation lifecycle.
+  void onPlaybackOptionsVisibilityChanged(bool isOpen) {}
 
   ContextMenuPresenter get contextMenuPresenter;
 
-  Future<void> showAudioOptions(BuildContext anchorContext) async {
-    onAudioOptionsVisibilityChanged(true);
+  Future<void> showAudioOptions(BuildContext anchorContext) =>
+      _showPlaybackOptions(
+        anchorContext,
+        AudioOptionsMenu(
+          selectedAudioProfile: audioProfile,
+          onSelected: _setAudioProfile,
+        ),
+      );
+
+  Future<void> showPlaybackDevices(BuildContext anchorContext) =>
+      _showPlaybackOptions(
+        anchorContext,
+        PlaybackDevicePicker(
+          bridge: coreBridge,
+          selectedIds: widget.session.selectedRemotePlayerIds,
+        ),
+      );
+
+  Future<void> _showPlaybackOptions(
+    BuildContext anchorContext,
+    Widget options,
+  ) async {
+    onPlaybackOptionsVisibilityChanged(true);
     try {
       await contextMenuPresenter.showCustomContextMenu(
         context: context,
         anchorContext: anchorContext,
         width: 280,
-        child: AudioOptionsMenu(
-          selectedAudioProfile: audioProfile,
-          onSelected: _setAudioProfile,
-        ),
+        child: options,
       );
     } finally {
-      if (mounted) onAudioOptionsVisibilityChanged(false);
+      if (mounted) onPlaybackOptionsVisibilityChanged(false);
     }
   }
 
@@ -418,7 +437,50 @@ class QueueUiScope extends StatelessWidget {
   }
 }
 
-/// Desktop UI components
+// Desktop and mobile playback menus share the same surface and heading.
+class PlaybackOptionsMenu extends StatelessWidget {
+  const PlaybackOptionsMenu({
+    super.key,
+    required this.title,
+    required this.child,
+  });
+
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.mashinColors;
+    return Material(
+      color: colors.bgSecondary,
+      elevation: 12,
+      borderRadius: BorderRadius.circular(10),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+              child: Text(
+                title,
+                style: TextStyle(
+                  color: colors.textPrimary,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            Flexible(child: child),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class AudioOptionsMenu extends StatelessWidget {
   static const _profiles = [
     (value: 'opus_128k', title: 'Low (Opus 128 kbit/s)'),
@@ -442,48 +504,36 @@ class AudioOptionsMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     if (usesTvNavigation) return _buildTvOptions(context);
     final colors = context.mashinColors;
-
-    return Material(
-      color: colors.bgSecondary,
-      elevation: 12,
-      borderRadius: BorderRadius.circular(10),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: RadioGroup<String>(
-          groupValue: selectedAudioProfile,
-          onChanged: (String? value) {
-            if (value != null) {
-              onSelected(value);
-            }
-          },
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-                child: Text(
-                  'Klangqualität',
-                  style: TextStyle(
-                    color: colors.textPrimary,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                  ),
+    return PlaybackOptionsMenu(
+      title: 'Klangqualität',
+      child: RadioGroup<String>(
+        groupValue: selectedAudioProfile,
+        onChanged: (value) {
+          if (value != null) onSelected(value);
+        },
+        child: ListView(
+          padding: EdgeInsets.zero,
+          shrinkWrap: true,
+          children: [
+            for (final profile in _profiles)
+              RadioListTile<String>(
+                value: profile.value,
+                dense: true,
+                title: Text(
+                  profile.title,
+                  style: TextStyle(color: colors.textPrimary),
                 ),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 8),
               ),
-              for (final profile in _profiles)
-                _AudioProfileOption(value: profile.value, title: profile.title),
-            ],
-          ),
+          ],
         ),
       ),
     );
   }
 
   Widget _buildTvOptions(BuildContext context) {
-    final initialProfile = _profiles.any(
-          (profile) => profile.value == selectedAudioProfile,
-        )
+    final initialProfile =
+        _profiles.any((profile) => profile.value == selectedAudioProfile)
         ? selectedAudioProfile
         : _profiles.first.value;
     return Padding(
@@ -515,20 +565,224 @@ class AudioOptionsMenu extends StatelessWidget {
   }
 }
 
-class _AudioProfileOption extends StatelessWidget {
-  const _AudioProfileOption({required this.value, required this.title});
+class PlaybackDevicePicker extends StatefulWidget {
+  const PlaybackDevicePicker({
+    super.key,
+    required this.bridge,
+    required this.selectedIds,
+    this.onSaveRoster,
+  });
 
-  final String value;
-  final String title;
+  final MashinCoreBridgeApi bridge;
+  final List<String> selectedIds;
+  final ValueChanged<List<String>>? onSaveRoster;
 
   @override
-  Widget build(BuildContext context) {
-    final colors = context.mashinColors;
-    return RadioListTile<String>(
-      value: value,
-      dense: true,
-      title: Text(title, style: TextStyle(color: colors.textPrimary)),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-    );
+  State<PlaybackDevicePicker> createState() => _PlaybackDevicePickerState();
+}
+
+class _PlaybackDevicePickerState extends State<PlaybackDevicePicker> {
+  static const _localOutput = '';
+
+  late Future<PlaybackDevices> _devices;
+  late final Set<String> _selectedIds;
+  bool _isSwitching = false;
+  bool _hasSwitchError = false;
+
+  bool get _isEditingRoster => widget.onSaveRoster != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedIds = widget.selectedIds.toSet();
+    _devices = widget.bridge.getPlaybackDevices();
   }
+
+  // Switching targets changes the native projection, not the saved roster.
+  Future<void> _selectOutput(String? playerId) async {
+    if (_isSwitching) return;
+    setState(() {
+      _isSwitching = true;
+      _hasSwitchError = false;
+    });
+    try {
+      if (playerId == null) {
+        await widget.bridge.selectLocalOutput();
+      } else {
+        await widget.bridge.selectRemotePlayer(playerId);
+      }
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.of(context).pop();
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _isSwitching = false;
+          _hasSwitchError = true;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<PlaybackDevices>(
+    future: _devices,
+    builder: (context, snapshot) {
+      final devices = snapshot.data;
+      final availablePlayers = devices?.players ?? const <PlaybackDevice>[];
+      final knownIds = availablePlayers
+          .map((player) => player.playerId)
+          .toSet();
+      final players = [
+        ...availablePlayers.where(
+          (player) =>
+              _isEditingRoster || _selectedIds.contains(player.playerId),
+        ),
+        if (devices != null)
+          for (final playerId in _selectedIds.difference(knownIds))
+            PlaybackDevice(
+              playerId: playerId,
+              name: playerId,
+              isAvailable: false,
+            ),
+      ];
+      final colors = context.mashinColors;
+      final content = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_isSwitching ||
+              snapshot.connectionState == ConnectionState.waiting)
+            const LinearProgressIndicator(),
+          Flexible(
+            child: RadioGroup<String>(
+              groupValue: devices == null
+                  ? null
+                  : devices.activeRemotePlayerId ?? _localOutput,
+              onChanged: (output) {
+                if (output != null) {
+                  unawaited(
+                    _selectOutput(output == _localOutput ? null : output),
+                  );
+                }
+              },
+              child: ListView(
+                padding: EdgeInsets.zero,
+                shrinkWrap: true,
+                children: [
+                  if (!_isEditingRoster)
+                    _outputOption(
+                      colors,
+                      value: _localOutput,
+                      title: devices?.localName ?? 'Mashin',
+                      subtitle: 'Dieses Gerät',
+                      isEnabled: !_isSwitching,
+                    ),
+                  for (final player in players)
+                    if (_isEditingRoster)
+                      _rosterOption(
+                        colors,
+                        key: ValueKey(player.playerId),
+                        title: player.name,
+                        subtitle: player.isAvailable ? null : 'Offline',
+                        isSelected: _selectedIds.contains(player.playerId),
+                        onChanged: (isSelected) => setState(() {
+                          if (isSelected == true) {
+                            _selectedIds.add(player.playerId);
+                          } else {
+                            _selectedIds.remove(player.playerId);
+                          }
+                        }),
+                      )
+                    else
+                      _outputOption(
+                        colors,
+                        value: player.playerId,
+                        title: player.name,
+                        subtitle: player.isAvailable ? null : 'Offline',
+                        isEnabled: !_isSwitching && player.isAvailable,
+                      ),
+                  if (snapshot.hasError)
+                    ListTile(
+                      title: const Text('Geräte konnten nicht geladen werden.'),
+                      trailing: IconButton(
+                        tooltip: 'Erneut versuchen',
+                        onPressed: () => setState(() {
+                          _devices = widget.bridge.getPlaybackDevices();
+                        }),
+                        icon: const Icon(Icons.refresh),
+                      ),
+                    )
+                  else if (devices != null &&
+                      players.isEmpty &&
+                      _isEditingRoster)
+                    const ListTile(
+                      title: Text('Keine weiteren Geräte gefunden.'),
+                    ),
+                  if (_hasSwitchError)
+                    const ListTile(
+                      title: Text('Gerät konnte nicht gewechselt werden.'),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          if (_isEditingRoster)
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: TextButton(
+                onPressed: devices == null
+                    ? null
+                    : () {
+                        widget.onSaveRoster!(_selectedIds.toList());
+                      },
+                child: const Text('Speichern'),
+              ),
+            ),
+        ],
+      );
+      return _isEditingRoster
+          ? content
+          : PlaybackOptionsMenu(title: 'Wiedergabegerät', child: content);
+    },
+  );
+
+  Widget _outputOption(
+    MashinColors colors, {
+    required String value,
+    required String title,
+    required String? subtitle,
+    required bool isEnabled,
+  }) => RadioListTile<String>(
+    value: value,
+    enabled: isEnabled,
+    dense: true,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+    title: Text(
+      title,
+      style: isEnabled ? TextStyle(color: colors.textPrimary) : null,
+    ),
+    subtitle: subtitle == null ? null : Text(subtitle),
+  );
+
+  Widget _rosterOption(
+    MashinColors colors, {
+    Key? key,
+    required String title,
+    required String? subtitle,
+    required bool isSelected,
+    required ValueChanged<bool?>? onChanged,
+  }) => CheckboxListTile(
+    key: key,
+    controlAffinity: ListTileControlAffinity.leading,
+    dense: true,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+    title: Text(
+      title,
+      style: onChanged == null ? null : TextStyle(color: colors.textPrimary),
+    ),
+    subtitle: subtitle == null ? null : Text(subtitle),
+    value: isSelected,
+    onChanged: onChanged,
+  );
 }

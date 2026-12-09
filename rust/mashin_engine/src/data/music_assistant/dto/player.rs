@@ -68,3 +68,11 @@ pub(crate) struct MusicAssistantPlayer {
     #[serde(default, deserialize_with = "deserialize_nullable_vec")]
     pub(crate) output_protocols: Vec<MusicAssistantOutputProtocol>,
 }
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct MusicAssistantPlayerSummary {
+    pub(crate) player_id: PlayerId,
+    pub(crate) name: String,
+    pub(crate) available: bool,
+    pub(crate) enabled: Option<bool>,
+}

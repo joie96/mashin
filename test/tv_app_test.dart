@@ -470,7 +470,7 @@ class _TvSession extends ChangeNotifier implements AppSessionController {
   @override
   LogLevelPreference logLevel = LogLevelPreference.info;
   @override
-  bool get shouldShowMultiDeviceButton => true;
+  List<String> get selectedRemotePlayerIds => const ['living-room'];
   SessionSettingsUpdate? savedSettings;
 
   @override
@@ -1482,7 +1482,7 @@ void main() {
     expect(debugFocus.hasPrimaryFocus, isTrue);
     await _press(tester, LogicalKeyboardKey.select);
     expect(session.savedSettings?.logLevel, LogLevelPreference.debug);
-    expect(session.savedSettings?.shouldShowMultiDeviceButton, isTrue);
+    expect(session.savedSettings?.selectedRemotePlayerIds, ['living-room']);
     expect(session.savedSettings?.accentColor, session.accentColor);
     expect(session.savedSettings?.themePreference, isNull);
 

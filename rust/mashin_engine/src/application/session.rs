@@ -292,7 +292,7 @@ pub(crate) async fn authenticate(
         theme: None,
         accent_color: crate::domain::settings::AccentColorPreference::default(),
         log_level: LogLevelPreference::Info,
-        should_show_multi_device_button: true,
+        selected_remote_player_ids: Vec::new(),
         preferred_provider: None,
     })
 }
@@ -318,6 +318,7 @@ impl ApplicationState {
         let Some(mut session) = self.session_storage.load_session()? else {
             return Ok(false);
         };
+        session.selected_output = SelectedOutput::Local;
         crate::domain::settings::refresh_local_client_name(
             &mut session.local,
             (self.environment.client_name)(),

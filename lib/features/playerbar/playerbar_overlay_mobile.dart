@@ -42,7 +42,7 @@ class PlayerBarOverlayMobile extends StatefulWidget {
     required this.onOpenAudioOptions,
     this.onOpenArtist,
     this.onOpenAlbum,
-    this.shouldShowMultiDeviceButton = true,
+    this.onOpenPlaybackDevices,
   });
 
   final MashinCoreBridgeEvents coreEvents;
@@ -56,7 +56,7 @@ class PlayerBarOverlayMobile extends StatefulWidget {
   final Queue playbackQueue;
   final double maxSeconds;
   final bool dontStopTheMusicEnabled;
-  final bool shouldShowMultiDeviceButton;
+  final ValueChanged<BuildContext>? onOpenPlaybackDevices;
   final UserData? userDataController;
   final VoidCallback onClose;
   final VoidCallback onAnimationEnd;
@@ -587,11 +587,16 @@ class _PlayerBarOverlayMobileState extends State<PlayerBarOverlayMobile> {
                                         ? colors.accent
                                         : colors.textSecondary,
                                   ),
-                                  if (widget.shouldShowMultiDeviceButton)
-                                    _MobileOverlayIconButton(
-                                      icon: Icons.devices_outlined,
-                                      onTap: () {},
-                                      color: colors.textSecondary,
+                                  if (widget.onOpenPlaybackDevices != null)
+                                    Builder(
+                                      builder: (buttonContext) => Tooltip(
+                                        message: 'Wiedergabegerät wechseln',
+                                        child: _MobileOverlayIconButton(
+                                          icon: Icons.devices_outlined,
+                                          onTap: () => widget.onOpenPlaybackDevices!(buttonContext),
+                                          color: colors.textSecondary,
+                                        ),
+                                      ),
                                     ),
                                   Builder(
                                     builder: (BuildContext menuContext) =>

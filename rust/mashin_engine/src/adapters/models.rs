@@ -155,6 +155,18 @@ mod tests {
     }
 
     #[test]
+    fn playback_device_query_uses_the_shared_native_request_envelope() {
+        let request: NativeOperationRequest = serde_json::from_value(
+            serde_json::json!({"requestId": 42, "kind": "getPlaybackDevices"}),
+        )
+        .unwrap();
+        assert!(matches!(
+            request.operation,
+            NativeOperation::Query(ApplicationQuery::GetPlaybackDevices {})
+        ));
+    }
+
+    #[test]
     fn cache_maintenance_commands_and_completion_events_keep_separate_areas() {
         for (kind, area) in [
             ("clearDatabaseCache", "database"),

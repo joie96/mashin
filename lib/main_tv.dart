@@ -185,7 +185,7 @@ class _MashinTvAppState extends State<MashinTvApp> {
               themePreference: null,
               accentColor: session.accentColor,
               logLevel: logLevel,
-              shouldShowMultiDeviceButton: session.shouldShowMultiDeviceButton,
+              selectedRemotePlayerIds: session.selectedRemotePlayerIds,
             ),
           ),
           serverUrl: session.baseUrl,

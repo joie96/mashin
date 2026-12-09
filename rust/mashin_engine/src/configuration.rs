@@ -1,6 +1,6 @@
 //! Owns the non-secret configuration file; credentials remain in platform secure storage.
 
-use crate::domain::identifiers::UserId;
+use crate::domain::identifiers::{PlayerId, UserId};
 use crate::domain::session::{AccessToken, MusicAssistantServerUrl};
 use crate::domain::settings::{
     LocalOutputConfig, LogLevelPreference, PreferredProvider, SelectedOutput, SessionConfig,
@@ -26,7 +26,8 @@ pub(crate) struct SessionPreferences {
     #[serde(default)]
     pub(crate) accent_color: crate::domain::settings::AccentColorPreference,
     pub(crate) log_level: LogLevelPreference,
-    pub(crate) should_show_multi_device_button: bool,
+    #[serde(default)]
+    pub(crate) selected_remote_player_ids: Vec<PlayerId>,
     pub(crate) preferred_provider: Option<PreferredProvider>,
 }
 
@@ -44,7 +45,7 @@ impl SessionPreferences {
             theme: self.theme,
             accent_color: self.accent_color,
             log_level: self.log_level,
-            should_show_multi_device_button: self.should_show_multi_device_button,
+            selected_remote_player_ids: self.selected_remote_player_ids,
             preferred_provider: self.preferred_provider,
         }
     }
@@ -62,7 +63,7 @@ impl From<&SessionConfig> for SessionPreferences {
             theme: session.theme,
             accent_color: session.accent_color,
             log_level: session.log_level,
-            should_show_multi_device_button: session.should_show_multi_device_button,
+            selected_remote_player_ids: session.selected_remote_player_ids.clone(),
             preferred_provider: session.preferred_provider.clone(),
         }
     }
@@ -194,7 +195,19 @@ impl ConfigurationFile {
             }
             Err(error) => return Err(format!("read configuration failed: {error}")),
         };
-        let document: ConfigurationDocument = serde_json::from_slice(&contents)
+        let mut json: serde_json::Value = serde_json::from_slice(&contents)
+            .map_err(|error| format!("decode app configuration: {error}"))?;
+        if let Some(session) = json
+            .get_mut("session")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            if session.remove("shouldShowMultiDeviceButton").is_some()
+                && !session.contains_key("selectedRemotePlayerIds")
+            {
+                session.insert("selectedOutput".into(), serde_json::json!("local"));
+            }
+        }
+        let document: ConfigurationDocument = serde_json::from_value(json)
             .map_err(|_| "configuration is invalid; the file was preserved".to_string())?;
         if document.format_version != CONFIGURATION_VERSION {
             return Err("unsupported configuration version; the file was preserved".into());
@@ -272,11 +285,12 @@ pub(crate) mod tests {
                 serde_json::from_value(serde_json::json!({
                     "theme": wire_value,
                     "logLevel": "info",
-                    "shouldShowMultiDeviceButton": false,
+                    "selectedRemotePlayerIds": ["living-room"],
                 }))
                 .unwrap();
             assert_eq!(update.theme, Some(theme));
             session.theme = update.theme;
+            session.selected_remote_player_ids = update.selected_remote_player_ids;
             let preferences = SessionPreferences::from(&session);
             ConfigurationFile::with_path(path.clone())
                 .save(&preferences)
@@ -325,7 +339,7 @@ pub(crate) mod tests {
         assert_eq!(restored.accent_color, AccentColorPreference::default());
         assert_eq!(restored.theme, session.theme);
         let update = serde_json::json!({
-            "theme": "system", "logLevel": "info", "shouldShowMultiDeviceButton": true,
+            "theme": "system", "logLevel": "info", "selectedRemotePlayerIds": [],
             "accentColor": {"mode": "manual", "manualColor": 0xFF00796Bu32}
         });
         let parsed: crate::domain::settings::SessionSettingsUpdate =
@@ -337,6 +351,28 @@ pub(crate) mod tests {
             serde_json::from_value::<crate::domain::settings::SessionSettingsUpdate>(invalid)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn legacy_device_switch_migrates_to_local_output_with_an_empty_roster() {
+        let directory = TestDirectory::new();
+        let path = directory.0.join("configuration.json");
+        let mut session = session_config();
+        session.selected_output = SelectedOutput::Remote(
+            crate::domain::settings::RemoteOutputConfig { player_id: PlayerId("old-player".into()) },
+        );
+        let mut legacy = serde_json::to_value(SessionPreferences::from(&session)).unwrap();
+        legacy.as_object_mut().unwrap().remove("selectedRemotePlayerIds");
+        legacy["shouldShowMultiDeviceButton"] = serde_json::json!(true);
+        fs::create_dir_all(&directory.0).unwrap();
+        fs::write(&path, serde_json::to_vec(&serde_json::json!({
+            "formatVersion": CONFIGURATION_VERSION,
+            "session": legacy,
+        })).unwrap()).unwrap();
+        let restored = ConfigurationFile::with_path(path).load().unwrap().unwrap();
+        assert!(restored.selected_remote_player_ids.is_empty());
+        assert_eq!(restored.selected_output, SelectedOutput::Local);
+        assert_eq!(restored.theme, session.theme);
     }
 
     pub(crate) struct TestDirectory(pub(crate) PathBuf);
@@ -365,7 +401,7 @@ pub(crate) mod tests {
             theme: Some(ThemePreference::Light),
             accent_color: crate::domain::settings::AccentColorPreference::default(),
             log_level: LogLevelPreference::Warn,
-            should_show_multi_device_button: false,
+            selected_remote_player_ids: Vec::new(),
             preferred_provider: None,
         }
     }

@@ -82,6 +82,10 @@ impl LocalPlayback {
         self.session.clone()
     }
 
+    pub(crate) fn registered_player_id(&self) -> Option<String> {
+        self.session.as_ref()?.receiver.snapshot().player_id
+    }
+
     // Local controls are accepted by the same native owner as provider commands.
 }
 

@@ -36,7 +36,7 @@ class PlayerBarOverlay extends StatelessWidget {
     required this.onOpenAudioOptions,
     this.onOpenArtist,
     this.onOpenAlbum,
-    this.shouldShowMultiDeviceButton = true,
+    this.onOpenPlaybackDevices,
   });
 
   final MashinCoreBridgeEvents coreEvents;
@@ -50,7 +50,7 @@ class PlayerBarOverlay extends StatelessWidget {
   final Queue playbackQueue;
   final double maxSeconds;
   final bool dontStopTheMusicEnabled;
-  final bool shouldShowMultiDeviceButton;
+  final ValueChanged<BuildContext>? onOpenPlaybackDevices;
   final UserData? userDataController;
   final VoidCallback onClose;
   final VoidCallback onAnimationEnd;
@@ -84,7 +84,7 @@ class PlayerBarOverlay extends StatelessWidget {
       playbackQueue: playbackQueue,
       maxSeconds: maxSeconds,
       dontStopTheMusicEnabled: dontStopTheMusicEnabled,
-      shouldShowMultiDeviceButton: shouldShowMultiDeviceButton,
+      onOpenPlaybackDevices: onOpenPlaybackDevices,
       userDataController: userDataController,
       onClose: onClose,
       onAnimationEnd: onAnimationEnd,

@@ -53,7 +53,7 @@ class _DesktopShellSession extends Fake implements AppSessionController {
   @override
   ThemePreference get themePreference => ThemePreference.light;
   @override
-  bool get shouldShowMultiDeviceButton => true;
+  List<String> get selectedRemotePlayerIds => const [];
   @override
   void addListener(VoidCallback listener) {}
   @override

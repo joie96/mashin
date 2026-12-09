@@ -3,6 +3,8 @@
 use crate::application::errors::ApplicationError;
 use crate::application::session::SessionTasks;
 use crate::application::Application;
+use crate::data::music_assistant::dto::player::MusicAssistantPlayerSummary;
+use crate::domain::identifiers::PlayerId;
 use crate::domain::media::{
     Album, Artist, MediaItem, MediaItemImage, MediaType, MusicAssistantSearchResults, Playlist,
     Track,
@@ -252,6 +254,53 @@ impl Application {
             .map_err(|_| ApplicationError::internal("core coordinator lock poisoned"))?;
         Ok(coordinator.playback.player_state())
     }
+
+    pub(crate) async fn read_playback_devices(
+        &self,
+        generation: u64,
+    ) -> Result<PlaybackDevices, ApplicationError> {
+        let connection = {
+            let coordinator = self.coordinator.lock().map_err(|_| {
+                ApplicationError::internal("core coordinator lock poisoned")
+            })?;
+            coordinator
+                .connection
+                .clone()
+                .filter(|_| coordinator.session_generation == generation)
+                .ok_or_else(|| ApplicationError::command_failed("a restored session is required"))?
+        };
+        let mut players = connection
+            .client
+            .list_players()
+            .await
+            .map_err(ApplicationError::command_failed)?;
+        let coordinator = self.coordinator.lock().map_err(|_| {
+            ApplicationError::internal("core coordinator lock poisoned")
+        })?;
+        let session = coordinator
+            .session_configuration
+            .as_ref()
+            .filter(|_| coordinator.session_generation == generation)
+            .ok_or_else(|| {
+                ApplicationError::command_failed("session changed while listing players")
+            })?;
+        let registered_player_id = coordinator.playback.local_player_id();
+        players.retain(|player| {
+            player.player_id.as_str() != session.local.device_id
+                && Some(player.player_id.as_str()) != registered_player_id.as_deref()
+        });
+        let active_remote_player_id = match &session.selected_output {
+            crate::domain::settings::SelectedOutput::Local => None,
+            crate::domain::settings::SelectedOutput::Remote(remote) => {
+                Some(remote.player_id.clone())
+            }
+        };
+        Ok(PlaybackDevices {
+            local_name: session.local.client_name.clone(),
+            active_remote_player_id,
+            players,
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -263,6 +312,7 @@ impl Application {
 )]
 pub(crate) enum ApplicationQuery {
     GetSessionSettings {},
+    GetPlaybackDevices {},
     GetCacheUsage {},
     GetUpdateChannel {
         default_channel: UpdateChannel,
@@ -382,6 +432,7 @@ pub(crate) enum QueryResult {
     Unit,
     CacheUsage(super::repositories::CacheUsage),
     SessionSettings(crate::domain::settings::SessionSettings),
+    PlaybackDevices(PlaybackDevices),
     UpdateChannel(UpdateChannel),
     Queue(crate::playback::models::Queue),
     PlayerState(crate::playback::models::PlayerState),
@@ -400,6 +451,14 @@ pub(crate) enum QueryResult {
     Playlist(Playlist),
     Albums(Vec<Album>),
     Artists(Vec<Artist>),
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PlaybackDevices {
+    local_name: String,
+    active_remote_player_id: Option<PlayerId>,
+    players: Vec<MusicAssistantPlayerSummary>,
 }
 
 #[derive(Debug, Clone, Serialize)]

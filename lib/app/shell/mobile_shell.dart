@@ -41,13 +41,13 @@ class _MobileShellState extends SessionShellState<MobileShell> {
 
   static const double _mobileSelectionOverlayBottomInset = 84;
   bool _isMobilePlayerOverlayOpen = false;
-  bool _isAudioOptionsOpen = false;
+  bool _isPlaybackOptionsOpen = false;
   double _mobilePlayerOverlayOpenProgress = 0;
   double _mobileQueueOverlayOpenProgress = 0;
 
   @override
-  void onAudioOptionsVisibilityChanged(bool isOpen) =>
-      setState(() => _isAudioOptionsOpen = isOpen);
+    void onPlaybackOptionsVisibilityChanged(bool isOpen) =>
+      setState(() => _isPlaybackOptionsOpen = isOpen);
 
   /// Shell layout
   @override
@@ -59,7 +59,7 @@ class _MobileShellState extends SessionShellState<MobileShell> {
             _mobileQueueOverlayOpenProgress > 0 ||
             _isMobilePlayerOverlayOpen ||
             _mobilePlayerOverlayOpenProgress > 0 ||
-            _isAudioOptionsOpen ||
+            _isPlaybackOptionsOpen ||
             selectionSessionController.isVisible;
         return _MobileBackState(
           hasOverlayBackAction: hasMobileOverlayBackAction,
@@ -138,8 +138,9 @@ class _MobileShellState extends SessionShellState<MobileShell> {
             mediaSessionChanges: coreEvents,
             builder: (BuildContext context, Widget? child) => PlayerBarOverlay(
               coreEvents: coreEvents,
-              shouldShowMultiDeviceButton:
-                  widget.session.shouldShowMultiDeviceButton,
+                onOpenPlaybackDevices: widget.session.selectedRemotePlayerIds.isEmpty
+                  ? null
+                  : showPlaybackDevices,
               isOpen: hasEntered && _isMobilePlayerOverlayOpen,
               openProgress: hasEntered ? _mobilePlayerOverlayOpenProgress : 0,
               trackTitle: currentTrackTitle,
@@ -378,7 +379,7 @@ class _MobileShellState extends SessionShellState<MobileShell> {
   }
 
   void _handleMobileBack() {
-    if (_isAudioOptionsOpen) {
+    if (_isPlaybackOptionsOpen) {
       Navigator.of(context, rootNavigator: true).maybePop();
       return;
     }

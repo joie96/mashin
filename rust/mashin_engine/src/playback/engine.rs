@@ -466,6 +466,13 @@ impl PlaybackEngine {
         state
     }
 
+    pub(crate) fn local_player_id(&self) -> Option<String> {
+        self.local
+            .lock()
+            .expect("local playback lock poisoned")
+            .registered_player_id()
+    }
+
     pub(crate) fn checkpoint(&self) -> PlaybackSessionCheckpoint {
         PlaybackSessionCheckpoint {
             target: self.target.clone(),
@@ -659,7 +666,7 @@ mod tests {
             theme: Some(ThemePreference::Dark),
             accent_color: crate::domain::settings::AccentColorPreference::default(),
             log_level: LogLevelPreference::Info,
-            should_show_multi_device_button: true,
+            selected_remote_player_ids: Vec::new(),
             preferred_provider: None,
         };
         let connection = Arc::new(

@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/session/app_session_controller.dart';
+import '../../app/shell/session_shell.dart' show PlaybackDevicePicker;
 import '../core/core_bridge.dart';
 import '../core/core_models.dart';
 import 'accent_color_settings.dart';
@@ -16,11 +19,90 @@ typedef SettingsPresentation = ({
   LogLevelPreference logLevel,
   ValueChanged<ThemePreference> onThemeChanged,
   ValueChanged<LogLevelPreference> onLogLevelChanged,
-  bool shouldShowMultiDeviceButton,
-  ValueChanged<bool> onMultiDeviceButtonVisibilityChanged,
+  Widget Function(InputDecoration decoration) buildPlaybackDevicesField,
 });
 
 typedef SettingsPresentationBuilder = Widget Function(SettingsPresentation);
+
+// Keep the dropdown open while multiple devices are being selected.
+class _PlaybackDevicesField extends StatefulWidget {
+  const _PlaybackDevicesField({
+    required this.decoration,
+    required this.bridge,
+    required this.selectedIds,
+    required this.onSave,
+  });
+
+  final InputDecoration decoration;
+  final MashinCoreBridgeApi bridge;
+  final List<String> selectedIds;
+  final ValueChanged<List<String>> onSave;
+
+  @override
+  State<_PlaybackDevicesField> createState() => _PlaybackDevicesFieldState();
+}
+
+class _PlaybackDevicesFieldState extends State<_PlaybackDevicesField> {
+  final _menu = MenuController();
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => MenuAnchor(
+      controller: _menu,
+      useRootOverlay: true,
+      crossAxisUnconstrained: false,
+      style: MenuStyle(
+        alignment: AlignmentDirectional.bottomStart,
+        backgroundColor: WidgetStatePropertyAll(Theme.of(context).canvasColor),
+        elevation: const WidgetStatePropertyAll(8),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(vertical: 8),
+        ),
+        shape: const WidgetStatePropertyAll(
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(2)),
+          ),
+        ),
+      ),
+      menuChildren: [
+        SizedBox(
+          width: constraints.maxWidth,
+          height: math.min(360, MediaQuery.sizeOf(context).height * .55),
+          child: PrimaryScrollController.none(
+            child: PlaybackDevicePicker(
+              bridge: widget.bridge,
+              selectedIds: widget.selectedIds,
+              onSaveRoster: (roster) {
+                _menu.close();
+                widget.onSave(roster);
+              },
+            ),
+          ),
+        ),
+      ],
+      builder: (context, controller, _) => Semantics(
+        expanded: controller.isOpen,
+        child: InkWell(
+          key: const Key('settings-playback-devices'),
+          onTap: () =>
+              controller.isOpen ? controller.close() : controller.open(),
+          child: InputDecorator(
+            decoration: widget.decoration,
+            isFocused: controller.isOpen,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text('${widget.selectedIds.length} ausgewählt'),
+                ),
+                Icon(Icons.arrow_drop_down, color: Theme.of(context).hintColor),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
@@ -41,7 +123,7 @@ class SettingsScreen extends StatelessWidget {
       themePreference: session.themePreference,
       accentColor: session.accentColor,
       logLevel: session.logLevel,
-      shouldShowMultiDeviceButton: session.shouldShowMultiDeviceButton,
+      selectedRemotePlayerIds: session.selectedRemotePlayerIds,
     ),
     onSave: session.saveSessionSettings,
     onLogout: session.logout,
@@ -110,8 +192,10 @@ class _SettingsEditorState extends State<SettingsEditor> {
     if (update.themePreference == _settings.themePreference &&
         update.accentColor == _settings.accentColor &&
         update.logLevel == _settings.logLevel &&
-        update.shouldShowMultiDeviceButton ==
-            _settings.shouldShowMultiDeviceButton) {
+        listEquals(
+          update.selectedRemotePlayerIds,
+          _settings.selectedRemotePlayerIds,
+        )) {
       return;
     }
     _settings = update;
@@ -140,11 +224,14 @@ class _SettingsEditorState extends State<SettingsEditor> {
     setState(() => _saveSettings(_settings.copyWith(logLevel: value)));
   }
 
-  void _saveMultiDeviceButtonVisibility(bool value) {
-    setState(
-      () =>
-          _saveSettings(_settings.copyWith(shouldShowMultiDeviceButton: value)),
-    );
+  void _savePlaybackDevices(List<String> selectedIds) {
+    if (mounted) {
+      setState(
+        () => _saveSettings(
+          _settings.copyWith(selectedRemotePlayerIds: selectedIds),
+        ),
+      );
+    }
   }
 
   Future<void> _logout() async {
@@ -222,8 +309,12 @@ class _SettingsEditorState extends State<SettingsEditor> {
       logLevel: _settings.logLevel,
       onThemeChanged: _saveTheme,
       onLogLevelChanged: _saveLogLevel,
-      shouldShowMultiDeviceButton: _settings.shouldShowMultiDeviceButton,
-      onMultiDeviceButtonVisibilityChanged: _saveMultiDeviceButtonVisibility,
+      buildPlaybackDevicesField: (decoration) => _PlaybackDevicesField(
+        decoration: decoration,
+        bridge: widget.coreBridge,
+        selectedIds: _settings.selectedRemotePlayerIds,
+        onSave: _savePlaybackDevices,
+      ),
     ));
   }
 

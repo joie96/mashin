@@ -3037,11 +3037,51 @@ class AccentColorPreference {
   int get hashCode => Object.hash(mode, manualColor);
 }
 
+class PlaybackDevice {
+  const PlaybackDevice({
+    required this.playerId,
+    required this.name,
+    required this.isAvailable,
+  });
+
+  final String playerId;
+  final String name;
+  final bool isAvailable;
+
+  factory PlaybackDevice.fromJson(Map<String, dynamic> json) => PlaybackDevice(
+    playerId: json['player_id'] as String,
+    name: json['name'] as String,
+    isAvailable: (json['available'] as bool) && json['enabled'] != false,
+  );
+}
+
+class PlaybackDevices {
+  const PlaybackDevices({
+    required this.localName,
+    required this.activeRemotePlayerId,
+    required this.players,
+  });
+
+  final String localName;
+  final String? activeRemotePlayerId;
+  final List<PlaybackDevice> players;
+
+  factory PlaybackDevices.fromJson(Map<String, dynamic> json) => PlaybackDevices(
+    localName: json['localName'] as String,
+    activeRemotePlayerId: json['activeRemotePlayerId'] as String?,
+    players: List<PlaybackDevice>.unmodifiable(
+      (json['players'] as List).cast<Map<String, dynamic>>().map(
+        PlaybackDevice.fromJson,
+      ),
+    ),
+  );
+}
+
 class SessionSettingsUpdate {
   const SessionSettingsUpdate({
     required this.themePreference,
     required this.logLevel,
-    this.shouldShowMultiDeviceButton = true,
+    this.selectedRemotePlayerIds = const [],
     this.accentColor = const AccentColorPreference(),
   });
 
@@ -3049,18 +3089,18 @@ class SessionSettingsUpdate {
   final LogLevelPreference logLevel;
   final AccentColorPreference accentColor;
 
-  final bool shouldShowMultiDeviceButton;
+  final List<String> selectedRemotePlayerIds;
 
   SessionSettingsUpdate copyWith({
     ThemePreference? themePreference,
     LogLevelPreference? logLevel,
-    bool? shouldShowMultiDeviceButton,
+    List<String>? selectedRemotePlayerIds,
     AccentColorPreference? accentColor,
   }) => SessionSettingsUpdate(
     themePreference: themePreference ?? this.themePreference,
     logLevel: logLevel ?? this.logLevel,
-    shouldShowMultiDeviceButton:
-        shouldShowMultiDeviceButton ?? this.shouldShowMultiDeviceButton,
+    selectedRemotePlayerIds:
+      selectedRemotePlayerIds ?? this.selectedRemotePlayerIds,
     accentColor: accentColor ?? this.accentColor,
   );
 
@@ -3068,7 +3108,7 @@ class SessionSettingsUpdate {
     'theme': themePreference?.name,
     'accentColor': accentColor.toJson(),
     'logLevel': logLevel.name,
-    'shouldShowMultiDeviceButton': shouldShowMultiDeviceButton,
+    'selectedRemotePlayerIds': selectedRemotePlayerIds,
   };
 }
 
@@ -3079,7 +3119,7 @@ class SessionSettings {
     required this.audioProfile,
     required this.themePreference,
     required this.logLevel,
-    this.shouldShowMultiDeviceButton = true,
+    this.selectedRemotePlayerIds = const [],
     this.preferredProvider,
     this.accentColor = const AccentColorPreference(),
   });
@@ -3091,7 +3131,7 @@ class SessionSettings {
   final LogLevelPreference logLevel;
   final PreferredProvider? preferredProvider;
   final AccentColorPreference accentColor;
-  final bool shouldShowMultiDeviceButton;
+  final List<String> selectedRemotePlayerIds;
 
   factory SessionSettings.fromJson(Map<String, dynamic> json) {
     return SessionSettings(
@@ -3110,8 +3150,9 @@ class SessionSettings {
           : AccentColorPreference.fromJson(
               json['accentColor'] as Map<String, dynamic>,
             ),
-      shouldShowMultiDeviceButton:
-          json['shouldShowMultiDeviceButton'] as bool? ?? true,
+      selectedRemotePlayerIds: List<String>.unmodifiable(
+        json['selectedRemotePlayerIds'] as List? ?? const [],
+      ),
       preferredProvider: switch (json['preferredProvider']) {
         final Map<String, dynamic> preferred => PreferredProvider.fromJson(
           preferred,

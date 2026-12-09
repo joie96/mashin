@@ -538,6 +538,7 @@ abstract class MashinCoreBridgeApi {
   Future<String?> getProviderIconData(String provider);
   Future<MediaItemImage?> getMediaArtwork(MediaItem item);
   Future<CacheUsage> getCacheUsage();
+  Future<PlaybackDevices> getPlaybackDevices();
   Future<void> clearDatabaseCache();
   Future<void> clearImageCache();
   Future<ImageReadSnapshot> readImage(
@@ -850,6 +851,14 @@ class MashinCoreBridge implements MashinCoreBridgeApi {
     const <String, Object?>{},
     (decoded) => CacheUsage.fromJson(decoded as Map<String, dynamic>),
   );
+
+  @override
+  Future<PlaybackDevices> getPlaybackDevices() =>
+      _startMusicAssistantQuery<PlaybackDevices>(
+        'getPlaybackDevices',
+        const <String, Object?>{},
+        (decoded) => PlaybackDevices.fromJson(decoded as Map<String, dynamic>),
+      );
 
   @override
   Future<void> clearDatabaseCache() =>

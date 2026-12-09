@@ -2545,13 +2545,13 @@ void main() {
       const SessionSettingsUpdate(
         themePreference: ThemePreference.dark,
         logLevel: LogLevelPreference.info,
-        shouldShowMultiDeviceButton: false,
+        selectedRemotePlayerIds: ['living-room'],
       ).toJson(),
       {
         'theme': 'dark',
         'accentColor': {'mode': 'auto', 'manualColor': 0xFFFF5A6F},
         'logLevel': 'info',
-        'shouldShowMultiDeviceButton': false,
+        'selectedRemotePlayerIds': ['living-room'],
       },
     );
   });

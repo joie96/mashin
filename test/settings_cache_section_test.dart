@@ -3,12 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mashin/app/session/app_session_controller.dart';
+import 'package:mashin/app/shell/session_shell.dart';
 import 'package:mashin/app/theme/app_theme.dart';
 import 'package:mashin/features/core/core_bridge.dart';
 import 'package:mashin/features/core/core_models.dart';
 import 'package:mashin/features/settings/settings_screen.dart';
 import 'package:mashin/features/settings/settings_screen_desktop.dart';
 import 'package:mashin/features/settings/settings_screen_mobile.dart';
+import 'package:mashin/features/shared/context_menu/context_menu_desktop.dart';
+import 'package:mashin/features/shared/context_menu/context_menu_mobile.dart';
 
 class _StartupBridge extends Fake implements MashinCoreBridge {
   final settings = Completer<SessionSettings>();
@@ -59,6 +62,41 @@ class _CacheBridge extends Fake implements MashinCoreBridgeApi {
   bool shouldFailRead = false;
   bool shouldFailClear = false;
   Completer<void>? pendingClear;
+
+  String? activeRemotePlayerId;
+  final selectedOutputs = <String?>[];
+  List<PlaybackDevice> extraPlayers = const [];
+
+  @override
+  Future<PlaybackDevices> getPlaybackDevices() async => PlaybackDevices(
+    localName: 'Mashin Test',
+    activeRemotePlayerId: activeRemotePlayerId,
+    players: [
+      const PlaybackDevice(
+        playerId: 'living-room',
+        name: 'Wohnzimmer',
+        isAvailable: true,
+      ),
+      const PlaybackDevice(
+        playerId: 'kitchen',
+        name: 'Küche',
+        isAvailable: false,
+      ),
+      ...extraPlayers,
+    ],
+  );
+
+  @override
+  Future<void> selectRemotePlayer(String playerId) async {
+    selectedOutputs.add(playerId);
+    activeRemotePlayerId = playerId;
+  }
+
+  @override
+  Future<void> selectLocalOutput() async {
+    selectedOutputs.add(null);
+    activeRemotePlayerId = null;
+  }
 
   @override
   Future<CacheUsage> getCacheUsage() async {
@@ -114,6 +152,227 @@ Future<void> _scrollTo(WidgetTester tester, Finder finder) =>
     );
 
 void main() {
+  test(
+    'playback device snapshots mark disabled remote players unavailable',
+    () {
+      final devices = PlaybackDevices.fromJson({
+        'localName': 'Mashin Test',
+        'activeRemotePlayerId': 'living-room',
+        'players': [
+          {'player_id': 'living-room', 'name': 'Wohnzimmer', 'available': true},
+          {
+            'player_id': 'kitchen',
+            'name': 'Küche',
+            'available': true,
+            'enabled': false,
+          },
+        ],
+      });
+      expect(devices.activeRemotePlayerId, 'living-room');
+      expect(devices.players.map((player) => player.isAvailable), [
+        true,
+        false,
+      ]);
+    },
+  );
+
+  test('legacy settings snapshots default to an empty remote roster', () {
+    expect(
+      SessionSettings.fromJson({
+        'shouldShowMultiDeviceButton': true,
+      }).selectedRemotePlayerIds,
+      isEmpty,
+    );
+    expect(
+      SessionSettings.fromJson({
+        'selectedRemotePlayerIds': ['living-room'],
+      }).selectedRemotePlayerIds,
+      ['living-room'],
+    );
+  });
+
+  for (final isMobile in [false, true]) {
+    testWidgets('settings save a remote roster (mobile: $isMobile)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(isMobile ? 390 : 1200, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final bridge = _CacheBridge()
+        ..extraPlayers = List.generate(
+          24,
+          (index) => PlaybackDevice(
+            playerId: 'player-$index',
+            name: 'Player $index',
+            isAvailable: true,
+          ),
+        );
+      final saved = <SessionSettingsUpdate>[];
+      await tester.pumpWidget(
+        _app(
+          SettingsEditor(
+            buildPresentation: isMobile
+                ? SettingsScreenMobile.fromPresentation
+                : SettingsScreenDesktop.fromPresentation,
+            coreBridge: bridge,
+            musicAssistantUrl: 'https://music.example',
+            settings: const SessionSettingsUpdate(
+              themePreference: null,
+              logLevel: LogLevelPreference.info,
+            ),
+            onSave: (update) async => saved.add(update),
+            onLogout: () async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final deviceControl = find.byKey(const Key('settings-playback-devices'));
+      await _scrollTo(tester, deviceControl);
+      await tester.tap(deviceControl);
+      await tester.pumpAndSettle();
+      expect(find.byType(MenuAnchor), findsOneWidget);
+      expect(find.byType(Dialog), findsNothing);
+      final field = tester.widget<InputDecorator>(
+        find.descendant(
+          of: deviceControl,
+          matching: find.byType(InputDecorator),
+        ),
+      );
+      expect(field.decoration.filled, isMobile ? isNot(true) : isTrue);
+      final livingRoom = find.widgetWithText(CheckboxListTile, 'Wohnzimmer');
+      final kitchen = find.widgetWithText(CheckboxListTile, 'Küche');
+      expect(tester.widget<CheckboxListTile>(livingRoom).value, isFalse);
+      expect(tester.widget<CheckboxListTile>(kitchen).value, isFalse);
+      await tester.tap(livingRoom);
+      await tester.pumpAndSettle();
+      final lastPlayer = find.widgetWithText(CheckboxListTile, 'Player 23');
+      await tester.scrollUntilVisible(
+        lastPlayer,
+        180,
+        scrollable: find.descendant(
+          of: find.byType(PlaybackDevicePicker),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(lastPlayer);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(saved.single.selectedRemotePlayerIds, [
+        'living-room',
+        'player-23',
+      ]);
+      expect(find.byType(PlaybackDevicePicker), findsNothing);
+      expect(find.text('2 ausgewählt'), findsOneWidget);
+      expect(bridge.selectedOutputs, isEmpty);
+    });
+  }
+
+  testWidgets('playback picker filters its roster and switches both ways', (
+    tester,
+  ) async {
+    final bridge = _CacheBridge();
+    await tester.pumpWidget(
+      _app(
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () =>
+                const DesktopContextMenuPresenter().showCustomContextMenu(
+                  context: context,
+                  anchorContext: context,
+                  width: 280,
+                  child: PlaybackDevicePicker(
+                    bridge: bridge,
+                    selectedIds: const ['living-room'],
+                  ),
+                ),
+            child: const Text('Geräte'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Geräte'));
+    await tester.pumpAndSettle();
+    final local = find.widgetWithText(RadioListTile<String>, 'Mashin Test');
+    final livingRoom = find.widgetWithText(RadioListTile<String>, 'Wohnzimmer');
+    expect(find.byType(CheckboxListTile), findsNothing);
+    String? activeOutput() => tester
+        .widget<RadioGroup<String>>(find.byType(RadioGroup<String>))
+        .groupValue;
+    expect(activeOutput(), tester.widget<RadioListTile<String>>(local).value);
+    expect(find.text('Küche'), findsNothing);
+    await tester.tap(livingRoom);
+    await tester.pumpAndSettle();
+    expect(bridge.selectedOutputs, ['living-room']);
+    await tester.tap(find.text('Geräte'));
+    await tester.pumpAndSettle();
+    expect(activeOutput(), 'living-room');
+    await tester.tap(local);
+    await tester.pumpAndSettle();
+    expect(bridge.selectedOutputs, ['living-room', null]);
+  });
+
+  testWidgets('codec and device options use the same compact menu', (
+    tester,
+  ) async {
+    final bridge = _CacheBridge();
+    String? selectedProfile;
+    await tester.pumpWidget(
+      _app(
+        Builder(
+          builder: (context) => Column(
+            children: [
+              TextButton(
+                onPressed: () =>
+                    const MobileContextMenuPresenter().showCustomContextMenu(
+                      context: context,
+                      anchorContext: context,
+                      width: 280,
+                      child: AudioOptionsMenu(
+                        selectedAudioProfile: 'flac',
+                        onSelected: (profile) {
+                          selectedProfile = profile;
+                          Navigator.of(context, rootNavigator: true).pop();
+                        },
+                      ),
+                    ),
+                child: const Text('Codec'),
+              ),
+              TextButton(
+                onPressed: () =>
+                    const MobileContextMenuPresenter().showCustomContextMenu(
+                      context: context,
+                      anchorContext: context,
+                      width: 280,
+                      child: PlaybackDevicePicker(
+                        bridge: bridge,
+                        selectedIds: const ['living-room'],
+                      ),
+                    ),
+                child: const Text('Geräte'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Codec'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlaybackOptionsMenu), findsOneWidget);
+    expect(find.byType(RadioListTile<String>), findsNWidgets(4));
+    await tester.tap(find.text('Low (Opus 128 kbit/s)'));
+    await tester.pumpAndSettle();
+    expect(selectedProfile, 'opus_128k');
+
+    await tester.tap(find.text('Geräte'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlaybackOptionsMenu), findsOneWidget);
+    expect(find.byType(RadioListTile<String>), findsNWidgets(2));
+    expect(find.byType(CheckboxListTile), findsNothing);
+  });
+
   test('theme changes preserve the session accent preference', () async {
     final bridge = _StartupBridge();
     final session = AppSessionController(coreBridge: bridge);
@@ -159,7 +418,7 @@ void main() {
               settings: const SessionSettingsUpdate(
                 themePreference: ThemePreference.dark,
                 logLevel: LogLevelPreference.warn,
-                shouldShowMultiDeviceButton: false,
+                selectedRemotePlayerIds: ['living-room'],
               ),
               onSave: (update) async {
                 if (shouldFailSave) {
@@ -184,7 +443,7 @@ void main() {
         expect(saved.last.accentColor.manualColor, 0xFF00796B);
         expect(saved.last.themePreference, ThemePreference.dark);
         expect(saved.last.logLevel, LogLevelPreference.warn);
-        expect(saved.last.shouldShowMultiDeviceButton, isFalse);
+        expect(saved.last.selectedRemotePlayerIds, ['living-room']);
         shouldFailSave = true;
         await _scrollTo(tester, modes);
         await tester.tap(
@@ -357,7 +616,7 @@ void main() {
             settings: const SessionSettingsUpdate(
               themePreference: ThemePreference.dark,
               logLevel: LogLevelPreference.warn,
-              shouldShowMultiDeviceButton: false,
+              selectedRemotePlayerIds: ['living-room'],
               accentColor: AccentColorPreference(
                 mode: AccentColorMode.manual,
                 manualColor: 0xFF00796B,
@@ -402,7 +661,7 @@ void main() {
         expect(saved.last.themePreference, entry.value);
         expect(saved.last.toJson()['theme'], entry.value.name);
         expect(saved.last.logLevel, LogLevelPreference.warn);
-        expect(saved.last.shouldShowMultiDeviceButton, isFalse);
+        expect(saved.last.selectedRemotePlayerIds, ['living-room']);
         expect(saved.last.accentColor.manualColor, 0xFF00796B);
         expect(saved.last.accentColor.mode, AccentColorMode.manual);
         if (width == 1200) {

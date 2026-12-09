@@ -175,6 +175,13 @@ impl MusicAssistantClient {
     }
 
     // Remote player and queue queries.
+    pub(crate) async fn list_players(
+        &self,
+    ) -> Result<Vec<super::dto::player::MusicAssistantPlayerSummary>, String> {
+        self.execute_command("players/all", json!({"return_disabled": true}))
+            .await
+    }
+
     pub(crate) async fn get_player(
         &self,
         player_id: &PlayerId,

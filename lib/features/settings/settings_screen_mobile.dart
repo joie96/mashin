@@ -17,9 +17,7 @@ class SettingsScreenMobile extends StatelessWidget {
         logLevel: presentation.logLevel,
         onThemeChanged: presentation.onThemeChanged,
         onLogLevelChanged: presentation.onLogLevelChanged,
-        shouldShowMultiDeviceButton: presentation.shouldShowMultiDeviceButton,
-        onMultiDeviceButtonVisibilityChanged:
-            presentation.onMultiDeviceButtonVisibilityChanged,
+        buildPlaybackDevicesField: presentation.buildPlaybackDevicesField,
       );
 
   const SettingsScreenMobile({
@@ -32,8 +30,7 @@ class SettingsScreenMobile extends StatelessWidget {
     required this.logLevel,
     required this.onThemeChanged,
     required this.onLogLevelChanged,
-    required this.shouldShowMultiDeviceButton,
-    required this.onMultiDeviceButtonVisibilityChanged,
+    required this.buildPlaybackDevicesField,
   });
 
   final Widget cacheContent;
@@ -44,8 +41,7 @@ class SettingsScreenMobile extends StatelessWidget {
   final LogLevelPreference logLevel;
   final ValueChanged<ThemePreference> onThemeChanged;
   final ValueChanged<LogLevelPreference> onLogLevelChanged;
-  final bool shouldShowMultiDeviceButton;
-  final ValueChanged<bool> onMultiDeviceButtonVisibilityChanged;
+  final Widget Function(InputDecoration decoration) buildPlaybackDevicesField;
 
   @override
   Widget build(BuildContext context) {
@@ -137,23 +133,10 @@ class SettingsScreenMobile extends StatelessWidget {
                 const SizedBox(height: 24),
                 accentColorContent,
                 const SizedBox(height: 24),
-                MergeSemantics(
-                  child: ListTile(
-                    key: const Key('settings-multi-device-button'),
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Mehrgeräte-Button anzeigen'),
-                    onTap: () => onMultiDeviceButtonVisibilityChanged(
-                      !shouldShowMultiDeviceButton,
-                    ),
-                    trailing: Transform.scale(
-                      scale: .7,
-                      alignment: Alignment.centerRight,
-                      child: Switch(
-                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        value: shouldShowMultiDeviceButton,
-                        onChanged: onMultiDeviceButtonVisibilityChanged,
-                      ),
-                    ),
+                buildPlaybackDevicesField(
+                  const InputDecoration(
+                    labelText: 'Mehrgeräte-Auswahl',
+                    prefixIcon: Icon(Icons.devices_outlined, size: 18),
                   ),
                 ),
                 const SizedBox(height: 32),

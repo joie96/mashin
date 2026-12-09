@@ -292,7 +292,7 @@ pub(super) mod tests {
             let application = test_application();
             let mut persisted = session_config();
             persisted.theme = Some(theme);
-            persisted.should_show_multi_device_button = false;
+            persisted.selected_remote_player_ids = Vec::new();
             {
                 let coordinator = application.coordinator.lock().unwrap();
                 coordinator
@@ -307,7 +307,7 @@ pub(super) mod tests {
                 settings.username.as_deref(),
                 Some(persisted.username.as_str())
             );
-            assert!(!settings.should_show_multi_device_button);
+            assert!(settings.selected_remote_player_ids.is_empty());
             let mut coordinator = application.coordinator.lock().unwrap();
             assert!(coordinator.session_configuration.is_none());
             assert!(coordinator.connection.is_none());
@@ -336,12 +336,59 @@ pub(super) mod tests {
         assert_eq!(session.theme, None);
     }
 
+    #[test]
+    fn restoring_a_session_starts_locally_and_retains_the_remote_player_list() {
+        let mut coordinator = test_coordinator();
+        let mut session = session_config();
+        let remote_id = crate::domain::identifiers::PlayerId("living-room".into());
+        session.selected_remote_player_ids.push(remote_id.clone());
+        session.selected_output =
+            SelectedOutput::Remote(crate::domain::settings::RemoteOutputConfig {
+                player_id: remote_id.clone(),
+            });
+        coordinator.session_storage.save_session(session).unwrap();
+
+        assert!(coordinator.restore_persisted_session().unwrap());
+        let restored = coordinator.session_configuration.as_ref().unwrap();
+        assert_eq!(restored.selected_output, SelectedOutput::Local);
+        assert_eq!(restored.selected_remote_player_ids, vec![remote_id]);
+        assert_eq!(
+            coordinator.playback.active_mode(),
+            crate::playback::mode::PlaybackMode::Local
+        );
+        coordinator.playback.shutdown();
+    }
+
+    #[test]
+    fn removing_the_active_remote_player_returns_to_the_retained_local_session() {
+        let mut coordinator = test_coordinator();
+        let mut session = session_config();
+        let remote_id = crate::domain::identifiers::PlayerId("living-room".into());
+        session.selected_remote_player_ids.push(remote_id.clone());
+        coordinator.configure_and_persist_session(&session).unwrap();
+        coordinator.session_configuration = Some(session);
+        let local = coordinator.playback.checkpoint();
+        coordinator.select_output(SelectedOutput::Remote(
+            crate::domain::settings::RemoteOutputConfig { player_id: remote_id },
+        )).unwrap();
+        assert_eq!(coordinator.playback.active_mode(), crate::playback::mode::PlaybackMode::Remote);
+        assert!(coordinator.playback.checkpoint().shares_local_session(&local));
+
+        coordinator.save_session_settings(settings_update()).unwrap();
+        let persisted = coordinator.session_storage.load_session().unwrap().unwrap();
+        assert!(persisted.selected_remote_player_ids.is_empty());
+        assert_eq!(persisted.selected_output, SelectedOutput::Local);
+        assert_eq!(coordinator.playback.active_mode(), crate::playback::mode::PlaybackMode::Local);
+        assert!(coordinator.playback.checkpoint().shares_local_session(&local));
+        coordinator.playback.shutdown();
+    }
+
     fn settings_update() -> crate::domain::settings::SessionSettingsUpdate {
         crate::domain::settings::SessionSettingsUpdate {
             theme: Some(ThemePreference::Light),
             accent_color: crate::domain::settings::AccentColorPreference::default(),
             log_level: LogLevelPreference::Warn,
-            should_show_multi_device_button: false,
+            selected_remote_player_ids: Vec::new(),
         }
     }
 
@@ -357,7 +404,7 @@ pub(super) mod tests {
             theme: Some(ThemePreference::Dark),
             accent_color: crate::domain::settings::AccentColorPreference::default(),
             log_level: LogLevelPreference::Info,
-            should_show_multi_device_button: true,
+            selected_remote_player_ids: Vec::new(),
             preferred_provider: None,
         }
     }

@@ -398,6 +398,7 @@ impl Application {
             && !matches!(
                 query,
                 GetSessionSettings {}
+                    | GetPlaybackDevices {}
                     | GetUpdateChannel { .. }
                     | RefreshQueue {}
                     | RefreshPlayerState {}
@@ -412,6 +413,12 @@ impl Application {
                 return self
                     .read_session_settings()
                     .map(QueryResult::SessionSettings)
+            }
+            GetPlaybackDevices {} => {
+                return self
+                    .read_playback_devices(context.generation)
+                    .await
+                    .map(QueryResult::PlaybackDevices)
             }
             GetUpdateChannel { default_channel } => {
                 return self
@@ -752,6 +759,7 @@ impl Application {
                 .await
             }
             GetSessionSettings {}
+            | GetPlaybackDevices {}
             | GetUpdateChannel { .. }
             | RefreshQueue {}
             | RefreshPlayerState {}

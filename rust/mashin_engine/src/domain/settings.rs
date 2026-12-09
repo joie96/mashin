@@ -193,8 +193,8 @@ pub(crate) struct SessionConfig {
     pub(crate) accent_color: AccentColorPreference,
     #[serde(default)]
     pub(crate) log_level: LogLevelPreference,
-    #[serde(default = "default_should_show_multi_device_button")]
-    pub(crate) should_show_multi_device_button: bool,
+    #[serde(default)]
+    pub(crate) selected_remote_player_ids: Vec<PlayerId>,
     #[serde(default)]
     pub(crate) preferred_provider: Option<PreferredProvider>,
 }
@@ -206,11 +206,7 @@ pub(crate) struct SessionSettingsUpdate {
     #[serde(default)]
     pub(crate) accent_color: AccentColorPreference,
     pub(crate) log_level: LogLevelPreference,
-    pub(crate) should_show_multi_device_button: bool,
-}
-
-fn default_should_show_multi_device_button() -> bool {
-    true
+    pub(crate) selected_remote_player_ids: Vec<PlayerId>,
 }
 
 #[derive(Deserialize)]
@@ -262,7 +258,7 @@ pub(crate) struct SessionSettings {
     pub(crate) theme: Option<ThemePreference>,
     pub(crate) accent_color: AccentColorPreference,
     pub(crate) log_level: LogLevelPreference,
-    pub(crate) should_show_multi_device_button: bool,
+    pub(crate) selected_remote_player_ids: Vec<PlayerId>,
     pub(crate) preferred_provider: Option<PreferredProvider>,
 }
 
@@ -292,8 +288,8 @@ pub(crate) fn session_settings(session: Option<&SessionConfig>) -> SessionSettin
             session.accent_color
         }),
         log_level,
-        should_show_multi_device_button: session
-            .map_or(true, |session| session.should_show_multi_device_button),
+        selected_remote_player_ids: session
+            .map_or_else(Vec::new, |session| session.selected_remote_player_ids.clone()),
         preferred_provider: session.and_then(|session| session.preferred_provider.clone()),
     }
 }
