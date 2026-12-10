@@ -1,21 +1,23 @@
 //! Server-authoritative queue projection shared by local and remote playback adapters.
 //! The worker owns snapshot ordering; callers can only issue MA commands or read snapshots.
 
-use crate::domain::identifiers::{PlayerId, QueueId};
+use crate::domain::identifiers::{PlayerId, QueueId, QueueItemId};
 use crate::playback::mode::PlaybackMode;
 use crate::playback::models::PlayState;
 use crate::playback::models::{MediaSessionState, PlaybackConnectionState, PlayerState, Queue};
 use crate::playback::queue_projection::{QueueProjection, QueueSnapshotRequest};
 use crate::playback::server::PlaybackServer;
 use crate::playback::server::ServerEvent;
-use crate::playback::server::ServerPlayer;
+use crate::playback::server::{ServerPlayer, ServerQueue};
 use std::sync::{Arc, Mutex};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{broadcast, Notify};
 use tokio::task::JoinHandle;
 
 struct QueueState {
     projection: QueueProjection,
     player: Option<ServerPlayer>,
+    position: Option<RemotePosition>,
     player_revision: u64,
     is_connected: bool,
     connection_revision: u64,
@@ -25,6 +27,74 @@ struct QueueState {
 struct QueueSnapshot {
     queue: Queue,
     player: ServerPlayer,
+    position: Option<RemotePosition>,
+    requested_at: Instant,
+}
+
+struct RemotePosition {
+    item_id: QueueItemId,
+    duration_millis: Option<i64>,
+    seconds: f64,
+    sampled_at: Instant,
+    speed: f64,
+    is_playing: bool,
+}
+
+impl RemotePosition {
+    // Translate server wall time once, then advance only against the monotonic clock.
+    fn from_queue(queue: &ServerQueue, now: Instant, unix_seconds: f64) -> Option<Self> {
+        let item = queue.current_item.as_ref()?;
+        let speed = queue
+            .playback_speed
+            .filter(|speed| speed.is_finite() && *speed > 0.0)
+            .unwrap_or(1.0);
+        let is_playing = queue.state == PlayState::Playing;
+        let age = queue
+            .elapsed_time_last_updated
+            .filter(|timestamp| timestamp.is_finite() && *timestamp > 0.0)
+            .filter(|_| is_playing)
+            .map_or(0.0, |timestamp| (unix_seconds - timestamp).max(0.0));
+        queue.elapsed_time.is_finite().then(|| Self {
+            item_id: item.queue_item_id.clone(),
+            duration_millis: item
+                .duration
+                .filter(|duration| *duration > 0)
+                .map(|duration| i64::from(duration) * 1000),
+            seconds: queue.elapsed_time.max(0.0) + age * speed,
+            sampled_at: now,
+            speed,
+            is_playing,
+        })
+    }
+
+    fn seek(&mut self, seconds: f64, now: Instant) {
+        if seconds.is_finite() {
+            self.seconds = seconds.max(0.0);
+            self.sampled_at = now;
+        }
+    }
+
+    fn freeze(&mut self, now: Instant) {
+        self.seconds = self.seconds_at(now);
+        self.sampled_at = now;
+        self.is_playing = false;
+    }
+
+    fn seconds_at(&self, now: Instant) -> f64 {
+        self.seconds
+            + if self.is_playing {
+                now.saturating_duration_since(self.sampled_at).as_secs_f64() * self.speed
+            } else {
+                0.0
+            }
+    }
+
+    fn millis_at(&self, now: Instant, duration_millis: Option<i64>) -> i64 {
+        let millis = (self.seconds_at(now) * 1000.0) as i64;
+        duration_millis
+            .filter(|duration| *duration > 0)
+            .map_or(millis, |duration| millis.min(duration))
+    }
 }
 
 pub(crate) struct QueueController {
@@ -75,11 +145,13 @@ impl QueueController {
         client: Arc<dyn PlaybackServer>,
         events: broadcast::Receiver<ServerEvent>,
         player_id: PlayerId,
+        mode: PlaybackMode,
         is_connected: bool,
     ) -> Self {
         let state = Arc::new(Mutex::new(QueueState {
             projection: QueueProjection::new(QueueId(player_id.0.clone())),
             player: None,
+            position: None,
             player_revision: 0,
             is_connected,
             connection_revision: 0,
@@ -90,6 +162,7 @@ impl QueueController {
             client,
             events,
             player_id,
+            mode,
             state.clone(),
             refresh_requested.clone(),
         ));
@@ -138,12 +211,10 @@ impl QueueController {
         project_remote_player(&state)
     }
 
-    pub(crate) fn synchronized_snapshot(&self) -> Option<MediaSessionState> {
+    pub(crate) fn local_bootstrap_snapshot(&self) -> Option<MediaSessionState> {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        (state.is_connected && state.projection.is_synchronized()).then(|| MediaSessionState {
-            queue: state.projection.queue().clone(),
-            player_state: project_remote_player(&state),
-        })
+        (state.is_connected && state.projection.is_synchronized())
+            .then(|| project_local_bootstrap(&state))
     }
 
     pub(crate) fn is_synchronized(&self) -> bool {
@@ -185,6 +256,7 @@ async fn run_projection(
     client: Arc<dyn PlaybackServer>,
     mut events: broadcast::Receiver<ServerEvent>,
     player_id: PlayerId,
+    mode: PlaybackMode,
     state: Arc<Mutex<QueueState>>,
     refresh_requested: Arc<Notify>,
 ) {
@@ -211,7 +283,7 @@ async fn run_projection(
                 (
                     request,
                     player_revision,
-                    load_snapshot(client.as_ref(), &player_id).await,
+                    load_snapshot(client.as_ref(), &player_id, mode).await,
                 )
             }));
         }
@@ -228,33 +300,61 @@ async fn run_projection(
                     Ok(ServerEvent::Disconnected) => {
                         state.connection_revision += 1;
                         state.is_connected = false;
+                        if let Some(position) = state.position.as_mut() { position.freeze(Instant::now()); }
                         state.projection.invalidate();
                     }
-                    Ok(ServerEvent::QueueItemsUpdated(queue_id) | ServerEvent::QueueRemoved(queue_id))
+                    Ok(ServerEvent::QueueRemoved(queue_id))
+                        if queue_id == state.projection.queue().queue_id => {
+                            state.position = None;
+                            state.projection.invalidate();
+                        }
+                    Ok(ServerEvent::QueueItemsUpdated(queue_id))
                         if queue_id == state.projection.queue().queue_id => state.projection.invalidate(),
                     Ok(ServerEvent::QueueUpdated(queue))
-                        if queue.queue_id == state.projection.queue().queue_id => state.projection.invalidate(),
+                        if queue.queue_id == state.projection.queue().queue_id => {
+                            if mode == PlaybackMode::Remote && state.is_connected {
+                                state.position = observe_position(&queue);
+                            }
+                            state.projection.invalidate();
+                        }
                     Ok(ServerEvent::PlayerUpdated(player)) if player.player_id == player_id => {
                         state.player_revision += 1;
                         let has_changed_source = state.player.as_ref().map(|previous| &previous.active_source) != Some(&player.active_source);
+                        if has_changed_source && state.player.is_some() {
+                            state.position = None;
+                        }
                         state.player = Some(player);
-                        if has_changed_source { state.projection.invalidate(); }
+                        if has_changed_source {
+                            state.projection.invalidate();
+                        }
                     }
                     Ok(ServerEvent::PlayerRemoved(removed)) if removed == player_id => {
                         state.player_revision += 1;
                         state.player = None;
+                        state.position = None;
                         state.projection.invalidate();
                     }
                     Ok(ServerEvent::QueueTimeUpdated { queue_id, elapsed_seconds })
                         if queue_id == state.projection.queue().queue_id => {
-                            state.player_revision += 1;
-                            if let Some(player) = state.player.as_mut() { player.elapsed_time = Some(elapsed_seconds); }
+                            if mode == PlaybackMode::Local {
+                                state.player_revision += 1;
+                                if let Some(player) = state.player.as_mut() { player.elapsed_time = Some(elapsed_seconds); }
+                            } else if state.is_connected {
+                                if let Some(position) = state.position.as_mut() { position.seek(elapsed_seconds, Instant::now()); }
+                            }
                         }
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         state.connection_revision += 1;
+                        if let Some(position) = state.position.as_mut() { position.freeze(Instant::now()); }
                         state.projection.invalidate();
                     }
-                    Err(broadcast::error::RecvError::Closed) => break,
+                    Err(broadcast::error::RecvError::Closed) => {
+                        state.connection_revision += 1;
+                        state.is_connected = false;
+                        if let Some(position) = state.position.as_mut() { position.freeze(Instant::now()); }
+                        state.projection.invalidate();
+                        break;
+                    }
                     _ => {}
                 }
             }
@@ -267,8 +367,14 @@ async fn run_projection(
                             continue;
                         }
                         if response.queue.queue_id != state.projection.queue().queue_id {
+                            state.position = None;
                             state.projection.select_queue(response.queue.queue_id.clone());
                         } else if state.is_connected && state.projection.apply_snapshot(request, response.queue) {
+                            if state.position.as_ref().is_none_or(|current| {
+                                response.requested_at >= current.sampled_at
+                            }) {
+                                state.position = response.position;
+                            }
                             if state.player_revision == player_revision {
                                 state.player = Some(response.player);
                             }
@@ -288,9 +394,14 @@ async fn run_projection(
 async fn load_snapshot(
     client: &dyn PlaybackServer,
     player_id: &PlayerId,
+    mode: PlaybackMode,
 ) -> Result<QueueSnapshot, String> {
+    let requested_at = Instant::now();
     let metadata = client.get_active_queue(player_id).await?;
     let metadata = metadata.ok_or_else(|| "MA player has no active queue".to_string())?;
+    let position = (mode == PlaybackMode::Remote)
+        .then(|| observe_position(&metadata))
+        .flatten();
     let player = client.get_player(player_id).await?;
     let mut items = Vec::new();
     loop {
@@ -313,7 +424,34 @@ async fn load_snapshot(
             autoplay_enabled: metadata.autoplay_enabled,
         },
         player,
+        position,
+        requested_at,
     })
+}
+
+fn observe_position(queue: &ServerQueue) -> Option<RemotePosition> {
+    let unix_seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |age| age.as_secs_f64());
+    RemotePosition::from_queue(queue, Instant::now(), unix_seconds)
+}
+
+fn project_local_bootstrap(state: &QueueState) -> MediaSessionState {
+    MediaSessionState {
+        queue: state.projection.queue().clone(),
+        player_state: PlayerState {
+            active_mode: PlaybackMode::Local,
+            position_millis: raw_position_millis(state.player.as_ref()),
+            ..PlayerState::default()
+        },
+    }
+}
+
+fn raw_position_millis(player: Option<&ServerPlayer>) -> Option<i64> {
+    player
+        .and_then(|player| player.elapsed_time)
+        .filter(|seconds| seconds.is_finite())
+        .map(|seconds| (seconds.max(0.0) * 1000.0) as i64)
 }
 
 fn project_remote_player(state: &QueueState) -> PlayerState {
@@ -329,10 +467,6 @@ fn project_remote_player(state: &QueueState) -> PlayerState {
     };
     if let Some(player) = &state.player {
         result.playback_state = player.playback_state;
-        result.position_millis = player
-            .elapsed_time
-            .filter(|time| time.is_finite())
-            .map(|time| (time.max(0.0) * 1000.0) as i64);
         result.volume = player.volume_level.unwrap_or(0);
         result.muted = player.volume_muted.unwrap_or(false);
         if let Some(media) = &player.current_media {
@@ -342,8 +476,102 @@ fn project_remote_player(state: &QueueState) -> PlayerState {
                 .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
                 .map(|seconds| (seconds * 1000.0) as i64);
         }
+        if let Some(position) = &state.position {
+            if result.current_queue_item_id.as_ref() != Some(&position.item_id) {
+                result.duration_millis = None;
+            }
+            result.current_queue_item_id = Some(position.item_id.clone());
+            result.duration_millis = position.duration_millis.or(result.duration_millis);
+            result.position_millis = Some(position.millis_at(Instant::now(), result.duration_millis));
+        } else {
+            result.position_millis = raw_position_millis(Some(player));
+        }
     } else {
         result.playback_state = PlayState::Uninitialized;
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn local_bootstrap_keeps_raw_player_position() {
+        let state = QueueState {
+            projection: QueueProjection::new(QueueId("player".into())),
+            player: Some(serde_json::from_value(serde_json::json!({
+                "player_id": "player",
+                "elapsed_time": 12.5
+            })).unwrap()),
+            position: RemotePosition::from_queue(
+                &timed_queue("paused", "first", 21.0),
+                Instant::now(),
+                100.0,
+            ),
+            player_revision: 0,
+            is_connected: true,
+            connection_revision: 0,
+            is_mutating: false,
+        };
+        assert_eq!(project_remote_player(&state).position_millis, Some(21_000));
+        assert_eq!(project_local_bootstrap(&state).player_state.position_millis, Some(12_500));
+    }
+
+    fn timed_queue(state: &str, item_id: &str, elapsed_time: f64) -> ServerQueue {
+        let queue: crate::data::music_assistant::dto::queue::MusicAssistantQueue =
+            serde_json::from_value(serde_json::json!({
+                "queue_id": "remote",
+                "state": state,
+                "elapsed_time": elapsed_time,
+                "elapsed_time_last_updated": 98.0,
+                "playback_speed": 1.5,
+                "current_item": {
+                    "queue_id": "remote",
+                    "queue_item_id": item_id,
+                    "name": item_id,
+                    "duration": 30
+                }
+            }))
+            .unwrap();
+        queue.into()
+    }
+
+    #[test]
+    fn remote_position_advances_without_events_and_rebases_on_seek() {
+        let queue = timed_queue("playing", "first", 12.0);
+        let now = Instant::now();
+        let mut position = RemotePosition::from_queue(&queue, now, 100.0).unwrap();
+        assert_eq!(position.seconds_at(now), 15.0);
+        let seek_at = now + Duration::from_secs(2);
+        assert_eq!(position.seconds_at(seek_at), 18.0);
+        position.seek(4.0, seek_at);
+        let disconnect_at = seek_at + Duration::from_secs(2);
+        position.freeze(disconnect_at);
+        assert_eq!(
+            position.seconds_at(disconnect_at + Duration::from_secs(5)),
+            7.0
+        );
+    }
+
+    #[test]
+    fn remote_position_honors_pause_track_changes_and_duration() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(5);
+        let paused =
+            RemotePosition::from_queue(&timed_queue("paused", "first", 22.0), now, 100.0)
+                .unwrap();
+        assert_eq!(paused.seconds_at(later), 22.0);
+        let next =
+            RemotePosition::from_queue(&timed_queue("playing", "second", 0.0), now, 98.0)
+                .unwrap();
+        assert_ne!(paused.item_id, next.item_id);
+        assert_eq!(next.seconds_at(now), 0.0);
+        assert_eq!(next.millis_at(later, next.duration_millis), 7_500);
+        assert_eq!(
+            next.millis_at(later + Duration::from_secs(60), next.duration_millis),
+            30_000
+        );
+    }
 }

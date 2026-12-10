@@ -532,6 +532,7 @@ impl PlaybackEngine {
                     .map_err(|_| "remote playback lock poisoned")?
                     .configure(ServerTargetConfiguration {
                         player_id: player_id.clone(),
+                        mode: PlaybackMode::Remote,
                         connection,
                         runtime,
                     })?;

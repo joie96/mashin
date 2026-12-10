@@ -386,7 +386,7 @@ impl LocalPlayback {
         };
         let output = session.output.snapshot();
         let stream_id = output.current.as_ref().map(|stream| stream.stream_id);
-        let synchronized = self.target.synchronized_snapshot();
+        let synchronized = self.target.local_bootstrap_snapshot();
         let mut state = project_media_session_state(
             synchronized
                 .as_ref()
@@ -512,6 +512,7 @@ impl LocalPlayback {
         }
         self.target.configure(ServerTargetConfiguration {
             player_id: PlayerId(player_id.clone()),
+            mode: PlaybackMode::Local,
             connection: session.connection.clone(),
             runtime: session.runtime().clone(),
         })?;

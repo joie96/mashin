@@ -17,6 +17,7 @@ use tokio::task::JoinHandle;
 #[derive(Clone)]
 pub(crate) struct ServerTargetConfiguration {
     pub(crate) player_id: PlayerId,
+    pub(crate) mode: PlaybackMode,
     pub(crate) connection: Arc<dyn PlaybackConnection>,
     pub(crate) runtime: Handle,
 }
@@ -65,6 +66,7 @@ impl ServerTarget {
             configuration.connection.client(),
             events,
             configuration.player_id.clone(),
+            configuration.mode,
             is_connected,
         ));
         Ok(())
@@ -256,8 +258,8 @@ impl ServerTarget {
         self.projection.as_ref().map(QueueController::revision)
     }
 
-    pub(crate) fn synchronized_snapshot(&self) -> Option<MediaSessionState> {
-        self.projection.as_ref()?.synchronized_snapshot()
+    pub(crate) fn local_bootstrap_snapshot(&self) -> Option<MediaSessionState> {
+        self.projection.as_ref()?.local_bootstrap_snapshot()
     }
 
     // Command serialization and asynchronous error delivery.

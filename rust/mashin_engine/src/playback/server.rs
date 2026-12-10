@@ -29,6 +29,12 @@ pub(crate) struct ServerPlayer {
 pub(crate) struct ServerQueue {
     pub(crate) queue_id: QueueId,
     #[serde(default)]
+    pub(crate) state: PlayState,
+    #[serde(default)]
+    pub(crate) elapsed_time: f64,
+    pub(crate) elapsed_time_last_updated: Option<f64>,
+    pub(crate) playback_speed: Option<f64>,
+    #[serde(default)]
     pub(crate) current_index: Option<usize>,
     #[serde(default)]
     pub(crate) shuffle_enabled: bool,

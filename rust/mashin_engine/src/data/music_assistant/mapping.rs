@@ -28,6 +28,10 @@ impl From<MusicAssistantQueue> for ServerQueue {
     fn from(queue: MusicAssistantQueue) -> Self {
         Self {
             queue_id: queue.queue_id,
+            state: queue.state,
+            elapsed_time: queue.elapsed_time,
+            elapsed_time_last_updated: queue.elapsed_time_last_updated,
+            playback_speed: queue.playback_speed,
             current_index: queue.current_index,
             shuffle_enabled: queue.shuffle_enabled,
             repeat_mode: queue.repeat_mode,

@@ -24,6 +24,8 @@ pub(crate) struct MusicAssistantQueue {
     pub(crate) current_index: Option<usize>,
     #[serde(default)]
     pub(crate) elapsed_time: f64,
+    pub(crate) elapsed_time_last_updated: Option<f64>,
+    pub(crate) playback_speed: Option<f64>,
     #[serde(default)]
     pub(crate) state: PlayState,
     #[serde(default)]
@@ -47,6 +49,8 @@ impl Default for MusicAssistantQueue {
             autoplay_enabled: false,
             current_index: None,
             elapsed_time: 0.0,
+            elapsed_time_last_updated: None,
+            playback_speed: None,
             state: PlayState::Uninitialized,
             current_item: None,
             next_item: None,
