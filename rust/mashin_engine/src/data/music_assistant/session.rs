@@ -2,7 +2,7 @@
 
 use super::dto::session::{MusicAssistantUser, ServerInfo};
 use crate::application::session::AuthenticatedIdentity;
-use crate::data::music_assistant::client::MusicAssistantClient;
+use crate::data::music_assistant::client::{HttpCommandError, MusicAssistantClient};
 use crate::domain::identifiers::UserId;
 use crate::domain::providers::{ProviderInstance, ProviderManifest};
 use crate::domain::session::AccessToken;
@@ -54,8 +54,7 @@ impl crate::application::repositories::ProviderClient for MusicAssistantClient {
 // Authentication and session validation.
 pub(crate) async fn authenticate(login: LoginConfig) -> Result<AuthenticatedIdentity, String> {
     let client = MusicAssistantClient::new(&login.music_assistant_url.0, None);
-    let response = client.login(&login.username, &login.password).await?;
-    let identity = identity_from_login_response(response)?;
+    let identity = client.login(&login.username, &login.password).await?;
     let client = MusicAssistantClient::new(
         &login.music_assistant_url.0,
         Some(identity.access_token.clone()),
@@ -119,9 +118,44 @@ struct LoginUser {
     username: String,
 }
 
+#[derive(Deserialize)]
+struct LoginRejection {
+    translation_key: Option<String>,
+    error: Option<String>,
+}
+
+fn login_transport_error(error: HttpCommandError) -> String {
+    match &error {
+        HttpCommandError::Transport {
+            is_timeout: true, ..
+        } => "login_timeout".into(),
+        HttpCommandError::Transport {
+            is_connect: true, ..
+        } => "login_server_unreachable".into(),
+        HttpCommandError::Http { status: 429, .. } => "login_rate_limited".into(),
+        HttpCommandError::Http {
+            status: 503,
+            details,
+            ..
+        } if details == "Setup required" => "login_setup_required".into(),
+        _ => error.into(),
+    }
+}
+
 fn identity_from_login_response(response: serde_json::Value) -> Result<LoginIdentity, String> {
     if response.get("success").and_then(serde_json::Value::as_bool) == Some(false) {
-        return Err("Music Assistant login failed".into());
+        let rejection: LoginRejection = serde_json::from_value(response)
+            .map_err(|error| format!("invalid Music Assistant login rejection: {error}"))?;
+        return Err(match rejection.translation_key.as_deref() {
+            Some("login_failed") => "login_invalid_credentials",
+            Some("user_account_disabled") => "login_account_disabled",
+            Some("rate_limited") => "login_rate_limited",
+            None if rejection.error.as_deref() == Some("Invalid username or password") => {
+                "login_invalid_credentials"
+            }
+            _ => "Music Assistant login failed",
+        }
+        .into());
     }
     let identity: LoginIdentity = serde_json::from_value(response)
         .map_err(|error| format!("invalid Music Assistant login response: {error}"))?;
@@ -136,16 +170,19 @@ fn identity_from_login_response(response: serde_json::Value) -> Result<LoginIden
 
 impl MusicAssistantClient {
     // Session, server, and provider queries.
-    pub(crate) async fn login(&self, username: &str, password: &str) -> Result<Value, String> {
-        self.execute_command(
-            "auth/login",
-            json!({
-                "username": username,
-                "password": password,
-                "provider_id": "builtin",
-            }),
-        )
-        .await
+    async fn login(&self, username: &str, password: &str) -> Result<LoginIdentity, String> {
+        let response = self
+            .execute_http_command(
+                "auth/login",
+                json!({
+                    "username": username,
+                    "password": password,
+                    "provider_id": "builtin",
+                }),
+            )
+            .await
+            .map_err(login_transport_error)?;
+        identity_from_login_response(response)
     }
 
     pub(crate) async fn logout(&self) -> Result<(), String> {
@@ -189,5 +226,66 @@ impl MusicAssistantClient {
             })
             .await
             .cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::music_assistant::client::tests::server;
+
+    #[tokio::test]
+    async fn login_classifies_music_assistant_responses() {
+        for (response, expected_error) in [
+            (
+                json!({"success": false, "error": "Localized error", "translation_key": "login_failed"}),
+                "login_invalid_credentials",
+            ),
+            (
+                json!({"success": false, "error": "Invalid username or password"}),
+                "login_invalid_credentials",
+            ),
+            (
+                json!({"success": false, "error": "Localized error", "translation_key": "user_account_disabled"}),
+                "login_account_disabled",
+            ),
+            (
+                json!({"success": false, "error": "Localized error", "translation_key": "rate_limited"}),
+                "login_rate_limited",
+            ),
+            (
+                json!({"success": false, "error": "Authentication failed"}),
+                "Music Assistant login failed",
+            ),
+            (json!({"test_http_status": 429}), "login_rate_limited"),
+            (
+                json!({"test_http_status": 401}),
+                "Music Assistant command 'auth/login' returned HTTP 401: {\"test_http_status\":401}",
+            ),
+        ] {
+            let (client, worker) = server(vec![("auth/login", response)]);
+            assert_eq!(
+                client.login("user", "password").await.err().as_deref(),
+                Some(expected_error),
+            );
+            assert_eq!(worker.join().unwrap()[0]["command"], "auth/login");
+        }
+    }
+
+    #[test]
+    fn login_distinguishes_connection_errors_from_timeouts() {
+        for (is_timeout, is_connect, expected_error) in [
+            (false, true, "login_server_unreachable"),
+            (true, true, "login_timeout"),
+            (true, false, "login_timeout"),
+        ] {
+            let error = HttpCommandError::Transport {
+                command: "auth/login".into(),
+                is_timeout,
+                is_connect,
+                details: String::new(),
+            };
+            assert_eq!(login_transport_error(error), expected_error);
+        }
     }
 }

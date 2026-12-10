@@ -6,6 +6,7 @@ import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../../app/logging/app_log_buffer.dart';
 import '../../app/updates/update_channel.dart';
@@ -13,6 +14,32 @@ import '../shared/item_provider_selection.dart';
 import 'android_bridge.dart';
 import 'core_models.dart';
 import 'core_query_scope.dart';
+
+enum CoreLoginFailure implements Exception {
+  invalidCredentials('login_invalid_credentials'),
+  serverUnreachable('login_server_unreachable'),
+  timeout('login_timeout'),
+  accountDisabled('login_account_disabled'),
+  rateLimited('login_rate_limited'),
+  setupRequired('login_setup_required');
+
+  const CoreLoginFailure(this._nativeCode);
+
+  final String _nativeCode;
+
+  static CoreLoginFailure? fromNativeError(Object error) {
+    final message = switch (error) {
+      StateError(:final message) => message,
+      PlatformException(code: 'playback_command_failed', :final message) =>
+        message,
+      _ => null,
+    };
+    for (final failure in values) {
+      if (failure._nativeCode == message) return failure;
+    }
+    return null;
+  }
+}
 
 /// Keeps binary image ownership separate from JSON and offloads large metadata.
 Future<Map<String, dynamic>?> decodeNativeCoreEvent(
@@ -638,9 +665,7 @@ abstract class MashinCoreBridgeApi {
 class MashinCoreBridge implements MashinCoreBridgeApi {
   MashinCoreBridge()
     : _bindings = _RustBindings(_openLibrary()),
-      _androidBridge = Platform.isAndroid
-          ? AndroidBridge()
-          : null {
+      _androidBridge = Platform.isAndroid ? AndroidBridge() : null {
     _instance = this;
     _setRustLogLevel(
       const String.fromEnvironment('MASHIN_LOG_LEVEL', defaultValue: 'info'),
@@ -736,11 +761,19 @@ class MashinCoreBridge implements MashinCoreBridgeApi {
     required String musicAssistantUrl,
     required String username,
     required String password,
-  }) => _submitOperation<void>('login', <String, Object?>{
-    'musicAssistantUrl': musicAssistantUrl.trim(),
-    'username': username.trim(),
-    'password': password,
-  }, (_) {});
+  }) async {
+    try {
+      await _submitOperation<void>('login', <String, Object?>{
+        'musicAssistantUrl': musicAssistantUrl.trim(),
+        'username': username.trim(),
+        'password': password,
+      }, (_) {});
+    } catch (error, stackTrace) {
+      final failure = CoreLoginFailure.fromNativeError(error);
+      if (failure == null) rethrow;
+      Error.throwWithStackTrace(failure, stackTrace);
+    }
+  }
 
   @override
   Future<void> logout() => _submitVoidOperation('logout');

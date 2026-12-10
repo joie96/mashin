@@ -132,6 +132,26 @@ class AppSessionController extends ChangeNotifier {
         username: username,
         password: password,
       );
+    } on CoreLoginFailure catch (failure) {
+      return switch (failure) {
+        CoreLoginFailure.invalidCredentials =>
+          'Benutzername oder Passwort ist falsch.',
+        CoreLoginFailure.serverUnreachable =>
+          'Server nicht erreichbar. Bitte Server-URL und Netzwerkverbindung prüfen.',
+        CoreLoginFailure.timeout =>
+          'Der Server antwortet nicht rechtzeitig. Bitte erneut versuchen.',
+        CoreLoginFailure.accountDisabled =>
+          'Dieses Benutzerkonto ist deaktiviert.',
+        CoreLoginFailure.rateLimited =>
+          'Zu viele Anmeldeversuche. Bitte später erneut versuchen.',
+        CoreLoginFailure.setupRequired =>
+          'Music Assistant muss zuerst eingerichtet werden.',
+      };
+    } catch (_) {
+      return 'Anmeldung fehlgeschlagen. Bitte erneut versuchen.';
+    }
+
+    try {
       if (_isDisposed) {
         return null;
       }
@@ -144,7 +164,7 @@ class AppSessionController extends ChangeNotifier {
       unawaited(_startSessionDataLoad());
       return null;
     } catch (_) {
-      return 'Verbindung fehlgeschlagen. Bitte Server-URL prüfen.';
+      return 'Die Sitzung konnte nicht geladen werden. Bitte erneut versuchen.';
     }
   }
 
@@ -181,7 +201,9 @@ class AppSessionController extends ChangeNotifier {
     _themePreference = settings.themePreference ?? _themePreference;
     _accentColor = settings.accentColor;
     _logLevel = settings.logLevel;
-    _selectedRemotePlayerIds = List.unmodifiable(settings.selectedRemotePlayerIds);
+    _selectedRemotePlayerIds = List.unmodifiable(
+      settings.selectedRemotePlayerIds,
+    );
     notifyListeners();
   }
 
