@@ -47,7 +47,7 @@ void main() {
     ),
     (
       StateError('login_timeout'),
-      'Der Server antwortet nicht rechtzeitig. Bitte erneut versuchen.',
+      'Server nicht erreichbar. Bitte Server-URL und Netzwerkverbindung prüfen.',
     ),
     (
       StateError('login_account_disabled'),
@@ -68,7 +68,7 @@ void main() {
   ];
 
   for (final (error, message) in cases) {
-    testWidgets('Login zeigt: $message', (tester) async {
+    testWidgets('Login zeigt bei $error: $message', (tester) async {
       final session = AppSessionController(
         coreBridge: _RejectedLoginBridge(error),
       );

@@ -136,10 +136,8 @@ class AppSessionController extends ChangeNotifier {
       return switch (failure) {
         CoreLoginFailure.invalidCredentials =>
           'Benutzername oder Passwort ist falsch.',
-        CoreLoginFailure.serverUnreachable =>
+        CoreLoginFailure.serverUnreachable || CoreLoginFailure.timeout =>
           'Server nicht erreichbar. Bitte Server-URL und Netzwerkverbindung prüfen.',
-        CoreLoginFailure.timeout =>
-          'Der Server antwortet nicht rechtzeitig. Bitte erneut versuchen.',
         CoreLoginFailure.accountDisabled =>
           'Dieses Benutzerkonto ist deaktiviert.',
         CoreLoginFailure.rateLimited =>
