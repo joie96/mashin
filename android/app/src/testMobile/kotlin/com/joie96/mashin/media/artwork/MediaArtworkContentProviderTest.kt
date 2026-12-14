@@ -12,6 +12,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -100,6 +101,26 @@ class MediaArtworkContentProviderTest {
         assertArrayEquals(byteArrayOf(1, 2, 3), readPipe(provider, Uri.parse(MediaArtworkContentProvider.buildUri(item))))
         assertEquals(1, calls)
         provider.shutdown()
+    }
+
+    @Test
+    fun largeInlineCoversStayOutOfMediaUrisAndSurviveRevision() {
+        val path = "data:image/png;base64," + "AQID".repeat(100_000)
+        val provider = object : MediaArtworkContentProvider() {
+            override fun queryImage(argument: JSONObject): JSONObject {
+                assertEquals(path, argument.getJSONObject("request").getJSONObject("image").getString("path"))
+                return JSONObject().put("bytes", "AQID")
+            }
+        }
+        provider.attachInfo(RuntimeEnvironment.getApplication(), ProviderInfo().apply { authority = "com.joie96.mashin.mediaart" })
+        try {
+            val image = JSONObject().put("path", path)
+            val uri = Uri.parse(MediaArtworkContentProvider.buildUri(JSONObject().put("image", image)))
+            assertTrue(uri.toString().length < 1024)
+            val revised = checkNotNull(MediaArtworkContentProvider.reviseUri(uri, null, 2))
+            assertEquals(revised, MediaArtworkContentProvider.retainRevision(revised, uri))
+            assertArrayEquals(byteArrayOf(1, 2, 3), readPipe(provider, revised))
+        } finally { provider.shutdown() }
     }
 
     @Test

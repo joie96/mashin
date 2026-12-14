@@ -145,8 +145,14 @@ impl Refresh {
     fn publish(&self, mut snapshot: CatalogLoadSnapshot) {
         static NEXT_PUBLICATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         snapshot.publication_revision = NEXT_PUBLICATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let has_first_result = snapshot.value.is_some() || !matches!(
+            snapshot.phase, CatalogLoadPhase::ReadingLocal | CatalogLoadPhase::Refreshing
+        );
         self.changes.send_replace(snapshot.clone());
         let _ = self.updates.send(snapshot);
+        if has_first_result {
+            self.group.finish_catalog_first_result();
+        }
     }
 }
 
@@ -617,6 +623,7 @@ impl CatalogRuntime {
         let started = Instant::now();
         LOGGER.trace(format_args!("read_id={read_id} query={} stage=started force_refresh={force_refresh}", query.kind_name()));
         let group = self.client.create_read_group();
+        group.track_catalog_first_result(matches!(query, CatalogQuery::PlaylistTracks { .. }));
         if !force_refresh && !requires_independent_refresh && !requires_network_response {
             group.reserve_interactive_lane();
         }
@@ -661,13 +668,17 @@ impl CatalogRuntime {
                 priority,
                 async {
                     let mut local = Box::pin(async {
+                        let (local_priority, playlist_lane) = group.admit_catalog_cache_read().await;
                         let context = super::workers::CatalogReadContext {
                             read_id,
                             query: query.kind_name(),
                         };
                         tokio::time::timeout(
                             Duration::from_secs(5),
-                            super::workers::CATALOG_READ.scope(context, runtime.read_local(&query)),
+                            with_request_priority(local_priority, super::workers::CATALOG_PLAYLIST_LANE.scope(
+                                playlist_lane.map(Arc::new),
+                                super::workers::CATALOG_READ.scope(context, runtime.read_local(&query)),
+                            )),
                         )
                             .await.map_err(|_| RefreshError::Failed("cache initialization/read exceeded its deadline".into()))?
                     });
@@ -785,7 +796,20 @@ impl CatalogRuntime {
                             let verify = runtime.verify_server_identity(&context, false);
                             match tokio::time::timeout(Duration::from_secs(5), verify).await {
                                 Ok(Ok(())) => {
-                                    match runtime.persist_inline_images(&context, &mut value, Some(expected_revision)).await {
+                                    let image_result = runtime.persist_inline_images(&context, &mut value, Some(expected_revision)).await;
+                                    let image_result = match (&query, &mut value, image_result) {
+                                        (CatalogQuery::LibraryPlaylists { summary: true, .. }, CatalogValue::Playlists(playlists), Err(error)) => {
+                                            LOGGER.debug(format_args!("Playlist summary cache omits unpersisted inline covers: {error}"));
+                                            for playlist in playlists {
+                                                if let Some(metadata) = &mut playlist.media.metadata {
+                                                    metadata.images.retain(|image| !crate::domain::artwork::is_inline_image(image));
+                                                }
+                                            }
+                                            Ok(())
+                                        }
+                                        (_, _, result) => result,
+                                    };
+                                    match image_result {
                                     Err(error) => Err(RefreshError::Failed(error)),
                                     Ok(()) => {
                                     let write_query = query.clone();
@@ -6554,6 +6578,31 @@ mod tests {
             .unwrap();
         assert_eq!(artist_request["args"]["summary"], false);
         assert_eq!(artist_request["args"]["sort_field"], "sort_name");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn private_playlist_summary_caches_all_rows_when_one_inline_cover_cannot_be_saved() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = cache(directory.path()).await;
+        let query = CatalogQuery::LibraryPlaylists { favorite: None, limit: 500, offset: 0, summary: true };
+        let (client, worker) = server(vec![("music/playlists/library_items", json!([
+            {"provider":"library", "item_id":"first", "name":"First", "access":{"owner":"user","sharing":"private"}},
+            {"provider":"library", "item_id":"second", "name":"Second", "access":{"owner":"user","sharing":"private"},
+             "metadata":{"images":[{"type":"thumb","provider":"builtin","path":"data:image/png;base64,AQID"}]}}
+        ]))]);
+        let catalog = CachedCatalog::new(Arc::new(client), cache.clone(), UserId("user".into()), Duration::from_secs(300))
+            .await.unwrap();
+        let value = catalog.load_catalog(query.clone(), false).await.unwrap();
+        let CatalogValue::Playlists(live) = value else { panic!("expected live playlists") };
+        assert_eq!(live.len(), 2);
+        assert_eq!(live[1].media.metadata.as_ref().unwrap().images.len(), 1);
+        let cached = cache.database().await.unwrap().read_snapshot(move |snapshot| {
+            read_cached_read(snapshot, &query, &UserId("user".into()))
+        }).await.unwrap().unwrap();
+        let CatalogValue::Playlists(playlists) = cached.value else { panic!("expected cached playlists") };
+        assert_eq!(playlists.len(), 2);
+        assert!(playlists[1].media.metadata.as_ref().unwrap().images.is_empty());
+        worker.join().unwrap();
     }
 
     #[tokio::test(flavor = "current_thread")]

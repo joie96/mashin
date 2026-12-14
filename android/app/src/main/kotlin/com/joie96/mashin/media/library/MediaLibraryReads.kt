@@ -10,7 +10,6 @@ import org.json.JSONObject
 
 internal enum class LibraryReadKind(val command: String, val catalog: String, val value: String, val mediaType: String) {
     Recent("recentlyPlayedTracks", "RecentlyPlayed", "Tracks", "track"),
-    LibraryPlaylists("libraryPlaylists", "LibraryPlaylists", "Playlists", "playlist"),
     AlbumTracks("albumTracks", "AlbumTracks", "Tracks", "track"),
     PlaylistTracks("playlistTracks", "PlaylistTracks", "Tracks", "track"),
     ArtistAlbums("artistAlbums", "ArtistAlbums", "Albums", "album"),
@@ -29,7 +28,8 @@ internal class MediaLibraryReads(private val query: (String, String?) -> Listena
         var currentValue: String? = null
         var request: ListenableFuture<String>? = null
         var error: Throwable? = null
-        var hasObservedFolders = false
+        var hasConfirmedRecommendationFolders = false
+        var isCatalogComplete = false
         var recommendation: JSONObject? = null
         var recommendationSequence = 0L
         var requiresRefresh = false
@@ -76,16 +76,6 @@ internal class MediaLibraryReads(private val query: (String, String?) -> Listena
         }
     }
 
-    @Synchronized
-    fun refreshLibraryPlaylists() {
-        observations.toMap().forEach { (read, observation) ->
-            if (read.kind == LibraryReadKind.LibraryPlaylists) {
-                if (observation.request?.isDone == true) restart(read)
-                else observation.requiresRefresh = true
-            }
-        }
-    }
-
     // Current values are independent of the still-running native refresh.
     @Synchronized
     fun results(read: LibraryRead): ListenableFuture<String> {
@@ -98,7 +88,11 @@ internal class MediaLibraryReads(private val query: (String, String?) -> Listena
     fun failure(read: LibraryRead): Throwable? = observations[read]?.error
 
     @Synchronized
-    fun hasObservedFolders(read: LibraryRead): Boolean = observations[read]?.hasObservedFolders == true
+    fun isCatalogLoading(read: LibraryRead): Boolean = observations[read]?.isCatalogComplete != true
+
+    @Synchronized
+    fun hasConfirmedRecommendationFolders(read: LibraryRead): Boolean =
+        observations[read]?.hasConfirmedRecommendationFolders == true
 
     // Native tagged catalog envelopes are decoded only at this boundary.
     @Synchronized
@@ -116,23 +110,17 @@ internal class MediaLibraryReads(private val query: (String, String?) -> Listena
             is String -> JSONObject().put(identity, JSONObject())
             else -> return
         }
-        if (query.has("RecommendationFolders") && event.optJSONObject("snapshot")?.optString("knowledge") == "observed_response") {
+        val status = event.optJSONObject("snapshot")
+        if (query.has("RecommendationFolders") && status?.optString("knowledge") == "observed_response" &&
+            (status.optString("phase") == "ready" || status.optBoolean("is_server_complete"))) {
             observations.toMap().forEach { (read, observation) ->
-                if (read.kind.command == "recommendations" && !observation.hasObservedFolders) {
-                    observation.hasObservedFolders = true
+                if (read.kind.command == "recommendations" && !observation.hasConfirmedRecommendationFolders) {
+                    observation.hasConfirmedRecommendationFolders = true
                     onChanged?.invoke(read)
                 }
             }
         }
         observations.toMap().forEach { (read, observation) ->
-            if (read.kind == LibraryReadKind.LibraryPlaylists) {
-                if (query.has(read.kind.catalog) && event.optString("type") == "catalog_read_changed" &&
-                    event.optJSONObject("snapshot")?.optString("phase") == "invalidated") {
-                    release(read)
-                    onInvalidated?.invoke(read)
-                }
-                return@forEach
-            }
             if (read.kind.command == "recommendations") {
                 if (event.optString("type") == "catalog_read_changed" &&
                     event.optJSONObject("snapshot")?.optString("phase") == "invalidated" &&
@@ -148,9 +136,14 @@ internal class MediaLibraryReads(private val query: (String, String?) -> Listena
             } else if (identity.optString("item_id") != read.itemId || identity.optString("provider") != read.provider) return@forEach
             if (read.kind == LibraryReadKind.SimilarArtists && identity.optInt("limit", -1) != 50) return@forEach
             if (read.kind == LibraryReadKind.PlaylistTracks && identity.optBoolean("allow_dynamic_tracks")) return@forEach
-            if (event.optString("type") == "catalog_read_changed" && event.optJSONObject("snapshot")?.optString("phase") == "invalidated") {
-                release(read)
-                onInvalidated?.invoke(read)
+            if (event.optString("type") == "catalog_read_changed") {
+                when (event.optJSONObject("snapshot")?.optString("phase")) {
+                    "ready", "failed" -> completeCatalog(read, observation)
+                    "invalidated" -> {
+                        release(read)
+                        onInvalidated?.invoke(read)
+                    }
+                }
             } else if (event.optString("type") == "catalog_updated") {
                 event.optJSONObject("value")?.optJSONArray(read.kind.value)?.let { accept(read, observation, it.toString()) }
             }
@@ -166,7 +159,6 @@ internal class MediaLibraryReads(private val query: (String, String?) -> Listena
             currentValue = previous.currentValue
             recommendation = previous.recommendation
             recommendationSequence = previous.recommendationSequence
-            hasObservedFolders = previous.hasObservedFolders
         })
     }
 
@@ -188,6 +180,7 @@ internal class MediaLibraryReads(private val query: (String, String?) -> Listena
                             acceptRecommendation(read, created, JSONObject(checkNotNull(value)))
                         } else {
                             accept(read, created, JSONArray(checkNotNull(value)).toString())
+                            completeCatalog(read, created)
                         }
                     } catch (error: Exception) { fail(read, created, error) }
                 }
@@ -201,6 +194,13 @@ internal class MediaLibraryReads(private val query: (String, String?) -> Listena
     }
 
     // Owner identity rejects terminal results from canceled or replaced requests.
+    @Synchronized
+    private fun completeCatalog(read: LibraryRead, observation: Observation) {
+        if (isClosed || observations[read] !== observation || observation.isCatalogComplete) return
+        observation.isCatalogComplete = true
+        if (observation.currentValue == "[]") onChanged?.invoke(read)
+    }
+
     private fun observesRecommendationQuery(value: String?, query: JSONObject): Boolean {
         if (query.has("RecommendationFolders")) return true
         val folderQuery = query.optJSONObject("RecommendationItems")
@@ -289,6 +289,7 @@ internal class MediaLibraryReads(private val query: (String, String?) -> Listena
     @Synchronized
     private fun fail(read: LibraryRead, observation: Observation, error: Throwable) {
         if (!isClosed && observations[read] === observation) {
+            observation.isCatalogComplete = true
             observation.error = error
             if (observation.currentValue == null) observation.firstValue.setException(error)
             onChanged?.invoke(read)

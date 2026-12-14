@@ -86,7 +86,7 @@ pub(crate) async fn load_initial_user_data(
     playlists.and(favorites)
 }
 
-// Every sidebar playlist observes local data independently of queued background HTTP reads.
+// Sidebar playlists publish cached tracks without waiting for other server responses.
 pub(crate) async fn load_initial_playlist_tracks(
     catalog: &dyn CatalogClient,
     playlists: Vec<PrivatePlaylist>,

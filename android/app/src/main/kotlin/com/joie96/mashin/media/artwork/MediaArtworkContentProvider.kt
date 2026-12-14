@@ -14,7 +14,13 @@ open class MediaArtworkContentProvider : ContentProvider() {
     companion object {
         internal const val AUTHORITY = com.joie96.mashin.BuildConfig.APPLICATION_ID + ".mediaart"
         private const val REQUEST_PARAMETER = "request"
+        private const val INLINE_PARAMETER = "inline"
+        private const val MAX_INLINE_URI_LENGTH = 2048
+        private const val MAX_INLINE_CACHE_CHARS = 8 * 1024 * 1024
         private const val TAG = "MediaArtworkProvider"
+        private val inlinePaths = object : android.util.LruCache<String, String>(MAX_INLINE_CACHE_CHARS) {
+            override fun sizeOf(key: String, value: String): Int = value.length
+        }
 
         fun reviseUri(uri: Uri?, proxyId: String?, revision: Long): Uri? {
             if (uri == null || uri.authority != AUTHORITY) return null
@@ -22,12 +28,14 @@ open class MediaArtworkContentProvider : ContentProvider() {
             if (proxyId != null && request.optJSONObject("image")?.optString("proxy_id") != proxyId) return null
             return uri.buildUpon().clearQuery()
                 .appendQueryParameter(REQUEST_PARAMETER, request.toString())
+                .apply { uri.getQueryParameter(INLINE_PARAMETER)?.let { appendQueryParameter(INLINE_PARAMETER, it) } }
                 .appendQueryParameter("revision", revision.toString()).build()
         }
 
         fun retainRevision(previous: Uri?, next: Uri?): Uri? =
             if (previous != null && next != null && previous.authority == AUTHORITY && next.authority == AUTHORITY &&
-                previous.getQueryParameter(REQUEST_PARAMETER) == next.getQueryParameter(REQUEST_PARAMETER)) previous else next
+                previous.getQueryParameter(REQUEST_PARAMETER) == next.getQueryParameter(REQUEST_PARAMETER) &&
+                previous.getQueryParameter(INLINE_PARAMETER) == next.getQueryParameter(INLINE_PARAMETER)) previous else next
 
         // Album precedence and original metadata positions are shared by all Android consumers.
         fun buildUri(item: JSONObject): String? {
@@ -60,10 +68,15 @@ open class MediaArtworkContentProvider : ContentProvider() {
             if (proxyId.isEmpty() && image.optJSONObject("cached_inline") == null &&
                 !path.startsWith("data:") && !path.trimStart().startsWith('<')) return null
             val isInline = path.startsWith("data:") || path.trimStart().startsWith('<')
+            val inlineKey = if (isInline && path.length > MAX_INLINE_URI_LENGTH) {
+                if (path.length > MAX_INLINE_CACHE_CHARS) return null
+                val digest = java.security.MessageDigest.getInstance("SHA-256").digest(path.toByteArray(Charsets.UTF_8))
+                Base64.getUrlEncoder().withoutPadding().encodeToString(digest).also { inlinePaths.put(it, path) }
+            } else null
             val model = JSONObject()
                 .put("type", image.optString("type", "thumb"))
                 .put("provider", image.optString("provider", "builtin"))
-                .put("path", if (proxyId.isNotEmpty() && !isInline) "" else path)
+                .put("path", if (inlineKey != null || (proxyId.isNotEmpty() && !isInline)) "" else path)
                 .put("proxy_id", proxyId.takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
                 .put("remotely_accessible", image.optBoolean("remotely_accessible"))
             image.optJSONObject("cached_inline")?.let { model.put("cached_inline", it) }
@@ -76,6 +89,7 @@ open class MediaArtworkContentProvider : ContentProvider() {
                 .authority(AUTHORITY)
                 .appendPath("art")
                 .appendQueryParameter(REQUEST_PARAMETER, request.toString())
+                .apply { inlineKey?.let { appendQueryParameter(INLINE_PARAMETER, it) } }
                 .build()
                 .toString()
         }
@@ -100,6 +114,10 @@ open class MediaArtworkContentProvider : ContentProvider() {
             }
         }
         val request = uri.getQueryParameter(REQUEST_PARAMETER)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
+        uri.getQueryParameter(INLINE_PARAMETER)?.let { key ->
+            val path = inlinePaths.get(key) ?: return null
+            (request.optJSONObject("image") ?: return null).put("path", path)
+        }
         return openPipeHelper(uri, "image/*", null, request) { output, _, _, _, _ ->
             runCatching {
                 ParcelFileDescriptor.AutoCloseOutputStream(output).use { stream ->

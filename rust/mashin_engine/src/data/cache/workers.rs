@@ -11,7 +11,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use rusqlite::{Connection, Transaction};
-use tokio::sync::{oneshot, watch, Semaphore};
+use tokio::sync::{oneshot, watch, OwnedSemaphorePermit, Semaphore};
 
 use super::database::{
     read_metadata, CacheError, CacheFileMetadata, CacheWalMaintenance, MediaDatabase, WorkerConnections,
@@ -30,6 +30,7 @@ pub(super) struct CatalogReadContext {
 
 tokio::task_local! {
     pub(super) static CATALOG_READ: CatalogReadContext;
+    pub(super) static CATALOG_PLAYLIST_LANE: Option<Arc<OwnedSemaphorePermit>>;
 }
 
 struct CatalogReadLog(Option<CatalogReadContext>);
@@ -284,6 +285,10 @@ impl DatabaseWorkers {
             OperationKind::Read => CATALOG_READ.try_with(|context| *context).ok(),
             OperationKind::Write => None,
         };
+        let playlist_lane = match kind {
+            OperationKind::Read => CATALOG_PLAYLIST_LANE.try_with(Clone::clone).ok().flatten(),
+            OperationKind::Write => None,
+        };
         static NEXT_SQL_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let sql_id = NEXT_SQL_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let origin = std::any::type_name::<Operation>();
@@ -292,6 +297,7 @@ impl DatabaseWorkers {
         let job: DatabaseJob = Box::new(move |connection| {
             let logger = crate::logging::Logger::new("Cache.SQL");
             let catalog = CatalogReadLog(catalog_read);
+            let _playlist_lane = playlist_lane;
             if matches!(kind, OperationKind::Read) && response.is_closed() {
                 logger.trace(format_args!("sql_id={sql_id} operation={kind:?} stage=skipped reason=consumer_canceled origin={origin}{catalog}"));
                 return;
@@ -590,6 +596,30 @@ mod tests {
             .unwrap();
         assert!(!has_context);
         workers.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn canceled_catalog_read_holds_playlist_lane_until_worker_finishes() {
+        let directory = tempfile::tempdir().unwrap();
+        let workers = workers(&directory.path().to_owned()).await;
+        let lane = Arc::new(Semaphore::new(1));
+        let permit = Arc::new(lane.clone().acquire_owned().await.unwrap());
+        let (started, ready) = oneshot::channel();
+        let (release, hold) = mpsc::channel();
+        let mut read = Box::pin(CATALOG_PLAYLIST_LANE.scope(Some(permit), workers.read_snapshot(move |_| {
+            started.send(()).unwrap();
+            let _ = hold.recv_timeout(Duration::from_secs(5));
+            Ok(())
+        })));
+        tokio::select! {
+            result = &mut read => panic!("read completed before cancellation: {result:?}"),
+            result = ready => result.unwrap(),
+        }
+        drop(read);
+        assert!(lane.try_acquire().is_err());
+        release.send(()).unwrap();
+        workers.shutdown().await.unwrap();
+        assert!(lane.try_acquire().is_ok());
     }
 
     #[test]

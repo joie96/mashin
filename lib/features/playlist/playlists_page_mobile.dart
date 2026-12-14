@@ -195,6 +195,13 @@ class _PlaylistsPageMobileState extends State<PlaylistsPageMobile> {
             ),
           ),
         ),
+        if (_controller.isLoading && _controller.playlists.isNotEmpty)
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: LinearProgressIndicator(),
+            ),
+          ),
         SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           sliver: MediaTableSectionMobile<Playlist>(

@@ -234,13 +234,15 @@ void main() {
     userData.currentPlaylists = [playlist];
     userData.currentTracks = [track];
     userData.publish();
-    await tester.pumpAndSettle();
+    await tester.pump();
     expect(completion.isCompleted, isFalse);
     expect(find.text('Playlist'), findsOneWidget);
     expect(find.text('1 Titel • 2m'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
     completion.completeError(StateError('offline'));
     await tester.pumpAndSettle();
     expect(find.text('Playlist'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(
       find.text('Wiedergabelisten konnten nicht geladen werden.'),
       findsNothing,

@@ -211,14 +211,18 @@ internal class MediaLibraryBrowser(
     }
 
     // Rust events retry only requests that are still waiting for their snapshot data.
+    fun onUserDataAvailable() {
+        updateParents((pendingBrowses.map { it.parentId } + deliveredParents.keys)
+            .filter { it == "node:playlists" || it.startsWith("favorites:") }.toSet())
+    }
+
     fun onCoreEvent(eventType: String, proxyId: String? = null, artworkRevision: Long? = null, catalogEvent: JSONObject? = null) {
         if (isClosed) return
         if (catalogEvent != null) queryRequests.onCoreEvent(catalogEvent)
         if (catalogEvent != null) search.onCatalogEvent(catalogEvent)
         if (catalogEvent != null) catalogReads.onCoreEvent(catalogEvent)
         if (eventType == "recommendations_changed") catalogReads.refreshRecommendations()
-        if (eventType in setOf("user_data_changed", "user_data_metadata_changed")) catalogReads.refreshLibraryPlaylists()
-        if ((eventType == "cache_cleared" && artworkRevision == null) || eventType in setOf("provider_instances_changed", "session_changed")) {
+        if ((eventType == "cache_cleared" && artworkRevision == null) || eventType == "session_changed") {
             readRevision.incrementAndGet()
             activeRequests.keys.toList().forEach { it.cancel(false) }
             search.invalidate()
@@ -233,7 +237,9 @@ internal class MediaLibraryBrowser(
             serializedTrackLists.clear()
             trackStarts.clear()
             libraryItemsById.clear()
-            deliveredParents.keys.forEach { parent -> activeSession.get()?.notifyChildrenChanged(parent, 0, null) }
+            deliveredParents.keys.forEach { parent ->
+                activeSession.get()?.notifyChildrenChanged(parent, 0, null)
+            }
             if (eventType == "session_changed") {
                 controllerSearches.clear()
                 deliveredParents.clear()
@@ -577,9 +583,7 @@ internal class MediaLibraryBrowser(
         "home:topAlbums" -> recommendationItems(parentId, "user_top_albums_monthly", "album")
         "home:albumRecommendations" -> recommendationItems(parentId, "user_album_recommendations", "album")
         "home:rediscovery" -> recommendationItems(parentId, "user_rediscovery_tracks", "track")
-        "home:recent" -> catalogValue(parentId, LibraryRead(LibraryReadKind.Recent))?.let {
-            LibraryChildren(mediaItemsFromJson(parentId, it, true, mediaType = "track"))
-        } ?: LibraryChildren(emptyList(), true)
+        "home:recent" -> catalogItems(parentId, LibraryRead(LibraryReadKind.Recent))
         "discover:artistRadio" -> discoverRecommendationItems(parentId, "global_artist_radio_playlists", "playlist")
         "discover:globalTracks" -> discoverRecommendationItems(parentId, "global_top_tracks", "track")
         "discover:globalArtists" -> discoverRecommendationItems(parentId, "global_top_artists", "artist")
@@ -626,19 +630,9 @@ internal class MediaLibraryBrowser(
 
     private fun playlistItems(): LibraryChildren {
         val data = userDataSnapshot()
-        val source = catalogValue("node:playlists", LibraryRead(LibraryReadKind.LibraryPlaylists))
-        val playlists = linkedMapOf<Pair<String, String>, JSONObject>()
-        fun addItems(items: JSONArray?) {
-            if (items == null) return
-            for (index in 0 until items.length()) {
-                val item = items.optJSONObject(index) ?: continue
-                playlists[item.optString("provider") to item.optString("item_id")] = item
-            }
-        }
-        addItems(source?.let(::JSONArray))
-        addItems(data.optJSONArray("playlists"))
-        return LibraryChildren(mediaItemsFromJson("node:playlists", JSONArray(playlists.values.toList()).toString(), mediaType = "playlist"),
-            source == null || data.optBoolean("is_loading_playlists"))
+        val items = data.optJSONArray("playlists")
+        return LibraryChildren(mediaItemsFromJson("node:playlists", items?.toString(), mediaType = "playlist"),
+            data.optBoolean("is_loading_playlists"))
     }
 
     // Explorer folders preserve the media types and ordering of the native recommendation view.
@@ -693,7 +687,8 @@ internal class MediaLibraryBrowser(
             if (normalizePlaylistNames) {
                 val name = item.optString("name")
                 if (name.startsWith("Radio: ", ignoreCase = true)) {
-                    item.put("name", name.substring(7).trimStart())
+                    selected.put(JSONObject(item.toString()).put("name", name.substring(7).trimStart()))
+                    continue
                 }
             }
             selected.put(item)
@@ -707,9 +702,9 @@ internal class MediaLibraryBrowser(
     }
 
     private fun recommendationIsLoading(parentId: String, isLoading: Boolean, hasMatchingFolder: Boolean, count: Int): Boolean {
-        val read = parentReads.getValue(parentId)
+        val read = parentReads[parentId] ?: return isLoading
         if (count == 0 && isLoading) catalogReads.failure(read)?.let { throw IllegalStateException("Recommendation read failed", it) }
-        return isLoading && (hasMatchingFolder || !catalogReads.hasObservedFolders(read))
+        return isLoading && (hasMatchingFolder || !catalogReads.hasConfirmedRecommendationFolders(read))
     }
 
     // Private and provider playlist contents share the native cache/online observation.
@@ -783,15 +778,19 @@ internal class MediaLibraryBrowser(
             LibraryReadKind.SimilarArtists -> R.drawable.favorite
             else -> null
         }
-        val value = catalogValue(parentId, LibraryRead(kind, item.getString("item_id"), item.getString("provider")))
-            ?: return LibraryChildren(emptyList(), true)
+        val read = LibraryRead(kind, item.getString("item_id"), item.getString("provider"))
+        return catalogItems(parentId, read, fallbackIconResource)
+    }
+
+    private fun catalogItems(parentId: String, read: LibraryRead, fallbackIconResource: Int? = null): LibraryChildren {
+        val value = catalogValue(parentId, read) ?: return LibraryChildren(emptyList(), true)
         return LibraryChildren(mediaItemsFromJson(
             parentId,
             value,
-            includeTrackListActions = kind.mediaType == "track",
+            includeTrackListActions = read.kind.mediaType == "track",
             fallbackIconResource = fallbackIconResource,
-            mediaType = kind.mediaType,
-        ))
+            mediaType = read.kind.mediaType,
+        ), catalogReads.isCatalogLoading(read))
     }
 
     private fun artistChildren(parentId: String): List<MediaItem> {

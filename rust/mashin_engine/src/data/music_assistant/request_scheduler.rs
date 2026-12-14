@@ -8,7 +8,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch, OwnedSemaphorePermit, Semaphore};
 
 #[derive(Clone)]
 enum ReadPayload {
@@ -28,9 +28,20 @@ pub(crate) struct RequestScheduler {
     inner: Arc<Inner>,
 }
 
-#[derive(Default)]
 struct Inner {
     state: Mutex<State>,
+    catalog_admission_changed: watch::Sender<()>,
+    playlist_cache_lane: Arc<Semaphore>,
+}
+
+impl Default for Inner {
+    fn default() -> Self {
+        Self {
+            state: Mutex::default(),
+            catalog_admission_changed: watch::channel(()).0,
+            playlist_cache_lane: Arc::new(Semaphore::new(1)),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -38,9 +49,23 @@ struct State {
     next_id: u64,
     active: usize,
     startup_leases: usize,
-    read_groups: HashMap<u64, RequestPriority>,
+    read_groups: HashMap<u64, ReadGroupState>,
     optional_read_groups: HashSet<u64>,
     jobs: HashMap<String, Job>,
+}
+
+struct ReadGroupState {
+    priority: RequestPriority,
+    is_waiting_for_first_result: bool,
+    is_playlist_tracks: bool,
+}
+
+impl State {
+    fn has_foreground_catalog_waiter(&self) -> bool {
+        self.read_groups.values().any(|group| {
+            group.priority == RequestPriority::Foreground && group.is_waiting_for_first_result
+        })
+    }
 }
 
 struct Job {
@@ -102,7 +127,7 @@ pub(super) fn command_read_key(command: &str, arguments: &Value) -> String {
 impl ReadGroup {
     #[cfg(test)]
     pub(crate) fn effective_priority(&self) -> RequestPriority {
-        self.inner.state.lock().unwrap().read_groups[&self.id]
+        self.inner.state.lock().unwrap().read_groups[&self.id].priority
     }
 
     #[cfg(test)]
@@ -119,6 +144,56 @@ impl ReadGroup {
     // A repository refresh propagates its group through mapping and all associated technical reads.
     pub(crate) async fn scope<T>(&self, operation: impl Future<Output = T>) -> T {
         READ_GROUP_ID.scope(self.id, operation).await
+    }
+
+    // Cache and HTTP admission share the lifetime of the first usable catalog result.
+    pub(crate) fn track_catalog_first_result(&self, is_playlist_tracks: bool) {
+        let mut state = self.inner.state.lock().expect("request scheduler lock poisoned");
+        let group = state.read_groups.get_mut(&self.id).expect("active read group exists");
+        group.is_waiting_for_first_result = true;
+        group.is_playlist_tracks = is_playlist_tracks;
+    }
+
+    pub(crate) fn finish_catalog_first_result(&self) {
+        let mut state = self.inner.state.lock().expect("request scheduler lock poisoned");
+        let group = state.read_groups.get_mut(&self.id).expect("active read group exists");
+        if std::mem::take(&mut group.is_waiting_for_first_result)
+            && group.priority == RequestPriority::Foreground
+        {
+            self.inner.catalog_admission_changed.send_replace(());
+            dispatch(&self.inner, &mut state);
+        }
+    }
+
+    // Hold at most one background playlist cache read through SQLite admission and execution.
+    pub(crate) async fn admit_catalog_cache_read(&self) -> (RequestPriority, Option<OwnedSemaphorePermit>) {
+        let mut changes = self.inner.catalog_admission_changed.subscribe();
+        let mut permit = None;
+        loop {
+            let has_foreground_waiter = {
+                let state = self.inner.state.lock().expect("request scheduler lock poisoned");
+                let group = &state.read_groups[&self.id];
+                if !group.is_playlist_tracks || group.priority != RequestPriority::Background {
+                    return (group.priority, None);
+                }
+                let has_foreground_waiter = state.has_foreground_catalog_waiter();
+                if !has_foreground_waiter && permit.is_some() {
+                    return (group.priority, permit);
+                }
+                has_foreground_waiter
+            };
+            if has_foreground_waiter {
+                drop(permit.take());
+                let _ = changes.changed().await;
+            } else {
+                tokio::select! {
+                    result = self.inner.playlist_cache_lane.clone().acquire_owned() => {
+                        permit = Some(result.expect("playlist cache lane is never closed"));
+                    }
+                    _ = changes.changed() => {}
+                }
+            }
+        }
     }
 
     // Reserve capacity before the local read races the first network request.
@@ -155,12 +230,15 @@ impl ReadGroup {
             .state
             .lock()
             .expect("request scheduler lock poisoned");
-        let priority = state
+        let group = state
             .read_groups
             .get_mut(&self.id)
             .expect("active read group exists");
-        *priority = (*priority).max(current_priority());
-        let priority = *priority;
+        let priority = group.priority.max(current_priority());
+        if priority != group.priority {
+            group.priority = priority;
+            self.inner.catalog_admission_changed.send_replace(());
+        }
         for job in state
             .jobs
             .values_mut()
@@ -179,10 +257,16 @@ impl Drop for ReadGroup {
             .state
             .lock()
             .expect("request scheduler lock poisoned");
-        state.read_groups.remove(&self.id);
+        let group = state.read_groups.remove(&self.id);
         state.optional_read_groups.remove(&self.id);
         for job in state.jobs.values_mut() {
             job.read_groups.remove(&self.id);
+        }
+        if group.is_some_and(|group| {
+            group.is_waiting_for_first_result && group.priority == RequestPriority::Foreground
+        }) {
+            self.inner.catalog_admission_changed.send_replace(());
+            dispatch(&self.inner, &mut state);
         }
     }
 }
@@ -201,7 +285,11 @@ impl RequestScheduler {
             .expect("request scheduler lock poisoned");
         state.next_id += 1;
         let id = state.next_id;
-        state.read_groups.insert(id, current_priority());
+        state.read_groups.insert(id, ReadGroupState {
+            priority: current_priority(),
+            is_waiting_for_first_result: false,
+            is_playlist_tracks: false,
+        });
         Arc::new(ReadGroup {
             inner: self.inner.clone(),
             id,
@@ -272,7 +360,7 @@ impl RequestScheduler {
             let group_id = READ_GROUP_ID.try_with(|id| *id).ok();
             let is_optional = group_id.is_some_and(|id| state.optional_read_groups.contains(&id));
             let priority = group_id
-                .and_then(|id| state.read_groups.get(&id).copied())
+                .and_then(|id| state.read_groups.get(&id).map(|group| group.priority))
                 .unwrap_or_else(current_priority)
                 .max(current_priority());
             let job = state.jobs.entry(key.clone()).or_insert_with(|| Job {
@@ -316,6 +404,7 @@ impl RequestScheduler {
 // Scheduling and completion keep at most one non-interactive request in flight.
 fn dispatch(inner: &Arc<Inner>, state: &mut State) {
     while state.active < 2 {
+    let has_foreground_waiter = state.has_foreground_catalog_waiter();
         let has_non_interactive_read = state.jobs.values().any(|job| {
             job.running.is_some() && (job.is_optional || job.priority < RequestPriority::Icon)
         });
@@ -325,6 +414,8 @@ fn dispatch(inner: &Arc<Inner>, state: &mut State) {
             .filter(|(_, job)| {
                 job.operation.is_some()
                     && (job.priority != RequestPriority::Background || state.startup_leases == 0)
+                    && !(has_foreground_waiter && job.priority == RequestPriority::Background
+                        && job.read_groups.iter().any(|id| state.read_groups.get(id).is_some_and(|group| group.is_playlist_tracks)))
                     && ((!job.is_optional && job.priority >= RequestPriority::Icon)
                         || !has_non_interactive_read)
             })
@@ -440,6 +531,87 @@ impl Drop for Subscription {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::repositories::with_request_priority;
+
+    // Catalog admission before the first displayable result.
+    async fn background_playlist(scheduler: &RequestScheduler) -> Arc<ReadGroup> {
+        let group = with_request_priority(RequestPriority::Background, async {
+            scheduler.create_read_group()
+        })
+        .await;
+        group.track_catalog_first_result(true);
+        group
+    }
+
+    #[tokio::test]
+    async fn playlist_cache_waits_for_foreground_and_serializes_background_reads() {
+        let scheduler = RequestScheduler::default();
+        let visible_albums = scheduler.create_read_group();
+        visible_albums.track_catalog_first_result(false);
+        let visible_search = scheduler.create_read_group();
+        visible_search.track_catalog_first_result(false);
+        let first = background_playlist(&scheduler).await;
+        let second = background_playlist(&scheduler).await;
+        let first_read = first.admit_catalog_cache_read();
+        let second_read = second.admit_catalog_cache_read();
+        tokio::pin!(first_read, second_read);
+
+        assert!(futures_util::poll!(&mut first_read).is_pending());
+        visible_albums.finish_catalog_first_result();
+        assert!(futures_util::poll!(&mut first_read).is_pending());
+        drop(visible_search);
+        let std::task::Poll::Ready((priority, permit)) = futures_util::poll!(&mut first_read) else {
+            panic!("playlist cache read must start after the final foreground waiter is gone");
+        };
+        assert_eq!(priority, RequestPriority::Background);
+        assert!(permit.is_some());
+        assert!(futures_util::poll!(&mut second_read).is_pending());
+        drop(permit);
+        assert!(futures_util::poll!(&mut second_read).is_ready());
+    }
+
+    #[tokio::test]
+    async fn playlist_http_waits_for_first_visible_result_not_refresh_completion() {
+        let scheduler = RequestScheduler::default();
+        let visible = scheduler.create_read_group();
+        visible.track_catalog_first_result(false);
+        let playlist = background_playlist(&scheduler).await;
+        let request = with_request_priority(RequestPriority::Background, playlist.scope(
+            scheduler.execute("playlist-tracks".into(), async { Ok(Value::Null) }),
+        ));
+        tokio::pin!(request);
+
+        assert!(futures_util::poll!(&mut request).is_pending());
+        assert_eq!(scheduler.inner.state.lock().unwrap().active, 0);
+        visible.finish_catalog_first_result();
+        assert_eq!(scheduler.inner.state.lock().unwrap().active, 1);
+        assert_eq!(request.await.unwrap(), Value::Null);
+    }
+
+    #[tokio::test]
+    async fn opening_a_waiting_playlist_promotes_its_shared_cache_and_http_reads() {
+        let scheduler = RequestScheduler::default();
+        let visible = scheduler.create_read_group();
+        visible.track_catalog_first_result(false);
+        let playlist = background_playlist(&scheduler).await;
+        let cache = playlist.admit_catalog_cache_read();
+        let request = with_request_priority(RequestPriority::Background, playlist.scope(
+            scheduler.execute("playlist-tracks".into(), async { Ok(Value::Null) }),
+        ));
+        tokio::pin!(cache, request);
+
+        assert!(futures_util::poll!(&mut cache).is_pending());
+        assert!(futures_util::poll!(&mut request).is_pending());
+        assert_eq!(scheduler.inner.state.lock().unwrap().active, 0);
+        playlist.promote_to_current_priority();
+        assert_eq!(scheduler.inner.state.lock().unwrap().active, 1);
+        let std::task::Poll::Ready((priority, permit)) = futures_util::poll!(&mut cache) else {
+            panic!("promoted playlist cache read must not wait for background admission");
+        };
+        assert_eq!(priority, RequestPriority::Foreground);
+        assert!(permit.is_none());
+        assert_eq!(request.await.unwrap(), Value::Null);
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn cached_refreshes_reserve_capacity_until_a_network_response_is_required() {

@@ -57,7 +57,7 @@ class PlaybackService : MediaLibraryService() {
     private var pendingPlaybackStarts = 0
     private var notificationUpdateGeneration = 0L
     private var isSnapshotRefreshQueued = false
-    private var isCoreReady = false
+    @Volatile private var isCoreReady = false
     private var isProcessingCommand = false
     private var isProcessingPlaybackStart = false
     private var executingRequest: PlaybackRequest? = null
@@ -79,7 +79,9 @@ class PlaybackService : MediaLibraryService() {
             dispatchCoreCommand(PlaybackRequest(PlaybackCommandKind.TransportPause))
         }
         RustCoreBridge.initializeCore(applicationContext)
-        val initializedBrowser = MediaLibraryBrowser(applicationContext, dispatchCommand = ::dispatchPlayerCommand)
+        val initializedBrowser = MediaLibraryBrowser(applicationContext, query = { kind, argument ->
+            if (kind == "getUserData" && !isCoreReady) null else RustCoreBridge.query(kind, argument)
+        }, dispatchCommand = ::dispatchPlayerCommand)
         browser = initializedBrowser
         val player = RustSessionPlayer(::dispatchPlayerCommand, initializedBrowser::startPlayback, initializedBrowser::resolveLibraryMediaItem)
         sessionPlayer = player
@@ -106,6 +108,7 @@ class PlaybackService : MediaLibraryService() {
                     if (!isDestroyed) {
                         applySnapshot(restoredSnapshot)
                         isCoreReady = true
+                        initializedBrowser.onUserDataAvailable()
                         executeNextCommand()
                     }
                 }
@@ -115,6 +118,7 @@ class PlaybackService : MediaLibraryService() {
                     if (!isDestroyed) {
                         initializationError = error.message ?: "Native session restore failed"
                         isCoreReady = true
+                        initializedBrowser.onUserDataAvailable()
                         executeNextCommand()
                     }
                 }

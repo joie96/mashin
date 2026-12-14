@@ -443,7 +443,8 @@ impl Application {
                 data.snapshot.apply_playlist_metadata(playlists, false)
             }
             InitialUserDataUpdate::Playlists(playlists) => {
-                data.snapshot.apply_playlist_metadata(playlists, true)
+                data.snapshot.apply_playlist_metadata(playlists, true);
+                data.snapshot.is_loading_playlists = false;
             }
             InitialUserDataUpdate::PlaylistTracks { item_id, items } => {
                 if let Some(playlist) = data
@@ -935,6 +936,16 @@ mod tests {
         .unwrap();
         let cached_tracks = playlist_events.lock().unwrap()[0].items.clone();
         assert_eq!(playlist_events.lock().unwrap().len(), 1);
+        application
+            .apply_initial_user_data_update(
+                generation,
+                InitialUserDataUpdate::Playlists(vec![playlist.clone()]),
+            )
+            .unwrap();
+        let snapshot = application.read_user_data().await.unwrap();
+        assert!(!snapshot.is_loading_playlists);
+        assert!(snapshot.is_loading_favorites);
+        assert_eq!(snapshot.playlists[0].items, cached_tracks);
         application
             .apply_initial_user_data_update(
                 generation,

@@ -80,7 +80,7 @@ class MediaLibraryReadsTest {
 
     @Test
     fun everyReadAcceptsKnownEmptyBeforeRefreshAndRetainsItOnFailure() {
-        LibraryReadKind.entries.filter { it.command != "recommendations" && it != LibraryReadKind.LibraryPlaylists }.forEach { kind ->
+        LibraryReadKind.entries.filter { it.command != "recommendations" }.forEach { kind ->
             val remote = SettableFuture.create<String>()
             val read = LibraryRead(kind, if (kind == LibraryReadKind.Recent) null else "id", "provider")
             val reads = MediaLibraryReads { command, _ -> assertEquals(kind.command, command); remote }
@@ -149,11 +149,15 @@ class MediaLibraryReadsTest {
         assertTrue(JSONObject(home.get()).getBoolean("is_loading"))
         assertFalse(explore.isDone)
         assertTrue(requests.none { it.isDone })
-        assertFalse(reads.hasObservedFolders(LibraryRead(LibraryReadKind.HomeRecommendations)))
-        reads.onCoreEvent(JSONObject().put("type", "catalog_read_changed")
-            .put("query", "RecommendationFolders")
-            .put("snapshot", JSONObject().put("knowledge", "observed_response")))
-        assertTrue(reads.hasObservedFolders(LibraryRead(LibraryReadKind.HomeRecommendations)))
+        val homeRead = LibraryRead(LibraryReadKind.HomeRecommendations)
+        val status = JSONObject().put("knowledge", "observed_response").put("phase", "refreshing")
+        val event = JSONObject().put("type", "catalog_read_changed")
+            .put("query", "RecommendationFolders").put("snapshot", status)
+        reads.onCoreEvent(event)
+        assertFalse(reads.hasConfirmedRecommendationFolders(homeRead))
+        status.put("is_server_complete", true)
+        reads.onCoreEvent(event)
+        assertTrue(reads.hasConfirmedRecommendationFolders(homeRead))
         reads.close()
     }
 

@@ -103,12 +103,8 @@ mod tests {
     use crate::application::queries::ApplicationQuery;
 
     #[test]
-    fn library_playlists_query_uses_the_strict_native_envelope() {
-        let request: NativeOperationRequest = serde_json::from_value(
-            serde_json::json!({"requestId":42,"kind":"libraryPlaylists"}),
-        ).unwrap();
-        assert!(matches!(request.operation, NativeOperation::Query(ApplicationQuery::LibraryPlaylists {})));
-        assert!(super::decode_query("libraryPlaylists", Some(r#"{"unexpected":true}"#)).is_err());
+    fn retired_library_playlists_query_is_rejected() {
+        assert!(super::decode_query("libraryPlaylists", None).is_err());
     }
 
     #[test]

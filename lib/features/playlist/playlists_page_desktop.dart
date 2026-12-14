@@ -67,6 +67,8 @@ class _PlaylistsPageDesktopState extends State<PlaylistsPageDesktop> {
             icon: const Icon(Icons.add_outlined),
           ),
         ),
+        if (_controller.isLoading && _controller.playlists.isNotEmpty)
+          const LinearProgressIndicator(),
         MediaTableSectionDesktop<Playlist>(
           title: 'Playlists',
           items: _controller.playlists,

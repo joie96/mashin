@@ -140,10 +140,17 @@ impl ApplicationState {
     }
 
     pub(crate) fn user_data_snapshot(&self) -> Result<UserDataSnapshot, String> {
-        self.user_data
-            .as_ref()
-            .map(|state| state.project_snapshot())
-            .ok_or_else(|| "user data is not loaded".to_string())
+        if let Some(state) = &self.user_data {
+            return Ok(state.project_snapshot());
+        }
+        if self.connection.is_some() {
+            return Ok(UserDataSnapshot {
+                is_loading_favorites: true,
+                is_loading_playlists: true,
+                ..UserDataSnapshot::default()
+            });
+        }
+        Err("user data is not loaded".to_owned())
     }
 
     // Transport ownership is transferred only after a replacement commits or rolls back.

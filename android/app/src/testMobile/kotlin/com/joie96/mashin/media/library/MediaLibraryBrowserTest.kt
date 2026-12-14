@@ -55,8 +55,6 @@ class MediaLibraryBrowserTest {
                 userData.toString()
             } else if (kind == "recentlyPlayedTracks") {
                 "[]"
-            } else if (kind == "libraryPlaylists") {
-                results[kind]?.toString() ?: "[]"
             } else {
                 val reference = JSONObject(checkNotNull(argument))
                 references.add(kind to reference)
@@ -234,18 +232,19 @@ class MediaLibraryBrowserTest {
     }
 
     @Test
-    fun playlistsIncludeTheFullLibraryWithoutDuplicatingPrivatePlaylists() {
-        val privatePlaylist = item("private", "playlist").put("provider", "library")
-        userData = JSONObject().put("playlists", JSONArray().put(privatePlaylist))
-        results["libraryPlaylists"] = JSONArray().put(privatePlaylist)
-            .put(item("shared", "playlist")).put(item("provider", "playlist")).put(item("another", "playlist"))
-        val playlists = children("node:playlists")
-        assertEquals(listOf("private", "shared", "provider", "another"), playlists.map { it.mediaMetadata.title.toString() })
-        assertEquals(playlists.drop(2).map { it.mediaId }, checkNotNull(browser.onGetChildren(
-            session, controller, "node:playlists", 1, 2, null).get(5, TimeUnit.SECONDS).value).map { it.mediaId })
-        results["libraryPlaylists"] = JSONArray().put(item("new", "playlist"))
+    fun playlistsUseCachedPrivateSnapshotDuringRefreshAndKeepFavoritesSeparate() {
+        val own = JSONArray().put(item("private", "playlist").put("provider", "library"))
+        val favorites = JSONObject().put("playlists", JSONArray().put(item("favorite", "playlist")))
+        userData = JSONObject().put("is_loading_playlists", true).put("playlists", own).put("favorites", favorites)
+        assertEquals(listOf("private"), children("node:playlists").map { it.mediaMetadata.title.toString() })
+        assertEquals(listOf("favorite"), children("favorites:playlists").map { it.mediaMetadata.title.toString() })
+
+        val updated = JSONArray().put(own.getJSONObject(0)).put(item("new", "playlist").put("provider", "library"))
+        userData = JSONObject().put("playlists", updated).put("favorites", favorites)
         browser.onCoreEvent("user_data_metadata_changed")
-        assertEquals(listOf("new", "private"), children("node:playlists").map { it.mediaMetadata.title.toString() })
+        assertEquals(listOf("private", "new"), children("node:playlists").map { it.mediaMetadata.title.toString() })
+        val secondPage = browser.onGetChildren(session, controller, "node:playlists", 1, 1, null)
+        assertEquals("new", checkNotNull(secondPage.get(5, TimeUnit.SECONDS).value).single().mediaMetadata.title)
     }
 
     @Test
@@ -253,9 +252,11 @@ class MediaLibraryBrowserTest {
         userData = JSONObject().put("is_loading_playlists", true)
         val metadata = browser.onGetChildren(session, controller, "node:playlists", 0, Int.MAX_VALUE, null)
         assertThrows(TimeoutException::class.java) { metadata.get(100, TimeUnit.MILLISECONDS) }
+        browser.onCoreEvent("provider_instances_changed")
+        assertThrows(TimeoutException::class.java) { metadata.get(100, TimeUnit.MILLISECONDS) }
 
         val playlist = item("private", "playlist").put("provider", "library").put("is_loading_tracks", true)
-        userData = JSONObject().put("is_loading_playlists", false).put("playlists", JSONArray().put(playlist))
+        userData = JSONObject().put("is_loading_playlists", true).put("playlists", JSONArray().put(playlist))
         browser.onCoreEvent("user_data_metadata_changed")
         val mediaId = checkNotNull(metadata.get(5, TimeUnit.SECONDS).value).single().mediaId
         results["playlistTracks:private"] = JSONArray().put(item("private-track", "track"))
@@ -273,10 +274,8 @@ class MediaLibraryBrowserTest {
             item("private", "playlist").put("provider", "library").put("is_loading_tracks", true)))
         val scoped = MediaLibraryBrowser(RuntimeEnvironment.getApplication(), query = { _, _ -> snapshot.toString() },
             catalogQuery = { command, _ ->
-                if (command == "libraryPlaylists") Futures.immediateFuture("[]") else {
-                    assertEquals("playlistTracks", command)
-                    com.google.common.util.concurrent.SettableFuture.create<String>().also(started::add)
-                }
+                assertEquals("playlistTracks", command)
+                com.google.common.util.concurrent.SettableFuture.create<String>().also(started::add)
             }) { Futures.immediateVoidFuture() }
         try {
             val parent = checkNotNull(scoped.onGetChildren(session, controller, "node:playlists", 0, 10, null)
@@ -598,6 +597,29 @@ class MediaLibraryBrowserTest {
             assertEquals(started.take(4).toSet(), canceled.toSet())
         } finally { scoped.close() }
         assertEquals(started.toSet(), canceled.toSet())
+    }
+
+    @Test
+    fun emptyCatalogCacheWaitsUntilRefreshConfirmsNoItems() {
+        val remote = com.google.common.util.concurrent.SettableFuture.create<String>()
+        val started = CountDownLatch(1)
+        val scoped = MediaLibraryBrowser(RuntimeEnvironment.getApplication(), catalogQuery = { _, _ -> started.countDown(); remote }) {
+            Futures.immediateVoidFuture()
+        }
+        try {
+            val pending = scoped.onGetChildren(session, controller, "home:recent", 0, 10, null)
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            scoped.onCoreEvent("provider_instances_changed")
+            assertFalse(remote.isCancelled)
+            val query = JSONObject().put("RecentlyPlayed", JSONObject().put("limit", 50))
+            scoped.onCoreEvent("catalog_updated", catalogEvent = JSONObject().put("type", "catalog_updated")
+                .put("query", query).put("value", JSONObject().put("Tracks", JSONArray())))
+            assertThrows(TimeoutException::class.java) { pending.get(100, TimeUnit.MILLISECONDS) }
+            scoped.onCoreEvent("catalog_read_changed", catalogEvent = JSONObject().put("type", "catalog_read_changed")
+                .put("query", query).put("snapshot", JSONObject().put("phase", "ready")))
+            assertTrue(checkNotNull(pending.get(5, TimeUnit.SECONDS).value).isEmpty())
+            assertFalse(remote.isDone)
+        } finally { scoped.close() }
     }
 
     @Test

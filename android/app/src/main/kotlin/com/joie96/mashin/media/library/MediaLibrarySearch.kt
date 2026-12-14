@@ -24,6 +24,7 @@ internal class MediaLibrarySearch(private val queryCore: (String, String?) -> Li
         var currentResult: ListenableFuture<String> = firstValue
         var request: ListenableFuture<*>? = null
         var error: Throwable? = null
+        var hasObservedEmpty = false
     }
     private class SearchRead {
         val categories = SearchMediaCategory.entries.associateWith { CategoryRead() }.toMutableMap()
@@ -115,11 +116,20 @@ internal class MediaLibrarySearch(private val queryCore: (String, String?) -> Li
         val query = arguments.optString("query")
         val read = searches[query] ?: return
         val category = SearchMediaCategory.entries.firstOrNull { it.mediaType == arguments.optString("media_type") } ?: return
-        if (event.optString("type") == "catalog_read_changed" &&
-            event.optJSONObject("snapshot")?.optString("phase") == "invalidated") {
-            searches.remove(query)
-            cancel(read)
-            onSearchInvalidated?.invoke(query)
+        if (event.optString("type") == "catalog_read_changed") {
+            when (event.optJSONObject("snapshot")?.optString("phase")) {
+                "invalidated" -> {
+                    searches.remove(query)
+                    cancel(read)
+                    onSearchInvalidated?.invoke(query)
+                }
+                "ready", "failed" -> {
+                    val categoryRead = read.categories.getValue(category)
+                    if (categoryRead.hasObservedEmpty && !categoryRead.firstValue.isDone) {
+                        accept(query, read, category, "[]", categoryRead, isComplete = true)
+                    }
+                }
+            }
             return
         }
         if (event.optString("type") != "catalog_updated") return
@@ -136,7 +146,8 @@ internal class MediaLibrarySearch(private val queryCore: (String, String?) -> Li
             Futures.addCallback(response, object : FutureCallback<String> {
                 override fun onSuccess(value: String?) {
                     try {
-                        accept(query, read, category, JSONObject(checkNotNull(value)).getJSONArray(category.resultKey).toString(), categoryRead)
+                        accept(query, read, category, JSONObject(checkNotNull(value)).getJSONArray(category.resultKey).toString(),
+                            categoryRead, isComplete = true)
                     } catch (error: Exception) { fail(query, read, category, error, categoryRead) }
                 }
                 override fun onFailure(error: Throwable) = fail(query, read, category, error, categoryRead)
@@ -150,10 +161,14 @@ internal class MediaLibrarySearch(private val queryCore: (String, String?) -> Li
     // Request completion cannot overwrite values owned by an evicted or closed search.
     @Synchronized
     private fun accept(query: String, read: SearchRead, category: SearchMediaCategory, value: String,
-        expected: CategoryRead = read.categories.getValue(category)) {
+        expected: CategoryRead = read.categories.getValue(category), isComplete: Boolean = false) {
         if (isClosed || searches[query] !== read || read.categories[category] !== expected) return
         val categoryRead = read.categories.getValue(category)
         categoryRead.error = null
+        if (value == "[]" && !categoryRead.firstValue.isDone && !isComplete) {
+            categoryRead.hasObservedEmpty = true
+            return
+        }
         if (categoryRead.currentValue == value) return
         categoryRead.currentValue = value
         val wasPublished = categoryRead.firstValue.isDone
@@ -170,6 +185,9 @@ internal class MediaLibrarySearch(private val queryCore: (String, String?) -> Li
         expected: CategoryRead = read.categories.getValue(category)) {
         if (isClosed || searches[query] !== read || read.categories[category] !== expected) return
         val categoryRead = read.categories.getValue(category)
+        if (categoryRead.hasObservedEmpty && !categoryRead.firstValue.isDone) {
+            accept(query, read, category, "[]", categoryRead, isComplete = true)
+        }
         categoryRead.error = error
         if (categoryRead.currentValue == null) categoryRead.firstValue.setException(error)
     }
