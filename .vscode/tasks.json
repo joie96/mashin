@@ -1,24 +1,41 @@
 {
 	"version": "2.0.0",
 	"tasks": [
+		// Debug builds
 		{
-			"label": "Rust Mashin Engine: Android arm64 Debug",
+			"label": "Build Debug: Android Mobile arm64",
 			"type": "shell",
-			"command": "& '${workspaceFolder}/scripts/build_mashin_engine/build_mashin_engine.ps1' -Profile Debug -PlatformSelection AndroidArm64",
+			"command": "flutter build apk --debug --flavor mobile --target lib/main_mobile.dart --target-platform android-arm64",
+			"dependsOn": "Rust Mashin Engine: Android arm64 Debug",
+			"group": "build",
 			"problemMatcher": []
 		},
 		{
-			"label": "Rust Mashin Engine: Windows x64 Debug",
+			"label": "Build Debug: Android TV arm64",
 			"type": "shell",
-			"command": "& '${workspaceFolder}/scripts/build_mashin_engine/build_mashin_engine.ps1' -Profile Debug -PlatformSelection WindowsX64",
+			"command": "flutter build apk --debug --flavor tv --target lib/main_tv.dart --target-platform android-arm64",
+			"dependsOn": "Rust Mashin Engine: Android arm64 Debug",
+			"group": "build",
 			"problemMatcher": []
 		},
 		{
-			"label": "Rust Mashin Engine: Windows arm64 Debug",
+			"label": "Build Debug: Windows x64",
 			"type": "shell",
-			"command": "& '${workspaceFolder}/scripts/build_mashin_engine/build_mashin_engine.ps1' -Profile Debug -PlatformSelection WindowsArm64",
+			"command": "flutter build windows --debug --target lib/main_desktop.dart",
+			"dependsOn": "Prepare Debug: Windows x64",
+			"group": "build",
 			"problemMatcher": []
 		},
+		{
+			"label": "Build Debug: Windows arm64",
+			"type": "shell",
+			"command": "flutter build windows --debug --target lib/main_desktop.dart",
+			"dependsOn": "Prepare Debug: Windows arm64",
+			"group": "build",
+			"problemMatcher": []
+		},
+
+		// Release builds
 		{
 			"label": "Build Release: Android Mobile arm64",
 			"type": "shell",
@@ -74,6 +91,8 @@
 			},
 			"problemMatcher": []
 		},
+
+		// Release and publish
 		{
 			"label": "Build Release & Publish: All Platforms",
 			"type": "shell",
@@ -84,6 +103,29 @@
 				"focus": true,
 				"panel": "dedicated"
 			},
+			"problemMatcher": []
+		},
+
+		// Internal native engine and debug preparation
+		{
+			"label": "Rust Mashin Engine: Android arm64 Debug",
+			"type": "shell",
+			"command": "& '${workspaceFolder}/scripts/build_mashin_engine/build_mashin_engine.ps1' -Profile Debug -PlatformSelection AndroidArm64",
+			"hide": true,
+			"problemMatcher": []
+		},
+		{
+			"label": "Prepare Debug: Windows x64",
+			"type": "shell",
+			"command": "& '${workspaceFolder}/scripts/prepare_windows_debug.ps1' -Architecture x64",
+			"hide": true,
+			"problemMatcher": []
+		},
+		{
+			"label": "Prepare Debug: Windows arm64",
+			"type": "shell",
+			"command": "& '${workspaceFolder}/scripts/prepare_windows_debug.ps1' -Architecture arm64",
+			"hide": true,
 			"problemMatcher": []
 		}
 	]
