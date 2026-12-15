@@ -69,6 +69,8 @@ class PlaybackService : MediaLibraryService() {
             .apply { setReferenceCounted(false) }
     }
 
+    private lateinit var sessionCallback: PlaybackSessionCallback
+
     // Service lifecycle and native session ownership.
     override fun onCreate() {
         super.onCreate()
@@ -85,8 +87,8 @@ class PlaybackService : MediaLibraryService() {
         browser = initializedBrowser
         val player = RustSessionPlayer(::dispatchPlayerCommand, initializedBrowser::startPlayback, initializedBrowser::resolveLibraryMediaItem)
         sessionPlayer = player
-        val callback = PlaybackSessionCallback(packageName, initializedBrowser, readSnapshot = { snapshot }, dispatchCommand = ::dispatchCoreCommand)
-        val session = MediaLibrarySession.Builder(this, player, callback)
+        sessionCallback = PlaybackSessionCallback(packageName, initializedBrowser, readSnapshot = { snapshot }, dispatchCommand = ::dispatchCoreCommand)
+        val session = MediaLibrarySession.Builder(this, player, sessionCallback)
             .apply { notificationProvider.sessionActivity?.let { setSessionActivity(it) } }
             .setMediaButtonPreferences(PlaybackSessionActions.buttons(snapshot))
             .build()
@@ -317,10 +319,11 @@ class PlaybackService : MediaLibraryService() {
         snapshot = projected
         sessionPlayer?.updateState(projected)
         if (previousSnapshot.isCurrentItemFavorite != projected.isCurrentItemFavorite ||
+            previousSnapshot.isAutoplayEnabled != projected.isAutoplayEnabled ||
             previousSnapshot.isShuffleEnabled != projected.isShuffleEnabled ||
             previousSnapshot.repeatMode != projected.repeatMode ||
             (previousSnapshot.serializedCurrentMediaItem == null) != (projected.serializedCurrentMediaItem == null)) {
-            mediaLibrarySession?.setMediaButtonPreferences(PlaybackSessionActions.buttons(projected))
+            mediaLibrarySession?.let(sessionCallback::updateButtons)
         }
         if (projected.hasPlaybackIntent && projected.isLocalPlayback) {
             if (!wakeLock.isHeld) wakeLock.acquire()

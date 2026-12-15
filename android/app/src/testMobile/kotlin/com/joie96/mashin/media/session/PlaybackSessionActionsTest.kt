@@ -39,6 +39,23 @@ class PlaybackSessionActionsTest {
     }
 
     @Test
+    fun automotiveButtonsPlaceFavoriteBeforeAutoplayShuffleAndRepeat() {
+        val snapshot = PlaybackSnapshot.empty().copy(serializedCurrentMediaItem = mediaItem)
+        val buttons = PlaybackSessionActions.buttons(snapshot, isAutomotive = true)
+        assertEquals(listOf(PlaybackSessionActions.toggleCurrentItemFavorite, PlaybackSessionActions.toggleAutoplay,
+            PlaybackSessionActions.toggleShuffle, PlaybackSessionActions.cycleRepeatMode), buttons.map { it.sessionCommand })
+        assertEquals(CommandButton.SLOT_BACK, buttons.first().slots[0])
+        assertEquals(CommandButton.SLOT_FORWARD_SECONDARY, buttons[1].slots[0])
+        val enabled = snapshot.copy(isAutoplayEnabled = true)
+        assertTrue(buttons[1].iconResId != PlaybackSessionActions.buttons(enabled, isAutomotive = true)[1].iconResId)
+        for (state in listOf(snapshot, enabled)) {
+            val request = PlaybackSessionActions.request(PlaybackSessionActions.toggleAutoplay, state)!!
+            assertEquals(PlaybackCommandKind.SetAutoplay, request.kind)
+            assertEquals(!state.isAutoplayEnabled, JSONObject(request.arguments).getBoolean("enabled"))
+        }
+    }
+
+    @Test
     fun favoriteAndShuffleRequestsToggleTheCanonicalState() {
         for (isEnabled in listOf(false, true)) {
             val snapshot = PlaybackSnapshot.empty().copy(serializedCurrentMediaItem = mediaItem,

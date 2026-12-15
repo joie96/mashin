@@ -5,6 +5,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
 import androidx.media3.session.SessionCommand
+import com.joie96.mashin.R
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -12,6 +13,7 @@ import org.json.JSONObject
 @UnstableApi
 internal object PlaybackSessionActions {
     val toggleCurrentItemFavorite = SessionCommand("mashin.toggleCurrentItemFavorite", Bundle.EMPTY)
+    val toggleAutoplay = SessionCommand("mashin.toggleAutoplay", Bundle.EMPTY)
     val toggleShuffle = SessionCommand("mashin.toggleShuffle", Bundle.EMPTY)
     val cycleRepeatMode = SessionCommand("mashin.cycleRepeatMode", Bundle.EMPTY)
     val commands = listOf(toggleCurrentItemFavorite, toggleShuffle, cycleRepeatMode)
@@ -24,6 +26,8 @@ internal object PlaybackSessionActions {
                 .put("mediaItems", JSONArray().put(JSONObject(mediaItem)))
                 .put("favorite", !snapshot.isCurrentItemFavorite).toString())
         }
+        toggleAutoplay.customAction -> PlaybackRequest(PlaybackCommandKind.SetAutoplay,
+            JSONObject().put("enabled", !snapshot.isAutoplayEnabled).toString())
         toggleShuffle.customAction -> PlaybackRequest(PlaybackCommandKind.TransportShuffle,
             JSONObject().put("enabled", !snapshot.isShuffleEnabled).toString())
         cycleRepeatMode.customAction -> PlaybackRequest(PlaybackCommandKind.TransportRepeatMode,
@@ -51,18 +55,28 @@ internal object PlaybackSessionActions {
         return snapshot.copy(isCurrentItemFavorite = isFavorite)
     }
 
-    // Secondary slots preserve previous/next; overflow remains available on smaller surfaces.
-    fun buttons(snapshot: PlaybackSnapshot): List<CommandButton> = listOf(
+    // Automotive hosts use the back slot for favorites and keep next available.
+    fun buttons(snapshot: PlaybackSnapshot, isAutomotive: Boolean = false): List<CommandButton> = listOfNotNull(
         CommandButton.Builder(if (snapshot.isCurrentItemFavorite) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
             .setSessionCommand(toggleCurrentItemFavorite)
             .setDisplayName(if (snapshot.isCurrentItemFavorite) "Favorit entfernen" else "Favorit hinzuf\u00fcgen")
             .setEnabled(snapshot.serializedCurrentMediaItem != null)
-            .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)
+            .setSlots(if (isAutomotive) CommandButton.SLOT_BACK else CommandButton.SLOT_BACK_SECONDARY,
+                CommandButton.SLOT_OVERFLOW)
             .build(),
+        if (isAutomotive) CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+            .setCustomIconResId(if (snapshot.isAutoplayEnabled) R.drawable.ic_autoplay_on else R.drawable.ic_autoplay_off)
+            .setSessionCommand(toggleAutoplay)
+            .setDisplayName(if (snapshot.isAutoplayEnabled) "Autoplay ausschalten" else "Autoplay einschalten")
+            .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
+            .build() else null,
         CommandButton.Builder(if (snapshot.isShuffleEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
             .setSessionCommand(toggleShuffle)
             .setDisplayName(if (snapshot.isShuffleEnabled) "Zufallsmodus ausschalten" else "Zufallsmodus einschalten")
-            .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
+            .apply {
+                if (isAutomotive) setSlots(CommandButton.SLOT_OVERFLOW)
+                else setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
+            }
             .build(),
         CommandButton.Builder(when (snapshot.repeatMode) {
             Player.REPEAT_MODE_ALL -> CommandButton.ICON_REPEAT_ALL

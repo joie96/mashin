@@ -45,6 +45,7 @@ class PlaybackSnapshotMapperTest {
     fun playerStateUpdatesRetainQueueMetadataAndFavorites() {
         val state = JSONObject("""{"activeMode":"local","playbackState":"playing","currentQueueItemId":"queue:1","durationMillis":60000,"positionMillis":1000}""")
         val queue = JSONObject("""{"items":[{"queue_item_id":"queue:1","name":"Track","media_item":{"media_type":"track","item_id":"1","uri":"library://track/1"}}],"shuffleEnabled":true,"repeatMode":"one"}""")
+        assertTrue(PlaybackSnapshotMapper.fromPlayerState(state, queue.put("autoplayEnabled", true)).isAutoplayEnabled)
         val userData = JSONObject("""{"favorites":{"tracks":[{"uri":"library://track/1"}]}}""")
         val previous = PlaybackSnapshotMapper.fromPlayerState(state, queue, userData)
         for (status in listOf("playing", "paused", "seeking", "buffering")) {

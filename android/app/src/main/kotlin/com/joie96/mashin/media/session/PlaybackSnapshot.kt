@@ -20,6 +20,7 @@ internal data class PlaybackSnapshot(
     val repeatMode: Int,
     val mediaItems: List<MediaItem>,
     val currentIndex: Int,
+    val isAutoplayEnabled: Boolean = false,
     val isLocalPlayback: Boolean = true,
     val serializedCurrentMediaItem: String? = null,
     val isCurrentItemFavorite: Boolean = false,

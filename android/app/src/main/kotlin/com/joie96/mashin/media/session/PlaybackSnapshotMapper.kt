@@ -73,6 +73,7 @@ internal object PlaybackSnapshotMapper {
             volume = values.optInt("volume", 50).coerceIn(0, 100),
             isMuted = values.optBoolean("muted", false),
             isShuffleEnabled = queue.optBoolean("shuffleEnabled", false),
+            isAutoplayEnabled = queue.optBoolean("autoplayEnabled", false),
             repeatMode = when (queue.optString("repeatMode")) {
                 "one" -> Player.REPEAT_MODE_ONE
                 "all" -> Player.REPEAT_MODE_ALL

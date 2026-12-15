@@ -134,10 +134,15 @@ class PlaybackSessionCallbackTest {
                 val resolved = callback.onSetMediaItems(session, controller, listOf(children.value!!.first()), 0, 0).get()
                 assertEquals("mashin", resolved.mediaItems.first().localConfiguration?.uri?.scheme)
                 for (command in listOf(Player.COMMAND_PLAY_PAUSE, Player.COMMAND_SEEK_TO_NEXT,
-                    Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_GET_TIMELINE,
+                    Player.COMMAND_GET_TIMELINE,
                     Player.COMMAND_GET_CURRENT_MEDIA_ITEM, Player.COMMAND_GET_METADATA)) {
                     assertTrue("$packageName missing player command $command", result.availablePlayerCommands.contains(command))
                 }
+                val isAuto = packageName == "com.google.android.projection.gearhead"
+                assertEquals(!isAuto, result.availablePlayerCommands.contains(Player.COMMAND_SEEK_TO_PREVIOUS))
+                assertEquals(!isAuto, result.availablePlayerCommands.contains(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM))
+                assertEquals(isAuto, result.availableSessionCommands.contains(PlaybackSessionActions.toggleAutoplay))
+                if (isAuto) assertEquals(PlaybackSessionActions.toggleAutoplay, result.mediaButtonPreferences!![1].sessionCommand)
                 assertEquals(packageName == context.packageName,
                     result.availableSessionCommands.contains(PlaybackSessionCommands.execute))
                 PlaybackSessionActions.commands.forEach { command ->
@@ -149,6 +154,36 @@ class PlaybackSessionCallbackTest {
                 assertEquals(player, session.player)
                 assertTrue(player.availableCommands.contains(Player.COMMAND_PLAY_PAUSE))
             }
+        } finally {
+            session.release()
+            player.release()
+            browser.close()
+        }
+    }
+
+    @Test
+    fun legacyAutoUsesThePlatformLayoutOnlyWhileConnected() {
+        val context = RuntimeEnvironment.getApplication()
+        val browser = MediaLibraryBrowser(context) { Futures.immediateVoidFuture() }
+        val player = RustSessionPlayer({ Futures.immediateVoidFuture() }, browser::startPlayback, browser::resolveLibraryMediaItem)
+        val callback = PlaybackSessionCallback(context.packageName, browser) { Futures.immediateFuture(SessionResult(0)) }
+        val session = MediaLibrarySession.Builder(context, player, callback).build()
+        try {
+            val auto = MediaSession.ControllerInfo.createTestOnlyControllerInfo("com.google.android.projection.gearhead",
+                1, 1000, MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION, 0, true, Bundle.EMPTY, true)
+            val notification = MediaSession.ControllerInfo.createTestOnlyControllerInfo(context.packageName,
+                2, 1000, 1, 1, true, Bundle().apply {
+                    putBoolean(androidx.media3.session.MediaController.KEY_MEDIA_NOTIFICATION_CONTROLLER_FLAG, true)
+                }, true)
+            assertTrue(session.isMediaNotificationController(notification))
+            callback.onConnect(session, auto)
+            val connected = callback.onConnect(session, notification)
+            assertFalse(connected.availablePlayerCommands.contains(Player.COMMAND_SEEK_TO_PREVIOUS))
+            assertTrue(connected.availableSessionCommands.contains(PlaybackSessionActions.toggleAutoplay))
+            callback.onDisconnected(session, auto)
+            val disconnected = callback.onConnect(session, notification)
+            assertTrue(disconnected.availablePlayerCommands.contains(Player.COMMAND_SEEK_TO_PREVIOUS))
+            assertFalse(disconnected.availableSessionCommands.contains(PlaybackSessionActions.toggleAutoplay))
         } finally {
             session.release()
             player.release()
