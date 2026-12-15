@@ -43,6 +43,7 @@ pub(crate) struct PlaybackEngine {
     retired_workers: Vec<tokio::task::JoinHandle<()>>,
     target: Option<PlaybackTarget>,
     media_selection_revision: u64,
+    autoplay_revision: u64,
     pending_start: Option<PlaybackStartRequest>,
     has_pending_start_command: bool,
 }
@@ -59,6 +60,7 @@ impl PlaybackEngine {
             retired_workers: Vec::new(),
             target: None,
             media_selection_revision: 0,
+            autoplay_revision: 0,
             pending_start: None,
             has_pending_start_command: false,
         }
@@ -332,6 +334,7 @@ impl PlaybackEngine {
     }
 
     pub(crate) fn set_autoplay(&mut self, is_enabled: bool) {
+        self.autoplay_revision = self.autoplay_revision.wrapping_add(1);
         let _ = self.with_active_backend(|engine| {
             engine.set_autoplay(is_enabled);
             Ok(())
@@ -434,6 +437,10 @@ impl PlaybackEngine {
     }
 
     // Snapshots, request identity and checkpoints retaining native ownership for persistence rollback.
+    pub(crate) fn autoplay_revision(&self) -> u64 {
+        self.autoplay_revision
+    }
+
     pub(crate) fn media_selection_revision(&self) -> u64 {
         self.media_selection_revision
     }

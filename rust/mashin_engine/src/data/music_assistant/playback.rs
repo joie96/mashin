@@ -296,6 +296,28 @@ mod command_tests {
     use crate::playback::models::QueueOption;
 
     #[test]
+    fn autoplay_replaces_upcoming_tracks_without_a_start_item() {
+        let track = serde_json::from_value(json!({
+            "media_type": "track", "item_id": "next", "provider": "source", "name": "Next",
+        }))
+        .unwrap();
+        let (name, payload) = queue_command_request(
+            &QueueId("queue".into()),
+            QueueCommand::PlayMedia {
+                media: vec![track],
+                option: QueueOption::ReplaceNext,
+                start_item: None,
+                shuffle: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(name, "play_media");
+        assert_eq!(payload["option"], "replace_next");
+        assert_eq!(payload["media"][0]["item_id"], "next");
+        assert!(payload["start_item"].is_null());
+    }
+
+    #[test]
     fn play_media_sends_the_displayed_first_track_as_start_item() {
         let media: Vec<MediaItem> = ["chosen", "following"]
             .into_iter()

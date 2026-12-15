@@ -38,6 +38,23 @@ where
         QueueOption::Replace,
     )
     .await?;
+    let tracks = load_radio_recommendations(
+        catalog, providers, seed_uri, &selection.started_tracks, None,
+    )
+    .await?;
+    if !tracks.is_empty() {
+        play_media(tracks, QueueOption::Add).await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn load_radio_recommendations(
+    catalog: &dyn CatalogClient,
+    providers: Option<&[ProviderInstance]>,
+    seed_uri: String,
+    started_tracks: &[Track],
+    limit: Option<usize>,
+) -> Result<Vec<MediaItem>, String> {
     let mut candidates = load_completed_tracks(
         catalog,
         CatalogQuery::PlaylistTracks {
@@ -51,15 +68,11 @@ where
     for track in &mut candidates {
         project_track_availability(track, providers);
     }
-    let tracks = filter_recommendations(candidates, &selection.started_tracks);
-    if !tracks.is_empty() {
-        play_media(
-            tracks.into_iter().map(MediaItem::Track).collect(),
-            QueueOption::Add,
-        )
-        .await?;
+    let mut tracks = filter_recommendations(candidates, started_tracks);
+    if let Some(limit) = limit {
+        tracks.truncate(limit);
     }
-    Ok(())
+    Ok(tracks.into_iter().map(MediaItem::Track).collect())
 }
 
 // Seed resolution preserves the pre-Mashin radio selection rules.
@@ -210,6 +223,27 @@ mod tests {
     }
 
     // Radio consumes completed command inputs, never a cached dynamic sample before refresh.
+    #[test]
+    fn radio_limit_applies_after_excluding_seed_and_duplicates() {
+        crate::application::tests::runtime().block_on(async {
+            let (send, receive) = tokio::sync::oneshot::channel();
+            let catalog = RadioCatalog {
+                reads: Mutex::new(Vec::new()),
+                responses: Mutex::new(VecDeque::from([receive])),
+            };
+            let candidates = ["seed", "first", "first", "second", "third", "fourth"];
+            send.send(Ok(CatalogValue::Tracks(candidates.into_iter().map(track).collect())))
+                .unwrap();
+            let items = load_radio_recommendations(
+                &catalog, None, "source://track/seed".into(), &[track("seed")], Some(3),
+            )
+            .await
+            .unwrap();
+            let ids: Vec<_> = items.iter().map(|item| item.fields().item_id.as_str()).collect();
+            assert_eq!(ids, ["first", "second", "third"]);
+        });
+    }
+
     #[test]
     fn dynamic_radio_waits_for_forced_completion_and_never_appends_on_failure() {
         for outcome in 0..3 {

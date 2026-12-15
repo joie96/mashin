@@ -218,12 +218,7 @@ impl Application {
                     Ok(())
                 })?
             }
-            SetAutoplay { enabled } => {
-                self.execute_playback_command_and_collect_events(|playback| {
-                    playback.set_autoplay(enabled);
-                    Ok(())
-                })?
-            }
+            SetAutoplay { enabled } => self.set_autoplay(enabled)?,
             SetVolume { volume } => self.execute_command_and_collect_events(|coordinator| {
                 coordinator.set_volume(volume.min(100))
             })?,

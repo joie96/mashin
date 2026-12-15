@@ -127,14 +127,6 @@ impl ServerTarget {
     }
 
     pub(crate) fn delete_queue_items(&mut self, item_ids: Vec<QueueItemId>) -> Result<(), String> {
-        self.schedule_queue_deletion(item_ids, false)
-    }
-
-    fn schedule_queue_deletion(
-        &mut self,
-        item_ids: Vec<QueueItemId>,
-        should_enable_autoplay: bool,
-    ) -> Result<(), String> {
         let mut seen = std::collections::HashSet::new();
         let item_ids = item_ids
             .into_iter()
@@ -173,13 +165,7 @@ impl ServerTarget {
                         )
                     })?;
             }
-            mutation.check_connection()?;
-            if should_enable_autoplay {
-                client
-                    .execute_queue_command(mutation.queue_id(), QueueCommand::Autoplay(true))
-                    .await?;
-            }
-            Ok(())
+            mutation.check_connection()
         }));
         Ok(())
     }
@@ -242,21 +228,8 @@ impl ServerTarget {
     }
 
     pub(crate) fn set_autoplay(&mut self, is_enabled: bool) {
-        let result = if is_enabled {
-            self.enable_autoplay()
-        } else {
-            self.queue_command(QueueCommand::Autoplay(false))
-        };
+        let result = self.queue_command(QueueCommand::Autoplay(is_enabled));
         self.record_failure(result);
-    }
-
-    fn enable_autoplay(&mut self) -> Result<(), String> {
-        let queue = self.queue();
-        let item_ids = autoplay_deletions(&queue);
-        if item_ids.is_empty() {
-            return self.queue_command(QueueCommand::Autoplay(true));
-        }
-        self.schedule_queue_deletion(item_ids, true)
     }
 
     pub(crate) fn take_pending_commands(&mut self) -> Vec<PlaybackCommand> {
@@ -338,53 +311,5 @@ impl ServerTarget {
 impl Drop for ServerTarget {
     fn drop(&mut self) {
         self.shutdown();
-    }
-}
-
-fn autoplay_deletions(queue: &Queue) -> Vec<QueueItemId> {
-    if queue.autoplay_enabled || queue.repeat_mode != RepeatMode::Off {
-        return Vec::new();
-    }
-    let Some(index) = queue.current_index else {
-        return Vec::new();
-    };
-    queue
-        .items
-        .iter()
-        .skip(index.saturating_add(1))
-        .map(|item| item.queue_item_id.clone())
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn autoplay_deletes_only_upcoming_entries_in_order() {
-        let mut queue = Queue {
-            current_index: Some(1),
-            items: ["past", "current", "next", "last"]
-                .into_iter()
-                .map(|id| {
-                    serde_json::from_value(serde_json::json!({
-                        "queue_id": "player", "queue_item_id": id, "name": "same song"
-                    }))
-                    .unwrap()
-                })
-                .collect(),
-            ..Queue::default()
-        };
-        assert_eq!(
-            autoplay_deletions(&queue),
-            [QueueItemId("next".into()), QueueItemId("last".into())]
-        );
-        queue.autoplay_enabled = true;
-        assert!(autoplay_deletions(&queue).is_empty());
-        queue.autoplay_enabled = false;
-        queue.current_index = Some(3);
-        assert!(autoplay_deletions(&queue).is_empty());
-        queue.current_index = None;
-        assert!(autoplay_deletions(&queue).is_empty());
     }
 }

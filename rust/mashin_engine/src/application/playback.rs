@@ -2,9 +2,9 @@
 
 use crate::application::events::ApplicationEvent;
 use crate::application::{errors::ApplicationError, Application};
-use crate::domain::media::MediaItem;
+use crate::domain::media::{MediaItem, Track};
 use crate::playback::engine::PlaybackEngine;
-use crate::playback::models::QueueOption;
+use crate::playback::models::{QueueOption, RepeatMode};
 use crate::playback::models::{MediaSessionState, PlayerState, Queue};
 
 pub(crate) fn collect_media_session_events(
@@ -88,6 +88,61 @@ impl Application {
             event_publisher.publish(event);
         }
         result
+    }
+
+    pub(crate) fn set_autoplay(
+        &self,
+        is_enabled: bool,
+    ) -> Result<Vec<ApplicationEvent>, ApplicationError> {
+        let (generation, revision, autoplay_revision, mode, queue) = {
+            let coordinator = self
+                .coordinator
+                .lock()
+                .map_err(|_| ApplicationError::internal("core coordinator lock poisoned"))?;
+            let playback = &coordinator.playback;
+            (
+                coordinator.session_generation,
+                playback.media_selection_revision(),
+                playback.autoplay_revision(),
+                playback.active_mode(),
+                playback.queue(),
+            )
+        };
+        let Some((seed, track)) = autoplay_seed(&queue, is_enabled) else {
+            return self.execute_playback_command_and_collect_events(|playback| {
+                playback.set_autoplay(is_enabled);
+                Ok(())
+            });
+        };
+        let catalog = self.catalog_repository(generation)?;
+        let providers = self.provider_repository(generation)?;
+        let recommendations = self.runtime.block_on(async {
+            let instances = providers.read_instances().await?.resolve().await;
+            crate::application::radio::load_radio_recommendations(
+                catalog.as_ref(),
+                instances.as_ref().ok().and_then(|update| update.items.as_deref()),
+                crate::domain::radio::media_uri(seed)?,
+                std::slice::from_ref(track),
+                Some(3),
+            )
+            .await
+        }).map_err(ApplicationError::command_failed)?;
+        self.execute_command_and_collect_events(|coordinator| {
+            let playback = &mut coordinator.playback;
+            if coordinator.session_generation != generation
+                || playback.media_selection_revision() != revision
+                || playback.autoplay_revision() != autoplay_revision
+                || playback.active_mode() != mode
+                || !has_same_autoplay_target(&queue, &playback.queue())
+            {
+                return Err("Playback changed while loading autoplay recommendations".into());
+            }
+            if !recommendations.is_empty() {
+                playback.queue_play_media(recommendations, QueueOption::ReplaceNext, None, false)?;
+            }
+            playback.set_autoplay(true);
+            Ok(())
+        })
     }
 
     // Radio I/O leaves transport responsive; each queue write validates its original selection.
@@ -251,5 +306,56 @@ impl Application {
             queue_before,
             player_state_before,
         ))
+    }
+}
+
+fn autoplay_seed(queue: &Queue, is_enabled: bool) -> Option<(&MediaItem, &Track)> {
+    if !is_enabled || queue.autoplay_enabled || queue.repeat_mode != RepeatMode::Off {
+        return None;
+    }
+    let item = queue.items.get(queue.current_index?)?.media_item.as_ref()?;
+    match item {
+        MediaItem::Track(track) => Some((item, track)),
+        _ => None,
+    }
+}
+
+fn has_same_autoplay_target(before: &Queue, after: &Queue) -> bool {
+    before.queue_id == after.queue_id
+        && before.current_index == after.current_index
+        && before.repeat_mode == after.repeat_mode
+        && before.autoplay_enabled == after.autoplay_enabled
+        && before.items.iter().map(|item| &item.queue_item_id)
+            .eq(after.items.iter().map(|item| &item.queue_item_id))
+}
+
+#[cfg(test)]
+mod autoplay_tests {
+    use super::*;
+
+    #[test]
+    fn only_new_autoplay_on_a_current_track_loads_recommendations() {
+        let mut queue = Queue {
+            current_index: Some(0),
+            items: vec![serde_json::from_value(serde_json::json!({
+                "queue_id":"player", "queue_item_id":"current", "name":"Song",
+                "media_item":{"media_type":"track", "item_id":"song", "provider":"source", "name":"Song", "duration":180}
+            })).unwrap()],
+            ..Queue::default()
+        };
+        assert!(autoplay_seed(&queue, true).is_some());
+        assert!(autoplay_seed(&queue, false).is_none());
+        let original = queue.clone();
+        assert!(has_same_autoplay_target(&original, &queue));
+        queue.autoplay_enabled = true;
+        assert!(autoplay_seed(&queue, true).is_none());
+        queue.autoplay_enabled = false;
+        queue.repeat_mode = RepeatMode::All;
+        assert!(autoplay_seed(&queue, true).is_none());
+        queue.repeat_mode = RepeatMode::Off;
+        queue.items[0].queue_item_id = crate::domain::identifiers::QueueItemId("other".into());
+        assert!(!has_same_autoplay_target(&original, &queue));
+        queue.current_index = None;
+        assert!(autoplay_seed(&queue, true).is_none());
     }
 }
