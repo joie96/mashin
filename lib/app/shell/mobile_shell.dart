@@ -123,9 +123,7 @@ class _MobileShellState extends SessionShellState<MobileShell> {
                   ),
             ),
             _MobileBottomNav(
-              selectedSection: AppRoutes.sectionForLocation(
-                GoRouterState.of(context).uri.path,
-              ),
+              location: GoRouterState.of(context).uri,
               onSelected: select,
             ),
           ],
@@ -725,18 +723,57 @@ class _MobileCurrentTrackInfo extends StatelessWidget {
   }
 }
 
-class _MobileBottomNav extends StatelessWidget {
-  final AppSection? selectedSection;
+class _MobileBottomNav extends StatefulWidget {
+  final Uri location;
   final ValueChanged<AppSection> onSelected;
 
   const _MobileBottomNav({
-    required this.selectedSection,
+    required this.location,
     required this.onSelected,
   });
 
   @override
+  State<_MobileBottomNav> createState() => _MobileBottomNavState();
+}
+
+class _MobileBottomNavState extends State<_MobileBottomNav> {
+  AppSection? _pendingSection;
+  int _request = 0;
+
+  @override
+  void didUpdateWidget(_MobileBottomNav oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.location != widget.location) {
+      _request++;
+      _pendingSection = null;
+    }
+  }
+
+  // The first build starts the implicit animations; the next frame paints progress.
+  void _select(AppSection section) {
+    if (_pendingSection == section) return;
+    final request = ++_request;
+    if (AppRoutes.locationFor(section) == widget.location.path) {
+      if (_pendingSection != null) setState(() => _pendingSection = null);
+      return;
+    }
+    setState(() => _pendingSection = section);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || request != _request) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || request != _request) return;
+        widget.onSelected(section);
+        setState(() => _pendingSection = null);
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final colors = context.mashinColors;
+    final selectedSection =
+        _pendingSection ?? AppRoutes.sectionForLocation(widget.location.path);
 
     return Container(
       height: 72,
@@ -752,37 +789,37 @@ class _MobileBottomNav extends StatelessWidget {
             icon: Icons.home_outlined,
             selectedIcon: Icons.home,
             selected: selectedSection == AppSection.home,
-            onTap: () => onSelected(AppSection.home),
+            onTap: () => _select(AppSection.home),
           ),
           _MobileNavButton(
             icon: Icons.explore_outlined,
             selectedIcon: Icons.explore,
             selected: selectedSection == AppSection.explore,
-            onTap: () => onSelected(AppSection.explore),
+            onTap: () => _select(AppSection.explore),
           ),
           _MobileNavButton(
             icon: Icons.favorite_border_outlined,
             selectedIcon: Icons.favorite,
             selected: selectedSection == AppSection.favorites,
-            onTap: () => onSelected(AppSection.favorites),
+            onTap: () => _select(AppSection.favorites),
           ),
           _MobileNavButton(
             icon: Icons.queue_music_outlined,
             selectedIcon: Icons.queue_music,
             selected: selectedSection == AppSection.playlists,
-            onTap: () => onSelected(AppSection.playlists),
+            onTap: () => _select(AppSection.playlists),
           ),
           _MobileNavButton(
             icon: Icons.search_outlined,
             selectedIcon: Icons.search,
             selected: selectedSection == AppSection.search,
-            onTap: () => onSelected(AppSection.search),
+            onTap: () => _select(AppSection.search),
           ),
           _MobileNavButton(
             icon: Icons.settings_outlined,
             selectedIcon: Icons.settings,
             selected: selectedSection == AppSection.settings,
-            onTap: () => onSelected(AppSection.settings),
+            onTap: () => _select(AppSection.settings),
           ),
         ],
       ),

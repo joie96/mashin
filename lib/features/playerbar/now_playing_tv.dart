@@ -603,11 +603,7 @@ class _NowPlayingTvState extends State<NowPlayingTv> {
     final isPlaying = state.playerState.playbackState == PlayState.playing;
     final isFavorite =
         track != null && (userData?.isFavorite(track) ?? track.favorite);
-    final nextRepeat = switch (queue.repeatMode) {
-      RepeatMode.off => RepeatMode.all,
-      RepeatMode.all => RepeatMode.one,
-      RepeatMode.one => RepeatMode.off,
-    };
+    final events = widget.session.coreEvents;
 
     Widget button(
       IconData icon,
@@ -700,7 +696,7 @@ class _NowPlayingTvState extends State<NowPlayingTv> {
             button(
               Icons.shuffle_outlined,
               'Zufällig',
-              () => _run(() => bridge.transportShuffle(!queue.shuffleEnabled)),
+              () => _run(events.toggleShuffle),
               isSelected: queue.shuffleEnabled,
             ),
             button(
@@ -726,7 +722,7 @@ class _NowPlayingTvState extends State<NowPlayingTv> {
                   ? Icons.repeat_one_outlined
                   : Icons.repeat_outlined,
               'Wiederholen',
-              () => _run(() => bridge.transportRepeatMode(nextRepeat)),
+              () => _run(events.cycleRepeatMode),
               isSelected: queue.repeatMode != RepeatMode.off,
             ),
           ], Alignment.center),
@@ -737,7 +733,7 @@ class _NowPlayingTvState extends State<NowPlayingTv> {
             button(
               Icons.cell_tower_outlined,
               'Autoplay',
-              () => _run(() => bridge.setAutoplay(!queue.autoplayEnabled)),
+              () => _run(events.toggleAutoplay),
               isSelected: queue.autoplayEnabled,
             ),
             button(Icons.tune_outlined, 'Audiooptionen', _showOptions),

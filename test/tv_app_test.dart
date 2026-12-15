@@ -3365,9 +3365,36 @@ void main() {
     expect(session.coreBridge.played, isEmpty);
   });
 
+  test('TV shelf playback preserves order without building unseen tiles', () {
+    final tracks = List.generate(20, (index) => Track(
+      itemId: '$index',
+      provider: 'library',
+      name: 'Track $index',
+      duration: 120,
+      artists: const [],
+    ));
+    final built = <String>[];
+    List<Track>? played;
+    final tiles = TvShelfTiles(tracks, (item) {
+      built.add(item.itemId);
+      return TvMediaTile(
+        title: item.name,
+        mediaItem: item,
+        onPlayTracks: (items) => played = items,
+      );
+    });
+    expect(tiles.length, 20);
+    expect(built, isEmpty);
+    expect(tiles[2], same(tiles[2]));
+    openTvTrackContainer(tiles, 2)!();
+    expect(played, tracks.skip(2));
+    expect(built, ['2']);
+  });
+
   testWidgets('virtual TV shelves stay bounded during rapid remote navigation', (
     tester,
   ) async {
+    final prepared = <int>{};
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(960, 540);
     addTearDown(tester.view.resetPhysicalSize);
@@ -3378,17 +3405,28 @@ void main() {
         home: Scaffold(
           body: TvPage(
             title: 'Regale',
+            preloadShelves: true,
             sections: [
               for (var index = 0; index < 24; index++)
                 MediaRowSectionTv(
                   key: ValueKey(index),
                   title: 'Regal $index',
-                  items: [
-                    TvMediaTile(title: 'Kachel $index', onOpen: () {}),
-                    if (index == 0)
-                      for (var column = 1; column < 14; column++)
-                        TvMediaTile(title: 'Spalte $column', onOpen: () {}),
-                  ],
+                  items: TvShelfTiles(
+                    [
+                      for (var column = 0; column < (index == 0 ? 14 : 1); column++)
+                        Track(
+                          itemId: '$index-$column',
+                          provider: 'library',
+                          name: column == 0 ? 'Kachel $index' : 'Spalte $column',
+                          duration: 120,
+                          artists: const [],
+                        ),
+                    ],
+                    (item) {
+                      prepared.add(index);
+                      return TvMediaTile(title: item.name, onOpen: () {});
+                    },
+                  ),
                 ),
             ],
           ),
@@ -3397,6 +3435,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(MediaRowSectionTv).evaluate().length, lessThan(8));
+    expect(prepared, isNot(contains(23)));
+    expect(
+      prepared.any((index) => tester.getTopLeft(find.text('Kachel $index')).dy >= 540),
+      isTrue,
+    );
     Focus.of(tester.element(find.text('Kachel 0'))).requestFocus();
     await tester.pumpAndSettle();
     double firstShelfOffset() => tester

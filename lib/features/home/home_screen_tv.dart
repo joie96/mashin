@@ -59,7 +59,7 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
         widget.session.coreBridge,
         userDataController: widget.session.userDataController,
       );
-      ({Widget section, Widget? openingSlide, TvMediaTile? firstTile}) shelf(
+      ({Widget section, Widget? openingSlide, TvShelfTiles tiles}) shelf(
         String title,
         Iterable<MediaItem> items,
         Widget Function({
@@ -68,7 +68,7 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
         })
         buildShelf,
       ) {
-        final tiles = items.map(tile).toList();
+        final tiles = TvShelfTiles(items, tile);
         return (
           section: KeyedSubtree(
             key: ValueKey(title),
@@ -77,7 +77,7 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
           openingSlide: items.firstOrNull is Track
               ? MediaSlideSectionTv(title: title, items: tiles)
               : null,
-          firstTile: tiles.firstOrNull,
+          tiles: tiles,
         );
       }
 
@@ -139,18 +139,19 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
         ),
       ];
       final openingIndex = shelves.indexWhere(
-        (shelf) => shelf.firstTile != null,
+        (shelf) => shelf.tiles.isNotEmpty,
       );
       return TvPage(
         title: 'Mashin TV',
         loadStatus: loadStatus,
+        preloadShelves: true,
         openingShelf: openingIndex < 0
             ? null
             : (
                 section:
                     shelves[openingIndex].openingSlide ??
                     shelves[openingIndex].section,
-                firstTile: shelves[openingIndex].firstTile!,
+                firstTile: shelves[openingIndex].tiles.first,
               ),
         status: controller.hasLoadError
             ? 'Empfehlungen konnten nicht geladen werden'

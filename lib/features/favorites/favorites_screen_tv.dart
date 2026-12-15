@@ -51,6 +51,7 @@ class _FavoritesScreenTvState extends State<FavoritesScreenTv> {
         );
         return TvPage(
           title: 'Favoriten',
+          preloadShelves: true,
           loadStatus: PageLoadStatus(
             isTv: true,
             isLoading: controller.isLoading,
@@ -68,22 +69,22 @@ class _FavoritesScreenTvState extends State<FavoritesScreenTv> {
             MediaListSectionTv(
               key: const ValueKey('tracks'),
               title: 'Titel',
-              items: controller.tracks.map(tile).toList(),
+              items: TvShelfTiles(controller.tracks, tile),
             ),
             MediaRowSectionTv(
               key: const ValueKey('albums'),
               title: 'Alben',
-              items: controller.albums.map(tile).toList(),
+              items: TvShelfTiles(controller.albums, tile),
             ),
             MediaRowSectionTv(
               key: const ValueKey('playlists'),
               title: 'Playlists',
-              items: controller.playlists.map(tile).toList(),
+              items: TvShelfTiles(controller.playlists, tile),
             ),
             MediaRowSectionTv(
               key: const ValueKey('artists'),
               title: 'Künstler:innen',
-              items: controller.artists.map(tile).toList(),
+              items: TvShelfTiles(controller.artists, tile),
             ),
           ],
         );

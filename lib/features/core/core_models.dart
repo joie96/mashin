@@ -2053,6 +2053,29 @@ extension QueueItemNumbering on List<QueueItem> {
   }
 }
 
+class QueueItemNumberCache {
+  List<int> _sortKeys = const [];
+  List<int> _numbers = const [];
+
+  List<int> numbersFor(List<QueueItem> items) {
+    if (_hasSameOrder(items)) return _numbers;
+    _sortKeys = List<int>.generate(
+      items.length,
+      (index) => items[index].sortIndex ?? index,
+      growable: false,
+    );
+    return _numbers = List<int>.unmodifiable(items.normalizedItemNumbers);
+  }
+
+  bool _hasSameOrder(List<QueueItem> items) {
+    if (_sortKeys.length != items.length) return false;
+    for (var index = 0; index < items.length; index++) {
+      if (_sortKeys[index] != (items[index].sortIndex ?? index)) return false;
+    }
+    return true;
+  }
+}
+
 extension QueueItemAvailability on QueueItem {
   bool get isAvailable => available ?? mediaItem.isAvailable;
 

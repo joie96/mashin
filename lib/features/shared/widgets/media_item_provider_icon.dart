@@ -72,118 +72,134 @@ class _MediaItemProviderIconState extends State<MediaItemProviderIcon> {
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<void>(
-    future: _selection.initialize(),
-    builder: (context, snapshot) => ListenableBuilder(
-      listenable: _selection,
-      builder: (context, child) {
-        final iconArea = widget.hitTargetSize;
-        final mappings = _selection.mappings
-            .where((mapping) => mapping.available)
-            .toList();
-        final String provider =
-            mappings.firstOrNull?.providerDomain ?? widget.item.provider;
-        final String label =
-            ProviderManifestRegistry.getByProvider(provider)?.name ?? provider;
-        final primaryIconOffset =
-            widget.primaryIconOffset ??
-            Offset(
-              (iconArea.width - widget.size) / 2,
-              (iconArea.height - widget.size) / 2,
-            );
-        if (!widget.canChangeProvider || !_selection.canCycle) {
-          return SizedBox.fromSize(
-            size: iconArea,
-            child: Stack(
-              children: <Widget>[
-                Positioned(
-                  left: primaryIconOffset.dx,
-                  top: primaryIconOffset.dy,
-                  child: MediaProviderIcon(
-                    key: const ValueKey<String>('item-provider-primary'),
-                    providerLabel: label,
-                    providerId: provider,
-                    size: widget.size,
-                  ),
+  Widget build(BuildContext context) {
+    final initialization = _selection.initialize();
+    final iconArea = widget.hitTargetSize;
+    final primaryIconOffset =
+        widget.primaryIconOffset ??
+        Offset(
+          (iconArea.width - widget.size) / 2,
+          (iconArea.height - widget.size) / 2,
+        );
+    if (!_selection.canCycle) {
+      final provider =
+          _selection.selected?.providerDomain ?? widget.item.provider;
+      return _singleIcon(provider, primaryIconOffset);
+    }
+    return FutureBuilder<void>(
+      future: initialization,
+      builder: (context, snapshot) => ListenableBuilder(
+        listenable: _selection,
+        builder: (context, child) {
+          final mappings = _selection.mappings
+              .where((mapping) => mapping.available)
+              .toList();
+          final String provider =
+              mappings.firstOrNull?.providerDomain ?? widget.item.provider;
+          final String label =
+              ProviderManifestRegistry.getByProvider(provider)?.name ??
+              provider;
+          if (!widget.canChangeProvider) {
+            return _singleIcon(provider, primaryIconOffset);
+          }
+          final visible = mappings.take(3).toList();
+          final String next =
+              ProviderManifestRegistry.getByProvider(
+                mappings[1].providerDomain,
+              )?.name ??
+              mappings[1].providerDomain;
+          return Listener(
+            behavior: HitTestBehavior.opaque,
+            onPointerDown: (event) {
+              MediaItemProviderIcon._providerPointers.add(event.pointer);
+              scheduleMicrotask(
+                () => MediaItemProviderIcon._providerPointers.remove(
+                  event.pointer,
                 ),
-              ],
-            ),
-          );
-        }
-        final visible = mappings.take(3).toList();
-        final String next =
-            ProviderManifestRegistry.getByProvider(
-              mappings[1].providerDomain,
-            )?.name ??
-            mappings[1].providerDomain;
-        return Listener(
-          behavior: HitTestBehavior.opaque,
-          onPointerDown: (event) {
-            MediaItemProviderIcon._providerPointers.add(event.pointer);
-            scheduleMicrotask(
-              () =>
-                  MediaItemProviderIcon._providerPointers.remove(event.pointer),
-            );
-          },
-          child: GestureDetector(
-            onDoubleTap: _cycle,
-            onLongPress: () {},
-            child: Semantics(
-              value: label,
-              child: IconButton(
-                tooltip: 'Zu $next wechseln',
-                onPressed: _isCycling || snapshot.hasError ? null : _cycle,
-                style:
-                    IconButton.styleFrom(
-                      fixedSize: iconArea,
-                      enabledMouseCursor: SystemMouseCursors.click,
-                      disabledMouseCursor: SystemMouseCursors.basic,
-                      padding: EdgeInsets.zero,
-                      visualDensity: VisualDensity.standard,
-                      backgroundColor: Colors.transparent,
-                      disabledBackgroundColor: Colors.transparent,
-                    ).copyWith(
-                      overlayColor: const WidgetStatePropertyAll<Color>(
-                        Colors.transparent,
+              );
+            },
+            child: GestureDetector(
+              onDoubleTap: _cycle,
+              onLongPress: () {},
+              child: Semantics(
+                value: label,
+                child: IconButton(
+                  tooltip: 'Zu $next wechseln',
+                  onPressed: _isCycling || snapshot.hasError ? null : _cycle,
+                  style:
+                      IconButton.styleFrom(
+                        fixedSize: iconArea,
+                        enabledMouseCursor: SystemMouseCursors.click,
+                        disabledMouseCursor: SystemMouseCursors.basic,
+                        padding: EdgeInsets.zero,
+                        visualDensity: VisualDensity.standard,
+                        backgroundColor: Colors.transparent,
+                        disabledBackgroundColor: Colors.transparent,
+                      ).copyWith(
+                        overlayColor: const WidgetStatePropertyAll<Color>(
+                          Colors.transparent,
+                        ),
                       ),
-                    ),
-                icon: ExcludeSemantics(
-                  child: SizedBox.fromSize(
-                    size: iconArea,
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: <Widget>[
-                        Positioned(
-                          left: primaryIconOffset.dx,
-                          top:
-                              primaryIconOffset.dy -
-                              (_stackHeight - _stackIconSize) *
-                                  widget.size /
-                                  _stackIconSize /
-                                  2,
-                          child: Transform.scale(
-                            alignment: Alignment.topLeft,
-                            scale: widget.size / _stackIconSize,
-                            child: ProviderIconStack(
-                              mappings: visible,
-                              width:
-                                  _stackIconSize +
-                                  (visible.length - 1) *
-                                      ProviderIconStack.iconOffset,
+                  icon: ExcludeSemantics(
+                    child: SizedBox.fromSize(
+                      size: iconArea,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: <Widget>[
+                          Positioned(
+                            left: primaryIconOffset.dx,
+                            top:
+                                primaryIconOffset.dy -
+                                (_stackHeight - _stackIconSize) *
+                                    widget.size /
+                                    _stackIconSize /
+                                    2,
+                            child: Transform.scale(
+                              alignment: Alignment.topLeft,
+                              scale: widget.size / _stackIconSize,
+                              child: ProviderIconStack(
+                                mappings: visible,
+                                width:
+                                    _stackIconSize +
+                                    (visible.length - 1) *
+                                        ProviderIconStack.iconOffset,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _singleIcon(String provider, Offset offset) {
+    return SizedBox.fromSize(
+      size: widget.hitTargetSize,
+      child: Stack(
+        children: <Widget>[
+          Positioned(
+            left: offset.dx,
+            top: offset.dy,
+            child: MediaProviderIcon(
+              key: const ValueKey<String>('item-provider-primary'),
+              providerLabel:
+                  ProviderManifestRegistry.getByProvider(provider)?.name ??
+                  provider,
+              providerId: provider,
+              size: widget.size,
+            ),
           ),
-        );
-      },
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }
 
 class ProviderIconStack extends StatefulWidget {

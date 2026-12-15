@@ -116,17 +116,20 @@ class PlaylistsController extends ChangeNotifier {
   bool _updatePlaylistSummaries() {
     final playlists = userDataController.playlists;
     final isLoadingPlaylists = userDataController.isLoadingPlaylists;
+    final hasNewPlaylistList = !identical(_observedPlaylists, playlists);
     var hasChanged =
-      _hadPlaylistsLoadError != userDataController.hasPlaylistsLoadError ||
-        !identical(_observedPlaylists, playlists) ||
+        _hadPlaylistsLoadError != userDataController.hasPlaylistsLoadError ||
+        hasNewPlaylistList ||
         _wasLoadingPlaylists != isLoadingPlaylists;
     _observedPlaylists = playlists;
     _wasLoadingPlaylists = isLoadingPlaylists;
     _hadPlaylistsLoadError = userDataController.hasPlaylistsLoadError;
-    final retainedIds = {for (final playlist in playlists) playlist.itemId};
-    _playlistSummaries.removeWhere(
-      (itemId, _) => !retainedIds.contains(itemId),
-    );
+    if (hasNewPlaylistList && _playlistSummaries.isNotEmpty) {
+      final retainedIds = {for (final playlist in playlists) playlist.itemId};
+      _playlistSummaries.removeWhere(
+        (itemId, _) => !retainedIds.contains(itemId),
+      );
+    }
     for (final playlist in playlists) {
       final tracks = userDataController.tracksForPlaylist(playlist.itemId);
       final previous = _playlistSummaries[playlist.itemId];

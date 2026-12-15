@@ -73,6 +73,24 @@ class PlaybackSessionActionsTest {
     }
 
     @Test
+    fun pendingModesReflectLatestTapUntilCompletionWithoutChangingCoreState() {
+        val core = PlaybackSnapshot.empty()
+        val actions = listOf(PlaybackSessionActions.toggleAutoplay, PlaybackSessionActions.toggleShuffle,
+            PlaybackSessionActions.cycleRepeatMode)
+        val pending = actions.map { PlaybackSessionActions.request(it, core)!! }
+        val first = PlaybackSessionActions.projectPendingRequests(core, pending)
+        assertTrue(first.isAutoplayEnabled)
+        assertTrue(first.isShuffleEnabled)
+        assertEquals(Player.REPEAT_MODE_ALL, first.repeatMode)
+        val more = actions.map { PlaybackSessionActions.request(it, first)!! }
+        val latest = PlaybackSessionActions.projectPendingRequests(core, pending + more)
+        assertFalse(latest.isAutoplayEnabled)
+        assertFalse(latest.isShuffleEnabled)
+        assertEquals(Player.REPEAT_MODE_ONE, latest.repeatMode)
+        assertEquals(PlaybackSnapshot.empty(), PlaybackSessionActions.projectPendingRequests(core, emptyList()))
+    }
+
+    @Test
     fun pendingFavoriteRequestsToggleImmediatelyAndPreserveTheLatestWish() {
         val snapshot = PlaybackSnapshot.empty().copy(serializedCurrentMediaItem = mediaItem)
         val first = PlaybackSessionActions.request(PlaybackSessionActions.toggleCurrentItemFavorite, snapshot)!!

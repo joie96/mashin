@@ -46,6 +46,27 @@ void main() {
     MediaItemImage.configureProxyBaseUrl(null);
   });
 
+  test('compact image sources reuse only matching requests and sessions', () {
+    final image = MediaItemImage(
+      type: 'thumb',
+      path: '',
+      provider: 'builtin',
+      remotelyAccessible: false,
+      proxyId: 'a' * 64,
+    );
+    MediaImage.configureImageLoader((_, _) async => ImageReadSnapshot());
+    final source = image.getProxyPath(size: 256, ownerUri: 'first')!;
+    expect(image.getProxyPath(size: 256, ownerUri: 'first'), same(source));
+    expect(image.getProxyPath(size: 80, ownerUri: 'first'), isNot(source));
+    expect(image.getProxyPath(size: 256, ownerUri: 'other'), isNot(source));
+    expect(
+      image.getProxyPath(size: 256, ownerUri: 'first', position: 1),
+      isNot(source),
+    );
+    MediaImage.configureImageLoader((_, _) async => ImageReadSnapshot());
+    expect(image.getProxyPath(size: 256, ownerUri: 'first'), isNot(source));
+  });
+
   for (final variant in [
     'mobile-slide',
     'desktop-slide',
@@ -255,12 +276,13 @@ void main() {
       final first = playlist('first', 'a' * 64);
       final second = playlist('second', 'b' * 64);
       var shouldDefer = false;
+      final physics = _ControlledDeferredLoadingPhysics(() => shouldDefer);
       Widget table(List<Playlist> items) => MaterialApp(
         theme: AppTheme.dark(),
         home: Scaffold(
           body: CustomScrollView(
             controller: scroll,
-            physics: _ControlledDeferredLoadingPhysics(() => shouldDefer),
+            physics: physics,
             slivers: [
               MediaTableSectionMobile<Playlist>(
                 title: '',
@@ -271,6 +293,7 @@ void main() {
                 coreBridge: bridge,
                 coreEvents: events,
               ),
+              const SliverToBoxAdapter(child: SizedBox(height: 1200)),
             ],
           ),
         ),
@@ -286,7 +309,10 @@ void main() {
       final firstReads = reads['a' * 64];
       expect(firstReads, greaterThan(0));
       shouldDefer = true;
-      scroll.position.isScrollingNotifier.value = true;
+      final gesture = await tester.startGesture(const Offset(200, 300));
+      await gesture.moveBy(const Offset(0, -40));
+      await tester.pump();
+      expect(scroll.position.isScrollingNotifier.value, isTrue);
       await tester.pumpWidget(table([first, second]));
       await tester.pump(const Duration(milliseconds: 250));
       expect(coverImages, findsOneWidget);
@@ -294,7 +320,7 @@ void main() {
       expect(reads['a' * 64], firstReads);
       expect(reads['b' * 64], isNull);
       shouldDefer = false;
-      scroll.position.isScrollingNotifier.value = false;
+      await gesture.up();
       await tester.pumpAndSettle();
       expect(coverImages, findsNWidgets(2));
       expect(tester.stateList(coverImages).first, same(firstState));
@@ -304,6 +330,61 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('warm image defers native validation until scroll end', (
+    tester,
+  ) async {
+    final bytes = (await tester.runAsync(() => bitmap(Colors.red)))!;
+    var reads = 0;
+    MediaImage.configureImageLoader((request, refresh) async {
+      reads++;
+      return ImageReadSnapshot(bytes: bytes);
+    });
+    final source = MediaItemImage(
+      type: 'thumb',
+      path: '',
+      provider: 'builtin',
+      remotelyAccessible: false,
+      proxyId: 'a' * 64,
+    ).getProxyPath()!;
+    final revision = ValueNotifier<int>(0);
+    addTearDown(revision.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ListView(
+          children: [
+            SizedBox(
+              height: 200,
+              child: ValueListenableBuilder<int>(
+                valueListenable: revision,
+                builder: (context, value, child) => MediaImage(
+                  key: ValueKey(value),
+                  source: source,
+                  fit: BoxFit.cover,
+                  fallback: const SizedBox.shrink(),
+                ),
+              ),
+            ),
+            const SizedBox(height: 1200),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final provider = tester.widget<Image>(find.byType(Image)).image;
+    expect(reads, 1);
+    final gesture = await tester.startGesture(const Offset(200, 300));
+    await gesture.moveBy(const Offset(0, -40));
+    await tester.pump();
+    revision.value++;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(tester.widget<Image>(find.byType(Image)).image, provider);
+    expect(reads, 1);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+  });
 
   for (final isNested in [false, true]) {
     testWidgets(

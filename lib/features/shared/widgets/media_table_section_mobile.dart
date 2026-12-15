@@ -67,6 +67,7 @@ class _MediaTableSectionMobileState<T>
   static const double _mobileChunkGap = 8;
 
   final Set<int> _selectedIndexes = <int>{};
+  late final _queueNumbers = QueueItemNumberCache();
   final Object _selectionSessionOwner = Object();
   final SelectionController _selectionSessionController =
       SelectionController.instance;
@@ -378,10 +379,14 @@ class _MediaTableSectionMobileState<T>
   Widget build(BuildContext context) {
     final bool hasTitle = widget.title.trim().isNotEmpty;
     final bool hasPlayableContent =
+        hasTitle &&
         !widget.shouldShowLoadingPlaceholder &&
-        _playableItemsFromIndex(0).isNotEmpty;
+        widget.items.any((item) {
+          final resolved = _resolvePlayableMediaItem(item);
+          return resolved != null && _isValidPlayable(resolved);
+        });
     final queueItemNumbers = T == QueueItem
-        ? widget.items.cast<QueueItem>().normalizedItemNumbers
+        ? _queueNumbers.numbersFor(widget.items.cast<QueueItem>())
         : const <int>[];
 
     return SliverMainAxisGroup(
@@ -1144,17 +1149,26 @@ class _DeferredMobileTableCover extends StatefulWidget {
 }
 
 class _DeferredMobileTableCoverState extends State<_DeferredMobileTableCover> {
-  ScrollPosition? _scrollPosition;
   bool _hasStartedCoverLoading = false;
+  ScrollPosition? _waitingPosition;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final position = Scrollable.maybeOf(context)?.position;
-    if (identical(position, _scrollPosition)) return;
-    _scrollPosition?.isScrollingNotifier.removeListener(_onScrollingChanged);
-    _scrollPosition = position;
+  void dispose() {
+    _waitForScrollEnd(null);
+    super.dispose();
+  }
+
+  void _waitForScrollEnd(ScrollPosition? position) {
+    if (identical(position, _waitingPosition)) return;
+    _waitingPosition?.isScrollingNotifier.removeListener(_onScrollingChanged);
+    _waitingPosition = position;
     position?.isScrollingNotifier.addListener(_onScrollingChanged);
+  }
+
+  void _onScrollingChanged() {
+    if (_waitingPosition?.isScrollingNotifier.value == false) {
+      setState(() {});
+    }
   }
 
   @override
@@ -1166,32 +1180,22 @@ class _DeferredMobileTableCoverState extends State<_DeferredMobileTableCover> {
   }
 
   @override
-  void dispose() {
-    _scrollPosition?.isScrollingNotifier.removeListener(_onScrollingChanged);
-    super.dispose();
-  }
-
-  // Deferred covers resume at scroll end; started covers never revert to placeholders.
-  void _onScrollingChanged() {
-    if (mounted &&
-        !_hasStartedCoverLoading &&
-        widget.coverUrl?.trim().isNotEmpty == true &&
-        _scrollPosition?.isScrollingNotifier.value == false) {
-      setState(() {});
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final hasCover = widget.coverUrl?.trim().isNotEmpty == true;
-    final bool shouldDefer =
-        !_hasStartedCoverLoading &&
-        hasCover &&
-        Scrollable.recommendDeferredLoadingForContext(context);
-    if (hasCover && !shouldDefer) _hasStartedCoverLoading = true;
-
+    ScrollPosition? waitingPosition;
+    if (!_hasStartedCoverLoading &&
+        widget.coverUrl?.trim().isNotEmpty == true) {
+      final position = Scrollable.maybeOf(context)?.position;
+      if (position != null &&
+          position.isScrollingNotifier.value &&
+          Scrollable.recommendDeferredLoadingForContext(context)) {
+        waitingPosition = position;
+      } else {
+        _hasStartedCoverLoading = true;
+      }
+    }
+    _waitForScrollEnd(waitingPosition);
     return MediaArtwork(
-      coverUrl: shouldDefer ? null : widget.coverUrl,
+      coverUrl: waitingPosition == null ? widget.coverUrl : null,
       fallbackIcon: widget.fallbackIcon,
       size: 52,
       radius: 8,

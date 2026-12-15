@@ -63,6 +63,9 @@ class MediaArtworkBackground extends StatelessWidget {
 /// Visible subscribers own local image reads and their optional native refresh.
 class MediaImage extends StatefulWidget {
   static const _maximumRetainedBytes = 128 * 1024 * 1024;
+  static const _maximumImageSources = 512;
+  static final _imageSources =
+      <(MediaItemImage, String?, int, int, String?), String>{};
   static final _retainedImages = <String, _RetainedImage>{};
   static int _retainedByteCount = 0;
   static Future<MediaItemImage?> Function(MediaItem)? _loadArtwork;
@@ -100,6 +103,7 @@ class MediaImage extends StatefulWidget {
     unawaited(_sourceChangeSubscription?.cancel());
     _sourceChangeSubscription = null;
     _clearRetainedImages();
+    _imageSources.clear();
     _loadImage = loader;
     MediaItemImage.cachedImageSource = loader == null
         ? null
@@ -170,7 +174,24 @@ class MediaImage extends StatefulWidget {
     _retainedByteCount = 0;
   }
 
-  static String _createImageSource(ImageRequest request) => Uri(
+  static String _createImageSource(ImageRequest request) {
+    if (request.image.path.isNotEmpty) return _encodeImageSource(request);
+    final key = (
+      request.image,
+      request.ownerUri,
+      request.position,
+      request.size,
+      request.providerIconRole,
+    );
+    final existing = _imageSources[key];
+    if (existing != null) return existing;
+    if (_imageSources.length >= _maximumImageSources) {
+      _imageSources.remove(_imageSources.keys.first);
+    }
+    return _imageSources[key] = _encodeImageSource(request);
+  }
+
+  static String _encodeImageSource(ImageRequest request) => Uri(
     scheme: 'mashin-image',
     host: 'model',
     queryParameters: {
@@ -427,6 +448,7 @@ class _MediaImageState extends State<MediaImage>
   int _loadGeneration = 0;
   int _imageLoadGeneration = 0;
   List<ScrollPosition> _scrollPositions = [];
+  ScrollPosition? _validationWaitPosition;
   bool _isInViewport = true;
   bool _isNearViewport = true;
   bool _isBackgroundImageRead = false;
@@ -481,6 +503,7 @@ class _MediaImageState extends State<MediaImage>
       return true;
     });
     if (!listEquals(positions, _scrollPositions)) {
+      _stopWaitingForScrollEnd();
       for (final position in _scrollPositions) {
         position.removeListener(_scheduleViewportCheck);
       }
@@ -605,6 +628,7 @@ class _MediaImageState extends State<MediaImage>
 
   // Hiding releases read ownership without forgetting completed local delivery.
   void _cancelArtwork() {
+    _stopWaitingForScrollEnd();
     _loadGeneration++;
     _imageLoadGeneration++;
     if (_hasPendingSourceChange) {
@@ -619,7 +643,19 @@ class _MediaImageState extends State<MediaImage>
   }
 
   // Read scheduling and viewport priority.
+  void _stopWaitingForScrollEnd() {
+    _validationWaitPosition?.isScrollingNotifier.removeListener(_onScrollEnd);
+    _validationWaitPosition = null;
+  }
+
+  void _onScrollEnd() {
+    if (_validationWaitPosition?.isScrollingNotifier.value != false) return;
+    _stopWaitingForScrollEnd();
+    _resumeImageLoading();
+  }
+
   bool get _requiresImageLoading {
+    if (_validationWaitPosition != null) return false;
     final isArtwork = widget.source.startsWith('mashin-artwork:');
     return _hasPendingSourceChange ||
         (isArtwork && !_hasLoadedArtwork) ||
@@ -851,6 +887,16 @@ class _MediaImageState extends State<MediaImage>
       final retained = MediaImage._readRetainedImage(retainedKey);
       if (retained != null && !listEquals(_bytes, retained)) {
         setState(() => _bytes = retained);
+      }
+      if (retained != null &&
+          !_hasCompletedLocalImageRead &&
+          !widget.source.startsWith('mashin-artwork:')) {
+        for (final position in _scrollPositions) {
+          if (!position.isScrollingNotifier.value) continue;
+          _validationWaitPosition = position;
+          position.isScrollingNotifier.addListener(_onScrollEnd);
+          return;
+        }
       }
       if (_initialLayout != null) await _initialLayout!.future;
       if (!isCurrent() || !_isNearViewport) return;

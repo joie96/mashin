@@ -85,6 +85,7 @@ class _SearchScreenTvState extends State<SearchScreenTv> {
         focusNode: _pageFocus,
         child: TvPage(
           title: 'Suche',
+          preloadShelves: true,
           loadStatus: ListenableBuilder(
             listenable: _controller.readStatusListenable,
             builder: (context, child) => PageLoadStatus(
@@ -119,19 +120,19 @@ class _SearchScreenTvState extends State<SearchScreenTv> {
             ),
             MediaListSectionTv(
               title: 'Tracks',
-              items: _controller.tracks.map(tile).toList(),
+              items: TvShelfTiles(_controller.tracks, tile),
             ),
             MediaRowSectionTv(
               title: 'Alben',
-              items: _controller.albums.map(tile).toList(),
+              items: TvShelfTiles(_controller.albums, tile),
             ),
             MediaRowSectionTv(
               title: 'Playlists',
-              items: _controller.playlists.map(tile).toList(),
+              items: TvShelfTiles(_controller.playlists, tile),
             ),
             MediaRowSectionTv(
               title: 'Künstler:innen',
-              items: _controller.artists.map(tile).toList(),
+              items: TvShelfTiles(_controller.artists, tile),
             ),
           ],
         ),

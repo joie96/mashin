@@ -20,7 +20,8 @@ TvMediaTile Function(MediaItem) sessionMediaTileBuilder(
   Widget? Function(Playlist)? playlistCoverBuilder,
   TvSelectionActions? buildAdditionalSelectionActions,
 }) => (item) {
-  final source = item.imageUriForSize(256);
+  final customCover = item is Playlist ? playlistCoverBuilder?.call(item) : null;
+  final source = customCover == null ? item.imageUriForSize(256) : null;
   final (subtitle, tertiary) = _mediaDetails(item);
   TvMediaTile buildDetailTile(BuildContext detailContext, MediaItem media) =>
       sessionMediaTileBuilder(
@@ -85,7 +86,7 @@ TvMediaTile Function(MediaItem) sessionMediaTileBuilder(
     },
     isCircular: item is Artist,
     artwork:
-        (item is Playlist ? playlistCoverBuilder?.call(item) : null) ??
+        customCover ??
         (source == null
             ? null
             : MediaImage(

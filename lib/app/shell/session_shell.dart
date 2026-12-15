@@ -246,9 +246,7 @@ abstract class SessionShellState<Shell extends SessionShell>
 
   Future<void> toggleShuffle() async {
     try {
-      await coreBridge.transportShuffle(
-        !coreEvents.mediaSessionState.queue.shuffleEnabled,
-      );
+      await coreEvents.toggleShuffle();
     } catch (_) {
       // Ignore playback command failures in shell-level controls.
     }
@@ -256,13 +254,7 @@ abstract class SessionShellState<Shell extends SessionShell>
 
   Future<void> toggleRepeatMode() async {
     try {
-      final current = coreEvents.mediaSessionState.queue.repeatMode;
-      final next = switch (current) {
-        RepeatMode.off => RepeatMode.all,
-        RepeatMode.all => RepeatMode.one,
-        RepeatMode.one => RepeatMode.off,
-      };
-      await coreBridge.transportRepeatMode(next);
+      await coreEvents.cycleRepeatMode();
     } catch (_) {
       // Ignore playback command failures in shell-level controls.
     }
@@ -270,8 +262,7 @@ abstract class SessionShellState<Shell extends SessionShell>
 
   Future<void> toggleDontStopTheMusic() async {
     try {
-      final enabled = coreEvents.mediaSessionState.queue.autoplayEnabled;
-      await coreBridge.setAutoplay(!enabled);
+      await coreEvents.toggleAutoplay();
     } catch (_) {
       // Ignore playback command failures in shell-level controls.
     }

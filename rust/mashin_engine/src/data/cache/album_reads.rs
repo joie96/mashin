@@ -7,7 +7,7 @@ use crate::domain::catalog::{CatalogQuery, CatalogValue};
 use crate::domain::identifiers::{MediaId, ProviderInstanceId, UserId};
 use crate::domain::media::{Album, MediaItem, MediaType, MusicAssistantSearchResults};
 
-use super::albums::{read_album, read_album_summary, write_album_observation};
+use super::albums::{read_album, read_album_summary, read_album_with_artists, write_album_observation};
 use super::catalog_sections::{read_catalog_section, write_catalog_section};
 use super::database::CacheError;
 use super::reads::CatalogReadObservation;
@@ -210,13 +210,14 @@ pub(crate) fn read_album_read(
             Ok((ProviderInstanceId(row.get(0)?), MediaId(row.get(1)?)))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut artists = std::collections::HashMap::new();
     let albums = identities
         .into_iter()
         .map(|(provider, item_id)| {
             let album = if matches!(query, CatalogQuery::LibraryAlbums { summary: true, .. }) {
                 read_album_summary(transaction, &provider, &item_id, user_id)?
             } else {
-                read_album(transaction, &provider, &item_id, user_id)?
+                read_album_with_artists(transaction, &provider, &item_id, user_id, &mut artists)?
             };
             album.ok_or(CacheError::InvalidMediaObservation(
                 "observed album is missing",

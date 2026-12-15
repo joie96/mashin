@@ -95,6 +95,7 @@ class _MediaTableSectionDesktopState<T>
     debugLabel: 'MediaTableDesktopSectionFocus',
   );
   final Set<int> _selectedIndexes = <int>{};
+  late final _queueNumbers = QueueItemNumberCache();
   final Object _selectionSessionOwner = Object();
   final SelectionController _selectionSessionController =
       SelectionController.instance;
@@ -608,7 +609,7 @@ class _MediaTableSectionDesktopState<T>
     final colors = context.mashinColors;
     final bool hasTitle = widget.title.trim().isNotEmpty;
     final queueItemNumbers = T == QueueItem
-        ? widget.items.cast<QueueItem>().normalizedItemNumbers
+        ? _queueNumbers.numbersFor(widget.items.cast<QueueItem>())
         : const <int>[];
 
     if (widget.maxItemsPerPage == 0) {

@@ -14,6 +14,50 @@ import 'package:mashin/features/shared/widgets/overlay_lifecycle.dart';
 import 'package:mashin/features/shared/widgets/media_table_section_desktop.dart';
 
 void main() {
+  test('pending modes survive queue updates and settle independently', () async {
+    final bridge = _PlaybackIndicatorBridge();
+    final events = MashinCoreBridgeEvents(coreBridge: bridge);
+    addTearDown(() async {
+      events.dispose();
+      await bridge.queues.close();
+      await bridge.players.close();
+    });
+    await events.start();
+    Queue visible() => events.mediaSessionState.queue;
+    final autoplay = events.toggleAutoplay();
+    final shuffle = events.toggleShuffle();
+    final repeat = events.cycleRepeatMode();
+    expect(visible().autoplayEnabled, isTrue);
+    expect(visible().shuffleEnabled, isTrue);
+    expect(visible().repeatMode, RepeatMode.all);
+    final second = events.cycleRepeatMode();
+    expect(bridge.repeatRequests, [RepeatMode.all, RepeatMode.one]);
+    bridge.queues.add(const Queue(repeatMode: RepeatMode.all));
+    bridge.commands[2].complete();
+    await repeat;
+    expect(visible().repeatMode, RepeatMode.one);
+    bridge.commands[1].completeError(StateError('rejected'));
+    await expectLater(shuffle, throwsStateError);
+    expect(visible().shuffleEnabled, isFalse);
+    expect(visible().autoplayEnabled, isTrue);
+    bridge.commands[0].complete();
+    await autoplay;
+    expect(visible().autoplayEnabled, isTrue);
+    bridge.queues.add(const Queue(autoplayEnabled: true));
+    bridge.commands[3].completeError(StateError('rejected'));
+    await expectLater(second, throwsStateError);
+    expect(visible().repeatMode, RepeatMode.off);
+    bridge.queues.add(const Queue());
+    expect(visible().autoplayEnabled, isFalse);
+    final pending = events.toggleAutoplay();
+    bridge.queues.add(const Queue(queueId: 'other'));
+    expect(visible().autoplayEnabled, isFalse);
+    await events.reset();
+    bridge.commands.last.complete();
+    await pending;
+    expect(visible().autoplayEnabled, isFalse);
+  });
+
   test(
     'position updates notify progress without rebuilding presentation or identity',
     () async {
@@ -581,6 +625,18 @@ void main() {
         ),
       );
 
+  test('queue numbers reuse ranks until the effective sort order changes', () {
+    final cache = QueueItemNumberCache();
+    final items = queueItems([8, null, 2]);
+    final numbers = cache.numbersFor(items);
+    expect(numbers, [3, 1, 2]);
+    expect(cache.numbersFor(queueItems([8, 1, 2])), same(numbers));
+    items[0] = items.last;
+    expect(cache.numbersFor(items), [2, 1, 3]);
+    expect(cache.numbersFor([]), isEmpty);
+    expect(numbers, [3, 1, 2]);
+  });
+
   test('queue numbers rank sparse sort indices without reordering items', () {
     final items = queueItems(<int?>[0, 12, 4, 9]);
     expect(items.normalizedItemNumbers, <int>[1, 4, 2, 3]);
@@ -810,6 +866,27 @@ class _PlaybackResolutionBridge implements MashinCoreBridgeApi {
 }
 
 class _PlaybackIndicatorBridge extends _PlaybackResolutionBridge {
+  final commands = <Completer<void>>[];
+  final repeatRequests = <RepeatMode>[];
+
+  // Keep mode requests open until the test delivers their responses.
+  @override
+  Future<void> setAutoplay(bool enabled) => _pendingCommand();
+
+  @override
+  Future<void> transportShuffle(bool enabled) => _pendingCommand();
+
+  @override
+  Future<void> transportRepeatMode(RepeatMode mode) {
+    repeatRequests.add(mode);
+    return _pendingCommand();
+  }
+
+  Future<void> _pendingCommand() {
+    commands.add(Completer<void>());
+    return commands.last.future;
+  }
+
   final queues = StreamController<Queue>.broadcast(sync: true);
   final players = StreamController<PlayerState>.broadcast(sync: true);
   final oldTrack = const Track(

@@ -597,14 +597,13 @@ class UserData extends ChangeNotifier {
         ).map((json) => _copyArtist(Artist.fromJson(json), favorite)),
       );
 
-  Map<String, dynamic> _map(Object? value) => value is Map
-      ? Map<String, dynamic>.from(value)
-      : const <String, dynamic>{};
-  List<Map<String, dynamic>> _listOfMaps(Object? value) => value is List
-      ? value
-            .whereType<Map>()
-            .map((item) => Map<String, dynamic>.from(item))
-            .toList(growable: false)
+  Map<String, dynamic> _map(Object? value) => switch (value) {
+    Map<String, dynamic> typed => typed,
+    Map other => Map<String, dynamic>.from(other),
+    _ => const <String, dynamic>{},
+  };
+    Iterable<Map<String, dynamic>> _listOfMaps(Object? value) => value is List
+      ? value.whereType<Map>().map(_map)
       : const <Map<String, dynamic>>[];
   Iterable<(MediaType, String, String)> _itemIdentityKeys(
     MediaItem item,

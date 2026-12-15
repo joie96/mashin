@@ -46,14 +46,14 @@ class _ExploreScreenTvState extends State<ExploreScreenTv> {
         userDataController: widget.session.userDataController,
         playlistCoverBuilder: buildMoodPlaylistCover,
       );
-      ({Widget section, TvMediaTile? firstTile}) shelf<T extends MediaItem>(
+      ({Widget section, TvShelfTiles tiles}) shelf<T extends MediaItem>(
         String folderId,
         String title,
       ) {
-        final items = _controller
-            .itemsForFolder<T>(folderId)
-            .map(folderId == 'global_mood_playlists' ? moodTile : tile)
-            .toList();
+        final items = TvShelfTiles(
+          _controller.itemsForFolder<T>(folderId),
+          folderId == 'global_mood_playlists' ? moodTile : tile,
+        );
         final section = switch (folderId) {
           'global_top_tracks' ||
           'de_top_tracks' => MediaSlideSectionTv(title: title, items: items),
@@ -68,7 +68,7 @@ class _ExploreScreenTvState extends State<ExploreScreenTv> {
             maxDetailLines: T == Album ? 2 : 0,
           ),
         };
-        return (section: section, firstTile: items.firstOrNull);
+        return (section: section, tiles: items);
       }
 
       final shelves = [
@@ -98,10 +98,11 @@ class _ExploreScreenTvState extends State<ExploreScreenTv> {
           shelf<Album>(folder.itemId, folder.title),
       ];
       final openingIndex = shelves.indexWhere(
-        (shelf) => shelf.firstTile != null,
+        (shelf) => shelf.tiles.isNotEmpty,
       );
       return TvPage(
         title: 'Entdecken',
+        preloadShelves: true,
         loadStatus: ListenableBuilder(
           listenable: _controller.readStatusListenable,
           builder: (context, child) => PageLoadStatus(
@@ -116,7 +117,7 @@ class _ExploreScreenTvState extends State<ExploreScreenTv> {
             ? null
             : (
                 section: shelves[openingIndex].section,
-                firstTile: shelves[openingIndex].firstTile!,
+                firstTile: shelves[openingIndex].tiles.first,
               ),
         status: _controller.hasLoadError
             ? 'Entdecken konnte nicht geladen werden'

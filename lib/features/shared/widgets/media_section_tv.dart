@@ -1,3 +1,4 @@
+import 'dart:collection' show ListBase;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -67,12 +68,38 @@ class TvMediaTile {
   }
 }
 
-VoidCallback? openTvTrackContainer(List<TvMediaTile> tiles, int index) =>
-    tiles[index].openFromTrackContainer(
-        playbackOrderFrom(tiles, index)
-          .map((tile) => tile.mediaItem)
-          .whereType<Track>(),
-    );
+/// Each shelf owns a stable media order and prepares tiles on viewport demand.
+class TvShelfTiles extends ListBase<TvMediaTile> {
+  TvShelfTiles(Iterable<MediaItem> items, this._buildTile)
+    : _items = List<MediaItem>.unmodifiable(items);
+
+  final List<MediaItem> _items;
+  final TvMediaTile Function(MediaItem) _buildTile;
+  final _tiles = <int, TvMediaTile>{};
+
+  @override
+  int get length => _items.length;
+
+  @override
+  TvMediaTile operator [](int index) =>
+      _tiles[index] ??= _buildTile(_items[index]);
+
+  @override
+  set length(int value) => throw UnsupportedError('Read-only TV shelf');
+
+  @override
+  void operator []=(int index, TvMediaTile value) =>
+      throw UnsupportedError('Read-only TV shelf');
+}
+
+VoidCallback? openTvTrackContainer(List<TvMediaTile> tiles, int index) {
+  final tracks = tiles is TvShelfTiles
+      ? playbackOrderFrom(tiles._items, index).whereType<Track>()
+      : playbackOrderFrom(tiles, index)
+            .map((tile) => tile.mediaItem)
+            .whereType<Track>();
+  return tiles[index].openFromTrackContainer(tracks);
+}
 
 class TvPage extends StatefulWidget {
   const TvPage({
@@ -82,6 +109,7 @@ class TvPage extends StatefulWidget {
     this.pageHeader,
     this.loadStatus,
     this.openingShelf,
+    this.preloadShelves = false,
     this.status,
     this.isContentReadOnly = false,
     this.autofocus = false,
@@ -92,6 +120,7 @@ class TvPage extends StatefulWidget {
   final List<Widget> sections;
   final Widget? pageHeader;
   final Widget? loadStatus;
+  final bool preloadShelves;
   final ({Widget section, TvMediaTile firstTile})? openingShelf;
   final bool isContentReadOnly;
   final bool autofocus;
@@ -515,6 +544,9 @@ class _TvPageState extends State<TvPage> {
         child: CustomScrollView(
           key: const ValueKey('tv-page-scroll'),
           controller: _scroll,
+            scrollCacheExtent: widget.preloadShelves
+              ? const ScrollCacheExtent.viewport(0.75)
+              : null,
           slivers: _buildSlivers(constraints.maxHeight),
         ),
       ),

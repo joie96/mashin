@@ -305,7 +305,7 @@ class PlaybackService : MediaLibraryService() {
         val previousCoreItems = coreSnapshot.mediaItems
         coreSnapshot = nextSnapshot
         val requests = listOfNotNull(executingRequest) + pendingCommands.map { it.request }
-        val pendingSnapshot = if (requests.isEmpty()) nextSnapshot else PlaybackSessionActions.projectFavoriteRequests(nextSnapshot, requests)
+        val pendingSnapshot = if (requests.isEmpty()) nextSnapshot else PlaybackSessionActions.projectPendingRequests(nextSnapshot, requests)
         val projected = if (nextSnapshot.mediaItems === previousCoreItems) {
             pendingSnapshot.copy(mediaItems = previousSnapshot.mediaItems)
         } else {

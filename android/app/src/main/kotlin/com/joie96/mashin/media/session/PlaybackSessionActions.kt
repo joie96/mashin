@@ -39,7 +39,30 @@ internal object PlaybackSessionActions {
         else -> null
     }
 
-    // Queued commands project only the current item; the core snapshot remains unchanged.
+    // Pending actions overlay the core snapshot in submission order.
+    fun projectPendingRequests(snapshot: PlaybackSnapshot, requests: List<PlaybackRequest>): PlaybackSnapshot {
+        var projected = projectFavoriteRequests(snapshot, requests)
+        for (request in requests) {
+            when (request.kind) {
+                PlaybackCommandKind.SetAutoplay, PlaybackCommandKind.TransportShuffle,
+                PlaybackCommandKind.TransportRepeatMode -> Unit
+                else -> continue
+            }
+            val arguments = try { JSONObject(request.arguments) } catch (_: org.json.JSONException) { continue }
+            projected = when (request.kind) {
+                PlaybackCommandKind.SetAutoplay -> projected.copy(isAutoplayEnabled = arguments.opt("enabled") as? Boolean ?: continue)
+                PlaybackCommandKind.TransportShuffle -> projected.copy(isShuffleEnabled = arguments.opt("enabled") as? Boolean ?: continue)
+                PlaybackCommandKind.TransportRepeatMode -> {
+                    val mode = arguments.opt("mode") as? Int ?: continue
+                    if (mode !in Player.REPEAT_MODE_OFF..Player.REPEAT_MODE_ALL) continue
+                    projected.copy(repeatMode = mode)
+                }
+                else -> continue
+            }
+        }
+        return projected
+    }
+
     fun projectFavoriteRequests(snapshot: PlaybackSnapshot, requests: List<PlaybackRequest>): PlaybackSnapshot {
         val currentItem = snapshot.serializedCurrentMediaItem?.let(::JSONObject) ?: return snapshot
         var isFavorite = snapshot.isCurrentItemFavorite

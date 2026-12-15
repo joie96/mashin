@@ -204,7 +204,7 @@ fn read_album_projection(
     is_summary: bool,
     artists: &mut std::collections::HashMap<(ProviderInstanceId, MediaId), crate::domain::media::Artist>,
 ) -> Result<Option<Album>, CacheError> {
-    let object = transaction.query_row(
+    let object = transaction.prepare_cached(
         "SELECT provider,item_id,name,version,sort_name,sort_name_known,uri,uri_known,is_playable,
          available,available_known,
          CASE WHEN ?3 THEN CASE WHEN metadata IS NULL THEN NULL
@@ -213,7 +213,8 @@ fn read_album_projection(
          metadata_known,CASE WHEN ?3 THEN NULL ELSE position END,CASE WHEN ?3 THEN 0 ELSE position_known END,
          CASE WHEN ?3 THEN NULL ELSE date_added END,CASE WHEN ?3 THEN 0 ELSE date_added_known END,
          year,year_known,album_type,CASE WHEN ?3 THEN 0 ELSE external_ids_known END,artists_known,provider_mappings_known FROM albums
-         WHERE provider=?1 AND item_id=?2",params![provider.as_str(),item_id.as_str(),is_summary],|row| {
+            WHERE provider=?1 AND item_id=?2",
+        )?.query_row(params![provider.as_str(),item_id.as_str(),is_summary],|row| {
             let mut object = Map::new();
             for (index, field) in ["provider","item_id","name"].iter().enumerate() {
                 object.insert((*field).to_owned(),Value::String(row.get(index)?));
@@ -292,8 +293,10 @@ fn read_album_projection(
         );
     }
     let rating: Option<Option<bool>> = transaction
-        .query_row(
+        .prepare_cached(
             "SELECT rating FROM album_favorites WHERE user_id=?1 AND provider=?2 AND item_id=?3",
+        )?
+        .query_row(
             params![user_id.as_str(), provider.as_str(), item_id.as_str()],
             |row| row.get(0),
         )
