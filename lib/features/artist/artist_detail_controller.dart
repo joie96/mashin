@@ -62,6 +62,7 @@ class ArtistDetailController extends ChangeNotifier {
   List<Track> _sourceTopTracks = const <Track>[];
 
   bool _isLoadingMetadata = true;
+  bool _hasMetadataError = false;
   bool _isLoadingAlbums = true;
   bool _isLoadingSimilarArtists = true;
   bool _isLoadingTopTracks = true;
@@ -93,6 +94,8 @@ class ArtistDetailController extends ChangeNotifier {
           _sectionQueryScopes.isNotEmpty ||
           _isLoadingMetadata ||
           isLoadingSections;
+          _metadataReadState = null;
+          _sectionReadStates.clear();
       _queryScope.cancel();
       _sectionsQueryScope.cancel();
       _loadingFuture = null;
@@ -160,6 +163,16 @@ class ArtistDetailController extends ChangeNotifier {
   List<Track> get topTracks => _topTracks;
 
   bool get isLoadingMetadata => _isLoadingMetadata;
+  bool get hasPageLoadError =>
+      _hasMetadataError ||
+      _metadataReadState?.hasLoadError == true ||
+      _failedSections.isNotEmpty ||
+      _sectionReadStates.values.any((state) => state.hasLoadError);
+  bool get isPageLoading =>
+      isLoadingMetadata ||
+      isLoadingSections ||
+      _metadataReadState?.isRefreshing == true ||
+      _sectionReadStates.values.any((state) => state.isRefreshing);
   CatalogReadChange? get metadataReadState => _metadataReadState;
   CatalogReadChange? sectionReadState(CatalogQueryKind kind) =>
       _sectionReadStates[kind];
@@ -285,6 +298,7 @@ class ArtistDetailController extends ChangeNotifier {
       providerInstanceIdOrDomain,
     )) {
       _metadataReadState = change;
+      _hasMetadataError = false;
     } else if (change.itemId == sectionProvider.selectedItemId &&
         change.provider == sectionProvider.selectedProvider &&
         (change.kind == CatalogQueryKind.artistAlbums ||
@@ -292,6 +306,9 @@ class ArtistDetailController extends ChangeNotifier {
             (change.kind == CatalogQueryKind.similarArtists &&
                 change.limit == 25))) {
       _sectionReadStates[change.kind] = change;
+      if (change.phase == CatalogLoadPhase.ready) {
+        _failedSections.remove(change.kind);
+      }
     } else {
       return;
     }
@@ -471,6 +488,8 @@ class ArtistDetailController extends ChangeNotifier {
     final timer = Stopwatch()..start();
     var hasNewMetadata = false;
     _logSection('metadata', 'started');
+    _hasMetadataError = false;
+    _metadataReadState = null;
     _isLoadingMetadata = _artist == null;
     notifyListeners();
     try {
@@ -486,6 +505,7 @@ class ArtistDetailController extends ChangeNotifier {
       _logSection('metadata', 'loaded elapsed_ms=${timer.elapsedMilliseconds}');
     } catch (error) {
       if (_isLoadCanceled) return;
+      _hasMetadataError = true;
       _logSection(
         'metadata',
         'failed elapsed_ms=${timer.elapsedMilliseconds} error=$error',

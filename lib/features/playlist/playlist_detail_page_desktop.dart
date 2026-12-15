@@ -16,6 +16,7 @@ import '../shared/detail_page_lifecycle.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_table_section_desktop.dart';
 import '../shared/widgets/media_image.dart';
+import '../shared/widgets/page_load_status_desktop.dart';
 import 'playlist_detail_controller.dart';
 import 'playlist_name_dialog.dart';
 
@@ -447,8 +448,19 @@ class _PlaylistDetailPageDesktopState extends State<PlaylistDetailPageDesktop>
         fit: StackFit.expand,
         children: <Widget>[
           if (showBlurredBackground) _buildBlurBackdrop(colors, imageUri),
+          Positioned(
+            top: 16,
+            right: 24,
+            child: ListenableBuilder(
+              listenable: Listenable.merge([_controller, _controller.readStatusListenable]),
+              builder: (context, child) => PageLoadStatus(
+                isLoading: _controller.isPageLoading,
+                hasLoadError: _controller.hasPageLoadError,
+              ),
+            ),
+          ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+            padding: const EdgeInsets.fromLTRB(24, 16, 56, 16),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[

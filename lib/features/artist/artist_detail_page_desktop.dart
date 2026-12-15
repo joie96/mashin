@@ -15,6 +15,7 @@ import '../core/core_userdata.dart';
 import '../shared/widgets/media_row_section_desktop.dart';
 import '../shared/widgets/media_table_section_desktop.dart';
 import '../shared/widgets/media_image.dart';
+import '../shared/widgets/page_load_status_desktop.dart';
 import 'artist_detail_controller.dart';
 import 'artist_detail_section.dart';
 import '../shared/detail_page_lifecycle.dart';
@@ -514,8 +515,19 @@ class _ArtistDetailPageDesktopState extends State<ArtistDetailPageDesktop>
                 ),
               ),
             ),
+          Positioned(
+            top: 16,
+            right: 24,
+            child: ListenableBuilder(
+              listenable: Listenable.merge([_controller, _controller.readStatusListenable]),
+              builder: (context, child) => PageLoadStatus(
+                isLoading: _controller.isPageLoading,
+                hasLoadError: _controller.hasPageLoadError,
+              ),
+            ),
+          ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+            padding: const EdgeInsets.fromLTRB(24, 16, 56, 16),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[

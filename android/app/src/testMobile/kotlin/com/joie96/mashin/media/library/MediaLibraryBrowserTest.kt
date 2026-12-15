@@ -32,6 +32,7 @@ class MediaLibraryBrowserTest {
     private val queryFixture = BlockingSearchFixture()
     private val folders = JSONArray()
     private val requests = mutableListOf<PlaybackRequest>()
+    private val contentChanges = mutableListOf<Pair<String, Int>>()
     private val references = mutableListOf<Pair<String, JSONObject>>()
     private val recommendationViews = mutableListOf<String>()
     private val results = mutableMapOf<String, JSONArray>()
@@ -62,6 +63,7 @@ class MediaLibraryBrowserTest {
             }
         }
         browser = MediaLibraryBrowser(context, query = queryCore,
+            notifyContentChanged = { _, parent, count -> contentChanges.add(parent to count) },
             catalogQuery = { kind, argument -> Futures.immediateFuture(checkNotNull(queryCore(kind, argument))) }) {
             request -> requests.add(request); Futures.immediateVoidFuture()
         }
@@ -245,6 +247,26 @@ class MediaLibraryBrowserTest {
         assertEquals(listOf("private", "new"), children("node:playlists").map { it.mediaMetadata.title.toString() })
         val secondPage = browser.onGetChildren(session, controller, "node:playlists", 1, 1, null)
         assertEquals("new", checkNotNull(secondPage.get(5, TimeUnit.SECONDS).value).single().mediaMetadata.title)
+    }
+
+    @Test
+    fun playlistOverviewIgnoresTrackProgressAndCombinesMetadataChanges() {
+        val playlist = item("private", "playlist").put("is_loading_tracks", true)
+        userData = JSONObject().put("playlists", JSONArray().put(playlist))
+        val original = children("node:playlists").single()
+        playlist.put("is_loading_tracks", false).put("items", JSONArray().put(item("song", "track")))
+        browser.onCoreEvent("user_data_changed")
+        assertSame(original, children("node:playlists").single())
+        val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        main.idle()
+        assertTrue(contentChanges.isEmpty())
+        for (name in listOf("First", "Final", "Final")) {
+            playlist.put("name", name)
+            browser.onCoreEvent("user_data_metadata_changed")
+            assertEquals(name, children("node:playlists").single().mediaMetadata.title)
+        }
+        main.idle()
+        assertEquals(listOf("node:playlists" to 1), contentChanges)
     }
 
     @Test
@@ -616,7 +638,7 @@ class MediaLibraryBrowserTest {
                 .put("query", query).put("value", JSONObject().put("Tracks", JSONArray())))
             assertThrows(TimeoutException::class.java) { pending.get(100, TimeUnit.MILLISECONDS) }
             scoped.onCoreEvent("catalog_read_changed", catalogEvent = JSONObject().put("type", "catalog_read_changed")
-                .put("query", query).put("snapshot", JSONObject().put("phase", "ready")))
+                .put("query", query).put("snapshot", JSONObject().put("phase", "refreshing").put("is_server_complete", true)))
             assertTrue(checkNotNull(pending.get(5, TimeUnit.SECONDS).value).isEmpty())
             assertFalse(remote.isDone)
         } finally { scoped.close() }

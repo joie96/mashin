@@ -37,6 +37,8 @@ internal class MediaLibraryBrowser(
     private val query: (String, String?) -> String? = { kind, argument -> RustCoreBridge.query(kind, argument) },
     private val queryRequests: NativeQueryRequests = NativeQueryRequests(),
     private val catalogQuery: (String, String?) -> ListenableFuture<String> = queryRequests::execute,
+    private val notifyContentChanged: (MediaLibraryService.MediaLibrarySession, String, Int) -> Unit =
+        { session, parent, count -> session.notifyChildrenChanged(parent, count, null) },
     private val dispatchCommand: (PlaybackRequest) -> ListenableFuture<*>,
 ) : MediaLibraryService.MediaLibrarySession.Callback {
     private val search = search ?: MediaLibrarySearch(catalogQuery)
@@ -48,6 +50,7 @@ internal class MediaLibraryBrowser(
     private val controllerSearches = ConcurrentHashMap<MediaSession.ControllerInfo, String>()
     private val activeRequests = ConcurrentHashMap<ListenableFuture<*>, Pair<MediaSession.ControllerInfo, String>>()
     private val deliveredValues = ConcurrentHashMap<String, List<String>>()
+    private val pendingChanges = ConcurrentHashMap<String, Int>()
     private val readRevision = AtomicLong()
     private val browseExecutor = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor())
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -169,6 +172,7 @@ internal class MediaLibraryBrowser(
         pendingBrowses.forEach { it.result.cancel(false) }
         pendingBrowses.clear()
         deliveredParents.clear()
+        pendingChanges.clear()
         deliveredValues.clear()
         mediaProjections.values.forEach { it.releasePlaybackEntries() }
         mediaProjections.clear()
@@ -229,6 +233,7 @@ internal class MediaLibraryBrowser(
             catalogReads.invalidate()
             queryRequests.invalidate()
             parentReads.clear()
+            pendingChanges.clear()
             deliveredValues.clear()
             mediaProjections.clear()
             catalogSnapshots.clear()
@@ -259,10 +264,7 @@ internal class MediaLibraryBrowser(
                 if (children.any(changed::contains)) activeSession.get()?.notifyChildrenChanged(parent, children.size, null)
             }
         }
-        if (eventType == "cache_cleared" && artworkRevision == null) {
-            deliveredParents.forEach { (parent, children) -> activeSession.get()?.notifyChildrenChanged(parent, children.size, null) }
-        }
-        if (eventType !in setOf("recommendations_changed", "user_data_changed", "user_data_favorites_changed", "user_data_metadata_changed", "cache_cleared")) return
+        if (eventType !in setOf("recommendations_changed", "user_data_changed", "user_data_favorites_changed", "user_data_metadata_changed")) return
         updateParents((pendingBrowses.map { it.parentId } + deliveredParents.keys).filter { parent ->
             if (eventType == "user_data_favorites_changed") parent.startsWith("favorites:")
             else if (eventType == "user_data_changed" || eventType == "user_data_metadata_changed") parent.startsWith("favorites:") || parent == "node:playlists" || parent.startsWith("browse:playlist:")
@@ -458,6 +460,7 @@ internal class MediaLibraryBrowser(
             catalogSnapshots.remove(read)
         }
         deliveredParents.remove(parent)
+        pendingChanges.remove(parent)
         deliveredValues.remove(parent)
         mediaProjections.remove(parent)?.releasePlaybackEntries()
         if (parent.startsWith("search:")) releaseSearchIfUnused(parent.substringAfter('?', ""))
@@ -488,7 +491,6 @@ internal class MediaLibraryBrowser(
         val revision = readRevision.get()
         browseExecutor.execute {
             if (isClosed || revision != readRevision.get()) return@execute
-            pendingBrowses.filter { it.parentId in parents }.forEach(::completeBrowse)
             parents.filter(deliveredParents::containsKey).forEach { parent ->
                 try {
                     val children = libraryItems(parent)
@@ -497,11 +499,20 @@ internal class MediaLibraryBrowser(
                     if (deliveredValues[parent] == identity) return@forEach
                     deliveredValues[parent] = identity
                     deliveredParents[parent] = mediaIds(children.items)
-                    mainHandler.post { if (!isClosed && revision == readRevision.get() && deliveredParents.containsKey(parent)) {
-                        activeSession.get()?.notifyChildrenChanged(parent, children.items.size, null)
-                    } }
+                    scheduleContentChange(parent, children.items.size, revision)
                 } catch (_: Exception) { /* A refresh failure retains already delivered media. */ }
             }
+            pendingBrowses.filter { it.parentId in parents }.forEach(::completeBrowse)
+        }
+    }
+
+    // Deliver only the latest count when several snapshots precede the next host callback.
+    private fun scheduleContentChange(parent: String, count: Int, revision: Long) {
+        if (pendingChanges.put(parent, count) != null) return
+        mainHandler.post {
+            if (isClosed || revision != readRevision.get()) return@post
+            val latestCount = pendingChanges.remove(parent) ?: return@post
+            if (deliveredParents.containsKey(parent)) activeSession.get()?.let { notifyContentChanged(it, parent, latestCount) }
         }
     }
 
@@ -628,10 +639,17 @@ internal class MediaLibraryBrowser(
         libraryItem("discover:globalAlbums", "Album-Empfehlungen", false, browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM, iconResource = R.drawable.album),
     )
 
+    // Track data belongs to the catalog detail read, never to the playlist overview.
     private fun playlistItems(): LibraryChildren {
         val data = userDataSnapshot()
-        val items = data.optJSONArray("playlists")
-        return LibraryChildren(mediaItemsFromJson("node:playlists", items?.toString(), mediaType = "playlist"),
+        val playlists = data.optJSONArray("playlists") ?: JSONArray()
+        val metadata = JSONArray()
+        for (index in 0 until playlists.length()) {
+            val playlist = playlists.optJSONObject(index) ?: continue
+            val fields = playlist.keys().asSequence().filterNot { it == "items" || it == "is_loading_tracks" }
+            metadata.put(JSONObject(playlist, fields.toList().toTypedArray()))
+        }
+        return LibraryChildren(mediaItemsFromJson("node:playlists", metadata.toString(), mediaType = "playlist"),
             data.optBoolean("is_loading_playlists"))
     }
 
@@ -790,7 +808,7 @@ internal class MediaLibraryBrowser(
             includeTrackListActions = read.kind.mediaType == "track",
             fallbackIconResource = fallbackIconResource,
             mediaType = read.kind.mediaType,
-        ), catalogReads.isCatalogLoading(read))
+        ), catalogReads.shouldWaitForEmptyResult(read))
     }
 
     private fun artistChildren(parentId: String): List<MediaItem> {

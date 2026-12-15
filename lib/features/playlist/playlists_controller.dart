@@ -20,6 +20,7 @@ class PlaylistsController extends ChangeNotifier {
   bool _hasLoadError = false;
   List<Playlist> _observedPlaylists = const [];
   bool _wasLoadingPlaylists = true;
+  bool _hadPlaylistsLoadError = false;
   final _playlistSummaries =
       <String, ({List<Track> tracks, int totalSeconds})>{};
 
@@ -35,7 +36,7 @@ class PlaylistsController extends ChangeNotifier {
         _updatePlaylistSummaries();
       }
     } catch (_) {
-      if (!_isDisposed) _hasLoadError = userDataController.playlists.isEmpty;
+      if (!_isDisposed) _hasLoadError = true;
     } finally {
       _isLoadingSnapshot = false;
       if (!_isDisposed) notifyListeners();
@@ -44,10 +45,14 @@ class PlaylistsController extends ChangeNotifier {
 
   // Current page projection.
   List<Playlist> get playlists => userDataController.playlists;
+  bool get isRefreshing =>
+      playlists.isNotEmpty && userDataController.isLoadingPlaylists;
   bool get isLoading =>
       !_hasLoadError &&
       (_isLoadingSnapshot || userDataController.isLoadingPlaylists);
-  bool get hasLoadError => _hasLoadError;
+  bool get hasPageLoadError =>
+      _hasLoadError || userDataController.hasPlaylistsLoadError;
+  bool get hasLoadError => _hasLoadError && playlists.isEmpty;
 
   ({int trackCount, int totalSeconds}) summaryFor(Playlist playlist) {
     final summary = _playlistSummaries[playlist.itemId];
@@ -112,10 +117,12 @@ class PlaylistsController extends ChangeNotifier {
     final playlists = userDataController.playlists;
     final isLoadingPlaylists = userDataController.isLoadingPlaylists;
     var hasChanged =
+      _hadPlaylistsLoadError != userDataController.hasPlaylistsLoadError ||
         !identical(_observedPlaylists, playlists) ||
         _wasLoadingPlaylists != isLoadingPlaylists;
     _observedPlaylists = playlists;
     _wasLoadingPlaylists = isLoadingPlaylists;
+    _hadPlaylistsLoadError = userDataController.hasPlaylistsLoadError;
     final retainedIds = {for (final playlist in playlists) playlist.itemId};
     _playlistSummaries.removeWhere(
       (itemId, _) => !retainedIds.contains(itemId),

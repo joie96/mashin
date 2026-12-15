@@ -2,6 +2,7 @@ import '../shared/widgets/detail_provider_switcher_mobile.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../shared/widgets/page_load_status.dart';
 
 import '../../app/theme/app_theme.dart';
 import '../core/core_bridge.dart';
@@ -417,6 +418,18 @@ class _PlaylistDetailPageMobileState extends State<PlaylistDetailPageMobile>
                                   ),
                                 ),
                               ),
+                            Positioned(
+                              top: 12,
+                              right: 14,
+                              child: ListenableBuilder(
+                                listenable: _controller.readStatusListenable,
+                                builder: (context, child) => PageLoadStatus(
+                                  hasBackdrop: true,
+                                  isLoading: _controller.isPageLoading,
+                                  hasLoadError: _controller.hasPageLoadError,
+                                ),
+                              ),
+                            ),
                           ],
                         ),
                       ),

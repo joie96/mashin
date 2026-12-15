@@ -13,6 +13,7 @@ import 'accent_color_settings.dart';
 typedef SettingsPresentation = ({
   Widget accentColorContent,
   Widget cacheContent,
+  bool isPageLoading,
   String musicAssistantUrl,
   VoidCallback? onLogout,
   ThemePreference themePreference,
@@ -303,6 +304,8 @@ class _SettingsEditorState extends State<SettingsEditor> {
     return widget.buildPresentation((
       accentColorContent: accentColorContent,
       cacheContent: _buildCacheContent(),
+        isPageLoading:
+          _isReadingCacheUsage && _cacheUsage == null && !_hasCacheReadError,
       musicAssistantUrl: widget.musicAssistantUrl,
       onLogout: _isLoggingOut ? null : _logout,
       themePreference: _settings.themePreference ?? ThemePreference.system,

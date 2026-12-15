@@ -117,13 +117,15 @@ internal class MediaLibrarySearch(private val queryCore: (String, String?) -> Li
         val read = searches[query] ?: return
         val category = SearchMediaCategory.entries.firstOrNull { it.mediaType == arguments.optString("media_type") } ?: return
         if (event.optString("type") == "catalog_read_changed") {
-            when (event.optJSONObject("snapshot")?.optString("phase")) {
-                "invalidated" -> {
+            val status = event.optJSONObject("snapshot") ?: return
+            val phase = status.optString("phase")
+            when {
+                phase == "invalidated" -> {
                     searches.remove(query)
                     cancel(read)
                     onSearchInvalidated?.invoke(query)
                 }
-                "ready", "failed" -> {
+                phase == "ready" || phase == "failed" || status.optBoolean("is_server_complete") -> {
                     val categoryRead = read.categories.getValue(category)
                     if (categoryRead.hasObservedEmpty && !categoryRead.firstValue.isDone) {
                         accept(query, read, category, "[]", categoryRead, isComplete = true)

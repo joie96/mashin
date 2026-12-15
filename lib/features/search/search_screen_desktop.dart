@@ -11,6 +11,7 @@ import '../shared/context_menu/context_menu_desktop.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_row_section_desktop.dart';
 import '../shared/widgets/media_table_section_desktop.dart';
+import '../shared/widgets/page_load_status_desktop.dart';
 import 'search_controller.dart' as feature_search;
 
 /// Desktop search page driven by the shell top-bar query.
@@ -427,11 +428,23 @@ class _SearchScreenDesktopState extends State<SearchScreenDesktop> {
       slivers: <Widget>[
         const SliverPadding(padding: EdgeInsets.only(top: 18)),
         _sectionSliver(
-          Text(
-            'Suche',
-            style: Theme.of(
-              context,
-            ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+          PageHeadingDesktop(
+            title: Text(
+              'Suche',
+              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            status: ListenableBuilder(
+              listenable: Listenable.merge([
+                _controller,
+                _controller.readStatusListenable,
+              ]),
+              builder: (context, child) => PageLoadStatus(
+                isLoading: _controller.isPageLoading,
+                hasLoadError: _controller.hasPageLoadError,
+              ),
+            ),
           ),
         ),
         const SliverPadding(padding: EdgeInsets.only(top: 20)),

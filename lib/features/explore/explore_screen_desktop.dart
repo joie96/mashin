@@ -11,6 +11,7 @@ import '../shared/context_menu/context_menu_desktop.dart';
 import '../shared/widgets/media_list_section_desktop.dart';
 import '../shared/widgets/media_row_section_desktop.dart';
 import '../shared/widgets/mood_playlist_cover.dart';
+import '../shared/widgets/page_load_status_desktop.dart';
 import 'explore_controller.dart';
 
 class ExploreScreenDesktop extends StatefulWidget {
@@ -210,11 +211,20 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
       slivers: [
         const SliverPadding(padding: EdgeInsets.only(top: 18)),
         _sectionSliver(
-          Text(
-            'Entdecken',
-            style: Theme.of(
-              context,
-            ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+          PageHeadingDesktop(
+            title: Text(
+              'Entdecken',
+              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            status: ListenableBuilder(
+              listenable: _controller.readStatusListenable,
+              builder: (context, child) => PageLoadStatus(
+                isLoading: _controller.isPageLoading,
+                hasLoadError: _controller.hasPageLoadError,
+              ),
+            ),
           ),
         ),
         if (_controller.hasLoadError)

@@ -293,6 +293,8 @@ impl MusicAssistantClient {
             playlists,
             is_loading_favorites: false,
             is_loading_playlists: false,
+            has_favorites_load_error: false,
+            has_playlists_load_error: false,
             has_loaded_favorites: true,
             favorite_overrides: Vec::new(),
         })

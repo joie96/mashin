@@ -12,6 +12,7 @@ import '../core/core_userdata.dart';
 import '../shared/widgets/media_list_section_desktop.dart';
 import '../shared/widgets/media_row_section_desktop.dart';
 import '../shared/widgets/media_slide_section_desktop.dart';
+import '../shared/widgets/page_load_status_desktop.dart';
 import 'home_controller.dart';
 
 class HomeScreenDesktop extends StatefulWidget {
@@ -239,11 +240,23 @@ class _HomeScreenDesktopState extends State<HomeScreenDesktop> {
         slivers: <Widget>[
           const SliverPadding(padding: EdgeInsets.only(top: 24)),
           _sectionSliver(
-            Text(
-              'Willkommen zurück!',
-              style: Theme.of(
-                context,
-              ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
+            PageHeadingDesktop(
+              title: Text(
+                'Willkommen zurück!',
+                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              status: ListenableBuilder(
+                listenable: Listenable.merge([
+                  _controller,
+                  _controller.readStatusListenable,
+                ]),
+                builder: (context, child) => PageLoadStatus(
+                  isLoading: _controller.isPageLoading,
+                  hasLoadError: _controller.hasPageLoadError,
+                ),
+              ),
             ),
           ),
           _sectionSliver(

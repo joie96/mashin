@@ -10,6 +10,7 @@ import '../shared/context_menu/context_menu_desktop.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_row_section_desktop.dart';
 import '../shared/widgets/media_table_section_desktop.dart';
+import '../shared/widgets/page_load_status_desktop.dart';
 import 'favorites_controller.dart';
 
 /// Desktop favorites page: stacked track table plus album/playlist/artist rows,
@@ -371,11 +372,17 @@ class _FavoritesScreenDesktopState extends State<FavoritesScreenDesktop> {
       slivers: <Widget>[
         const SliverPadding(padding: EdgeInsets.only(top: 18)),
         _sectionSliver(
-          Text(
-            'Favoriten',
-            style: Theme.of(
-              context,
-            ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+          PageHeadingDesktop(
+            title: Text(
+              'Favoriten',
+              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            status: PageLoadStatus(
+              isLoading: _controller.isLoading,
+              hasLoadError: _controller.hasPageLoadError,
+            ),
           ),
         ),
         const SliverPadding(padding: EdgeInsets.only(top: 20)),

@@ -40,6 +40,7 @@ impl LibraryState {
             revision: self.snapshot.revision,
             favorites: self.snapshot.favorites.clone(),
             is_loading_favorites: self.snapshot.is_loading_favorites,
+            has_favorites_load_error: self.snapshot.has_favorites_load_error,
             has_loaded_favorites: self.snapshot.has_loaded_favorites,
             ..Default::default()
         }).into()
@@ -312,6 +313,7 @@ impl Application {
                 let favorites = client.load_favorites(catalog.as_ref()).await?;
                 self.publish_initial_user_data(generation, |data| {
                     data.snapshot.favorites = favorites;
+                    data.snapshot.has_favorites_load_error = false;
                     data.snapshot.has_loaded_favorites = true;
                     data.snapshot.favorite_overrides.clear();
                     data.intents.reconcile_complete_read(intent_revision);
@@ -541,11 +543,14 @@ impl Application {
     ) -> Result<(), String> {
         let mut coordinator = self.coordinator.lock().map_err(|_| "coordinator lock poisoned")?;
         coordinator.update_initial_user_data(generation, |data| {
-            let is_loading = result.is_none();
-            data.snapshot.is_loading_favorites = is_loading;
-            data.snapshot.is_loading_playlists = is_loading;
             if let Some(result) = result {
+                data.snapshot.finish_initial_load(result.is_err());
                 data.initial_load_result = Some(result);
+            } else {
+                data.snapshot.is_loading_favorites = true;
+                data.snapshot.is_loading_playlists = true;
+                data.snapshot.has_favorites_load_error = false;
+                data.snapshot.has_playlists_load_error = false;
             }
             data.snapshot.revision += 1;
         })?;

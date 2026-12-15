@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:mashin/features/shared/widgets/page_load_status.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -168,6 +169,18 @@ class _TvCatalog extends Fake implements MashinCoreBridge {
   Future<List<Track>> getAlbumTracks(String itemId, String provider) async => [
     track('Titel der Testveröffentlichung'),
   ];
+
+  @override
+  Future<List<Track>> getSimilarTracks(
+    String itemId,
+    String provider, {
+    int limit = 50,
+    bool allowLookup = true,
+  }) async => const [];
+
+  @override
+  Future<List<Track>> getTrackVersions(String itemId, String provider) async =>
+      const [];
 
   @override
   Future<Playlist> getPlaylist(String itemId, String provider) async =>
@@ -540,6 +553,39 @@ Finder _navigation(TvDestination destination) => find.byWidgetPredicate(
 );
 
 void main() {
+  testWidgets('TV page status preserves remote focus on failure', (tester) async {
+    final focus = FocusNode();
+    addTearDown(focus.dispose);
+    Widget page(bool isLoading) => MaterialApp(
+      theme: AppTheme.dark(),
+      home: Scaffold(
+        body: TvPage(
+          title: 'Suche',
+          loadStatus: PageLoadStatus(
+            isTv: true,
+            isLoading: isLoading,
+            hasLoadError: !isLoading,
+          ),
+          sections: [TextField(focusNode: focus)],
+        ),
+      ),
+    );
+    await tester.pumpWidget(page(true));
+    focus.requestFocus();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final spinner = find.byType(CircularProgressIndicator);
+    expect(tester.getSize(spinner), const Size.square(22));
+    final position = tester.getCenter(spinner);
+    expect(position.dx, greaterThan(tester.getRect(find.byType(TvPage)).right - 64));
+    expect(focus.hasPrimaryFocus, isTrue);
+    await tester.pumpWidget(page(false));
+    expect(spinner, findsNothing);
+    expect(tester.getCenter(find.byIcon(Icons.cloud_off_outlined)), position);
+    expect(focus.hasPrimaryFocus, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final isTable in [false, true]) {
     testWidgets('TV track container plays following tracks: table=$isTable', (
       tester,
@@ -2845,7 +2891,10 @@ void main() {
       expect(firstTile, findsNothing);
       expect(homeButton.focusNode!.hasFocus, isFalse);
       if (opensSidebar) {
-        await _press(tester, LogicalKeyboardKey.arrowLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
         expect(homeButton.focusNode!.hasPrimaryFocus, isTrue);
       }
 

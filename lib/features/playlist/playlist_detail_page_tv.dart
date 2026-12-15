@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../shared/widgets/page_load_status.dart';
 
 import '../core/core_bridge.dart';
 import '../core/core_models.dart';
@@ -79,6 +80,12 @@ class _PlaylistDetailPageTvState extends State<PlaylistDetailPageTv>
         final userData = widget.userDataController;
         return TvPage(
           title: playlist.name,
+          loadStatus: PageLoadStatus(
+            isTv: true,
+            hasBackdrop: true,
+            isLoading: _controller.isPageLoading,
+            hasLoadError: _controller.hasPageLoadError,
+          ),
           pageHeader: CollectionDetailHeaderTv(
             item: playlist,
             category: 'Wiedergabeliste',

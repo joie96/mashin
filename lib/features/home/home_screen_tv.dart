@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../shared/widgets/page_load_status.dart';
 
 import '../../app/session/app_session_controller.dart';
 import '../core/core_models.dart';
@@ -35,13 +36,22 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
     listenable: _controller,
     builder: (context, _) {
       final controller = _controller;
+      final loadStatus = ListenableBuilder(
+        listenable: controller.readStatusListenable,
+        builder: (context, child) => PageLoadStatus(
+          isTv: true,
+          hasBackdrop: true,
+          isLoading: controller.isPageLoading,
+          hasLoadError: controller.hasPageLoadError,
+        ),
+      );
       if (controller.isLoadingRecommendations &&
           controller.recommendationItems.isEmpty) {
-        return const TvPage(
+        return TvPage(
           title: 'Mashin TV',
-          status: 'Wird geladen…',
+          loadStatus: loadStatus,
           isContentReadOnly: true,
-          sections: [],
+          sections: const [],
         );
       }
       final tile = sessionMediaTileBuilder(
@@ -133,6 +143,7 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
       );
       return TvPage(
         title: 'Mashin TV',
+        loadStatus: loadStatus,
         openingShelf: openingIndex < 0
             ? null
             : (
@@ -143,8 +154,6 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
               ),
         status: controller.hasLoadError
             ? 'Empfehlungen konnten nicht geladen werden'
-            : controller.isLoadingRecommendations
-            ? 'Wird geladen…'
             : null,
         isContentReadOnly: openingIndex < 0,
         sections: [

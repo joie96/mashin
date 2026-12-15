@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../shared/widgets/page_load_status.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/session/app_session_controller.dart';
@@ -84,13 +85,14 @@ class _SearchScreenTvState extends State<SearchScreenTv> {
         focusNode: _pageFocus,
         child: TvPage(
           title: 'Suche',
-          status:
-              _controller.isLoadingTracks ||
-                  _controller.isLoadingAlbums ||
-                  _controller.isLoadingPlaylists ||
-                  _controller.isLoadingArtists
-              ? 'Suche läuft…'
-              : null,
+          loadStatus: ListenableBuilder(
+            listenable: _controller.readStatusListenable,
+            builder: (context, child) => PageLoadStatus(
+              isTv: true,
+              isLoading: _controller.isPageLoading,
+              hasLoadError: _controller.hasPageLoadError,
+            ),
+          ),
           sections: [
             Align(
               alignment: Alignment.centerLeft,

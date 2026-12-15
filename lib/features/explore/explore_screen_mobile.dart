@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../shared/widgets/page_load_status.dart';
 
 import '../core/core_bridge.dart';
 import '../core/core_models.dart';
@@ -208,11 +209,15 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
       slivers: [
         const SliverPadding(padding: EdgeInsets.only(top: 20)),
         _sectionSliver(
-          Text(
-            'Entdecken',
-            style: Theme.of(
-              context,
-            ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+          PageHeadingMobile(
+            title: 'Entdecken',
+            status: ListenableBuilder(
+              listenable: _controller.readStatusListenable,
+              builder: (context, child) => PageLoadStatus(
+                isLoading: _controller.isPageLoading,
+                hasLoadError: _controller.hasPageLoadError,
+              ),
+            ),
           ),
         ),
         if (_controller.hasLoadError)

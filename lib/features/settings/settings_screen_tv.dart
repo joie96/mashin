@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../shared/widgets/page_load_status.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/updates/app_update_service.dart';
@@ -140,6 +141,11 @@ class _SettingsScreenTvState extends State<SettingsScreenTv> {
   @override
   Widget build(BuildContext context) => TvPage(
     title: 'Einstellungen',
+    loadStatus: PageLoadStatus(
+      isTv: true,
+      isLoading: _isUpdatingCache && _cacheUsage == null && _cacheError == null,
+      hasLoadError: false,
+    ),
     sections: [
       TvMediaSection(
         children: [

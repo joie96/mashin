@@ -63,13 +63,24 @@ class HomeController extends ChangeNotifier {
     _catalogSubscription = coreBridge.catalogUpdates.listen((update) {
       if (_isDisposed ||
           !_hasStartedLoading ||
-          update.kind != CatalogQueryKind.recentlyPlayed) {
+          update.kind != CatalogQueryKind.recentlyPlayed ||
+          update.limit != _recentLimit) {
         return;
       }
-      _recentListens = _withFavoriteStatuses(update.tracks);
-      _isLoadingRecentListens = false;
-      _recentListensNotifier.notifyListeners();
-      notifyListeners();
+      _acceptRecentListens(update.tracks);
+    });
+    _readSubscription = coreBridge.catalogReadChanges.listen((change) {
+      if (_isDisposed || !_hasStartedLoading) return;
+      if (_recommendationRefresh != null &&
+          _recommendationStatus.update(change, _snapshot)) {
+        _readStatusNotifier.notifyListeners();
+      }
+      if (change.kind != CatalogQueryKind.recentlyPlayed ||
+          change.limit != _recentLimit) {
+        return;
+      }
+      _recentReadState = change;
+      _readStatusNotifier.notifyListeners();
     });
   }
 
@@ -79,6 +90,11 @@ class HomeController extends ChangeNotifier {
   StreamSubscription<PlayerState>? _playerStateSubscription;
   StreamSubscription<Map<String, dynamic>>? _eventSubscription;
   StreamSubscription<CatalogUpdate>? _catalogSubscription;
+  StreamSubscription<CatalogReadChange>? _readSubscription;
+  static const _recentLimit = 40;
+  CatalogReadChange? _recentReadState;
+  final _readStatusNotifier = ChangeNotifier();
+  final _recommendationStatus = RecommendationReadStatus();
   bool _hasStartedLoading = false;
   Future<void>? _recommendationRefresh;
   bool _needsRecommendationRefresh = false;
@@ -131,12 +147,24 @@ class HomeController extends ChangeNotifier {
 
   bool get isLoadingRecommendations => _isLoadingRecommendations;
   bool get hasLoadError => _hasLoadError;
+  bool get hasPageLoadError =>
+      _hasLoadError ||
+      _hasRecentListensLoadError ||
+      _recentReadState?.hasLoadError == true ||
+      _snapshot.folders.any((folder) => folder.hasLoadError);
   bool get isLoadingGenrePlaylists => _isLoadingGenrePlaylists;
   bool get isLoadingPlaylists => _isLoadingPlaylists;
   bool get isLoadingTopTracks => _isLoadingTopTracks;
   bool get isLoadingTopArtists => _isLoadingTopArtists;
   bool get isLoadingArtistSections => _isLoadingArtistSections;
   bool get isLoadingRecentListens => _isLoadingRecentListens;
+  bool get isPageLoading =>
+      _isLoadingRecentListens ||
+      _recentReadState?.isRefreshing == true ||
+      (!_hasLoadError && _snapshot.isLoading) ||
+      _recommendationStatus.isRefreshing;
+  CatalogReadChange? get recentReadState => _recentReadState;
+  Listenable get readStatusListenable => _readStatusNotifier;
 
   List<Track> get recommendationItems => _recommendationItems;
   List<Playlist> get genrePlaylists => _genrePlaylists;
@@ -149,6 +177,8 @@ class HomeController extends ChangeNotifier {
   List<Track> get rediscoveryTracks => _rediscoveryTracks;
   bool isFolderLoading(String itemId) =>
       !_hasLoadError && _snapshot.isFolderLoading(itemId);
+    bool isFolderRefreshing(String itemId) =>
+      _recommendationStatus.isFolderRefreshing(_snapshot, itemId);
   List<HomeArtistSection> get artistSections => _artistSections;
   List<Track> get recentListens => _recentListens;
 
@@ -301,6 +331,10 @@ class HomeController extends ChangeNotifier {
       _isLoadingArtistSections = false;
       _notifyRecommendationSections();
       notifyListeners();
+    } finally {
+      if (!_isDisposed && _recommendationStatus.clear()) {
+        _readStatusNotifier.notifyListeners();
+      }
     }
   }
 
@@ -351,7 +385,11 @@ class HomeController extends ChangeNotifier {
     final previousPersonalLoading = [
       for (final identity in _personalFolderIds) isFolderLoading(identity),
     ];
+    final wasLoadingSnapshot = _snapshot.isLoading;
     _snapshot = snapshot;
+    if (wasLoadingSnapshot != snapshot.isLoading) {
+      _readStatusNotifier.notifyListeners();
+    }
     bool hasChanged(String identity) =>
         changedFolderIds == null || changedFolderIds.contains(identity);
     final previousRecommendations = _recommendationItems;
@@ -618,29 +656,42 @@ class HomeController extends ChangeNotifier {
     }
   }
 
+  // Early and terminal history values share the same projection and notification.
+  void _acceptRecentListens(List<Track> tracks) {
+    final incoming = _withFavoriteStatuses(tracks);
+    final hasChanged = !hasSameMediaListContent(_recentListens, incoming);
+    if (!hasChanged && !_isLoadingRecentListens) return;
+    if (hasChanged) _recentListens = incoming;
+    _isLoadingRecentListens = false;
+    _notifySection(_recentListensNotifier);
+    notifyListeners();
+  }
+
   Future<void> _loadRecentListens() async {
     if (_isDisposed || _isReadingRecentListens) return;
     _isReadingRecentListens = true;
     _shouldRefreshRecentListens = false;
     _lastRecentListensReadAt = _now();
-    _hasRecentListensLoadError = false;
-    _isLoadingRecentListens = _recentListens.isEmpty;
-    _notifySection(_recentListensNotifier);
-    notifyListeners();
-    try {
-      final List<Track> recent = (await coreBridge.getRecentlyPlayedTracks())
-          .whereType<Track>()
-          .toList(growable: false);
-      if (_isDisposed) return;
-      _recentListens = _withFavoriteStatuses(recent);
-    } catch (_) {
-      _hasRecentListensLoadError = true;
-      if (_isLoadingRecentListens) _recentListens = const <Track>[];
-    } finally {
-      _isReadingRecentListens = false;
-      _isLoadingRecentListens = false;
+    if (_hasRecentListensLoadError) {
+      _hasRecentListensLoadError = false;
+      _readStatusNotifier.notifyListeners();
+    }
+    if (_recentListens.isEmpty && !_isLoadingRecentListens) {
+      _isLoadingRecentListens = true;
       _notifySection(_recentListensNotifier);
       notifyListeners();
+    }
+    try {
+      final recent = await coreBridge.getRecentlyPlayedTracks(limit: _recentLimit);
+      if (_isDisposed) return;
+      _acceptRecentListens(recent.whereType<Track>().toList(growable: false));
+    } catch (_) {
+      if (_isDisposed) return;
+      _hasRecentListensLoadError = true;
+      _readStatusNotifier.notifyListeners();
+      if (_isLoadingRecentListens) _acceptRecentListens(const []);
+    } finally {
+      _isReadingRecentListens = false;
       if (_shouldRefreshRecentListens) {
         unawaited(_loadRecentListens());
       }
@@ -765,6 +816,8 @@ class HomeController extends ChangeNotifier {
     unawaited(_playerStateSubscription?.cancel());
     unawaited(_eventSubscription?.cancel());
     unawaited(_catalogSubscription?.cancel());
+    unawaited(_readSubscription?.cancel());
+    _readStatusNotifier.dispose();
     _recommendationsNotifier.dispose();
     _genrePlaylistsNotifier.dispose();
     _artistPlaylistsNotifier.dispose();

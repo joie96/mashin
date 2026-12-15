@@ -109,7 +109,7 @@ class MediaLibrarySearchTest {
                 search.onCatalogEvent(catalogEvent(category))
                 assertFalse(results.getValue(category).isDone)
                 search.onCatalogEvent(catalogEvent(category).put("type", "catalog_read_changed")
-                    .put("snapshot", JSONObject().put("phase", "ready")).apply { remove("value") })
+                    .put("snapshot", JSONObject().put("phase", "refreshing").put("is_server_complete", true)).apply { remove("value") })
                 assertEquals("[]", results.getValue(category).get(5, TimeUnit.SECONDS))
                 search.onCatalogEvent(catalogEvent(category))
                 assertTrue(changes.none { it.first == category })

@@ -30,6 +30,7 @@ internal class MediaLibraryReads(private val query: (String, String?) -> Listena
         var error: Throwable? = null
         var hasConfirmedRecommendationFolders = false
         var isCatalogComplete = false
+        var hasRetainedEmptyResult = false
         var recommendation: JSONObject? = null
         var recommendationSequence = 0L
         var requiresRefresh = false
@@ -88,7 +89,9 @@ internal class MediaLibraryReads(private val query: (String, String?) -> Listena
     fun failure(read: LibraryRead): Throwable? = observations[read]?.error
 
     @Synchronized
-    fun isCatalogLoading(read: LibraryRead): Boolean = observations[read]?.isCatalogComplete != true
+    fun shouldWaitForEmptyResult(read: LibraryRead): Boolean = observations[read]?.let {
+        !it.isCatalogComplete && !it.hasRetainedEmptyResult
+    } ?: true
 
     @Synchronized
     fun hasConfirmedRecommendationFolders(read: LibraryRead): Boolean =
@@ -137,8 +140,9 @@ internal class MediaLibraryReads(private val query: (String, String?) -> Listena
             if (read.kind == LibraryReadKind.SimilarArtists && identity.optInt("limit", -1) != 50) return@forEach
             if (read.kind == LibraryReadKind.PlaylistTracks && identity.optBoolean("allow_dynamic_tracks")) return@forEach
             if (event.optString("type") == "catalog_read_changed") {
-                when (event.optJSONObject("snapshot")?.optString("phase")) {
+                when (status?.optString("phase")) {
                     "ready", "failed" -> completeCatalog(read, observation)
+                    "refreshing" -> if (status.optBoolean("is_server_complete")) completeCatalog(read, observation)
                     "invalidated" -> {
                         release(read)
                         onInvalidated?.invoke(read)
@@ -157,6 +161,7 @@ internal class MediaLibraryReads(private val query: (String, String?) -> Listena
         previous.firstValue.cancel(false)
         start(read, Observation().apply {
             currentValue = previous.currentValue
+            hasRetainedEmptyResult = previous.isCatalogComplete && previous.currentValue == "[]"
             recommendation = previous.recommendation
             recommendationSequence = previous.recommendationSequence
         })

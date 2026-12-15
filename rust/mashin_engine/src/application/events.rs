@@ -8,6 +8,7 @@ use std::sync::Arc;
 /// Status notifications never duplicate the media value carried by CatalogUpdated.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct CatalogReadStatus {
+    pub(crate) is_refreshing: bool,
     pub(crate) is_server_complete: bool,
     pub(crate) is_persisting: bool,
     pub(crate) is_persistence_complete: bool,
@@ -26,6 +27,7 @@ impl From<&crate::domain::catalog::CatalogLoadSnapshot> for CatalogReadStatus {
         let is_server_complete = snapshot.source == Some(CatalogDataSource::Server)
             && snapshot.knowledge == CatalogReadKnowledge::ObservedResponse;
         Self {
+            is_refreshing: snapshot.phase == CatalogLoadPhase::Refreshing && !is_server_complete,
             is_server_complete,
             is_persisting: is_server_complete && snapshot.phase == CatalogLoadPhase::Refreshing,
             is_persistence_complete: is_server_complete && snapshot.phase == CatalogLoadPhase::Ready,
@@ -164,6 +166,29 @@ mod tests {
     }
 
     #[test]
+    fn library_load_errors_only_mark_unfinished_sections() {
+        use crate::domain::library::{UserDataMetadataSnapshot, UserDataSnapshot};
+        for (favorites, playlists) in [(true, false), (false, true), (true, true), (false, false)] {
+            let mut state = UserDataSnapshot {
+                is_loading_favorites: favorites,
+                is_loading_playlists: playlists,
+                ..Default::default()
+            };
+            state.finish_initial_load(true);
+            let metadata = serde_json::to_value(UserDataMetadataSnapshot::from(&state)).unwrap();
+            assert_eq!(metadata["has_favorites_load_error"], favorites);
+            assert_eq!(metadata["has_playlists_load_error"], playlists);
+            assert!(!state.is_loading_favorites && !state.is_loading_playlists);
+            let event = ApplicationEvent::UserDataFavoritesChanged { snapshot: state.clone().into() };
+            let payload = serde_json::to_value(event).unwrap();
+            assert_eq!(payload["snapshot"]["has_favorites_load_error"], favorites);
+            assert!(payload["snapshot"].get("has_playlists_load_error").is_none());
+            state.finish_initial_load(false);
+            assert!(!state.has_favorites_load_error && !state.has_playlists_load_error);
+        }
+    }
+
+    #[test]
     fn catalog_publication_deduplicates_updates_but_replays_without_regressing_revision() {
         use crate::domain::catalog::CatalogValue;
         let publication = CatalogPublication::default();
@@ -202,6 +227,7 @@ mod tests {
         assert!(event["snapshot"].get("value").is_none());
         assert_eq!(event["snapshot"]["source"], "cache");
         assert_eq!(event["snapshot"]["phase"], "failed");
+        assert_eq!(event["snapshot"]["is_refreshing"], false);
         assert_eq!(event["snapshot"]["knowledge"], "observed_response");
         assert_eq!(event["snapshot"]["freshness"], "stale");
         assert_eq!(event["snapshot"]["observed_at"], 123);
@@ -209,14 +235,23 @@ mod tests {
         assert_eq!(event["snapshot"]["cache_error"], "cache read warning");
         assert!(snapshot.value.is_some());
         let mut server = snapshot.clone();
-        server.source = Some(CatalogDataSource::Server);
+        server.error = None;
+        server.phase = CatalogLoadPhase::ReadingLocal;
+        assert!(!CatalogReadStatus::from(&server).is_refreshing);
         server.phase = CatalogLoadPhase::Refreshing;
+        assert!(CatalogReadStatus::from(&server).is_refreshing);
+        server.source = Some(CatalogDataSource::Server);
+        server.knowledge = CatalogReadKnowledge::Partial;
+        assert!(CatalogReadStatus::from(&server).is_refreshing);
+        server.knowledge = CatalogReadKnowledge::ObservedResponse;
         let pending = CatalogReadStatus::from(&server);
+        assert!(!pending.is_refreshing);
         assert!(pending.is_server_complete);
         assert!(pending.is_persisting);
         assert!(!pending.is_persistence_complete);
         server.phase = CatalogLoadPhase::Ready;
         let completed = CatalogReadStatus::from(&server);
+        assert!(!completed.is_refreshing);
         assert!(completed.is_server_complete);
         assert!(!completed.is_persisting);
         assert!(completed.is_persistence_complete);

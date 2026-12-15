@@ -80,6 +80,7 @@ class TvPage extends StatefulWidget {
     required this.title,
     required this.sections,
     this.pageHeader,
+    this.loadStatus,
     this.openingShelf,
     this.status,
     this.isContentReadOnly = false,
@@ -90,6 +91,7 @@ class TvPage extends StatefulWidget {
   final String? status;
   final List<Widget> sections;
   final Widget? pageHeader;
+  final Widget? loadStatus;
   final ({Widget section, TvMediaTile firstTile})? openingShelf;
   final bool isContentReadOnly;
   final bool autofocus;
@@ -469,7 +471,15 @@ class _TvPageState extends State<TvPage> {
   Widget _buildHeading(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(widget.title, style: Theme.of(context).textTheme.headlineLarge),
+      Row(
+        children: [
+          Expanded(
+            child: Text(widget.title, style: Theme.of(context).textTheme.headlineLarge),
+          ),
+          if (widget.loadStatus case final indicator?)
+            Padding(padding: const EdgeInsets.only(right: 24), child: indicator),
+        ],
+      ),
       if (widget.status case final status?)
         Text(
           status,
@@ -569,7 +579,15 @@ class _TvPageState extends State<TvPage> {
         child: _buildSection(0, opening.section),
       );
     }
-    if (widget.pageHeader case final header?) return _buildSection(0, header);
+    if (widget.pageHeader case final header?) {
+      return Stack(
+        children: [
+          _buildSection(0, header),
+          if (widget.loadStatus case final indicator?)
+            Positioned(top: 16, right: 24, child: indicator),
+        ],
+      );
+    }
     return Padding(
       padding: const EdgeInsets.only(top: 18),
       child: _buildHeading(context),

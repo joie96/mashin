@@ -16,6 +16,7 @@ import '../shared/widgets/media_link_text.dart';
 import '../shared/widgets/media_row_section_desktop.dart';
 import '../shared/widgets/media_table_section_desktop.dart';
 import '../shared/widgets/media_image.dart';
+import '../shared/widgets/page_load_status_desktop.dart';
 import 'album_detail_controller.dart';
 import '../shared/detail_page_lifecycle.dart';
 
@@ -472,8 +473,19 @@ class _AlbumDetailPageDesktopState extends State<AlbumDetailPageDesktop>
                 ),
               ),
             ),
+          Positioned(
+            top: 16,
+            right: 24,
+            child: ListenableBuilder(
+              listenable: Listenable.merge([_controller, _controller.readStatusListenable]),
+              builder: (context, child) => PageLoadStatus(
+                isLoading: _controller.isPageLoading,
+                hasLoadError: _controller.hasPageLoadError,
+              ),
+            ),
+          ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+            padding: const EdgeInsets.fromLTRB(24, 16, 56, 16),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[

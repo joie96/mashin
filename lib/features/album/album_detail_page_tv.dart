@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../shared/widgets/page_load_status.dart';
 
 import '../core/core_bridge.dart';
 import '../core/core_models.dart';
@@ -81,6 +82,12 @@ class _AlbumDetailPageTvState extends State<AlbumDetailPageTv>
         final artists = album.artists.map((artist) => artist.name).join(', ');
         return TvPage(
           title: album.name,
+          loadStatus: PageLoadStatus(
+            isTv: true,
+            hasBackdrop: true,
+            isLoading: _controller.isPageLoading,
+            hasLoadError: _controller.hasPageLoadError,
+          ),
           pageHeader: CollectionDetailHeaderTv(
             item: album,
             category: 'Album',

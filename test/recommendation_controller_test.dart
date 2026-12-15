@@ -3494,6 +3494,27 @@ void main() {
         await bridge.requested.future;
         bridge.emitFolders(view, folders);
         expectOrder(home, explore);
+        final folderId = identities.first.$1;
+        final isRefreshing = home?.isFolderRefreshing ?? explore!.isFolderRefreshing;
+        for (final isActive in [true, false]) {
+          bridge.eventsController.add({
+            'type': 'catalog_read_changed',
+            'query': {
+              'RecommendationItems': {
+                'item_id': folderId,
+                'provider': folders.first['provider'],
+              },
+            },
+            'snapshot': {
+              'phase': 'refreshing',
+              'is_refreshing': isActive,
+              'knowledge': 'observed_response',
+              'freshness': 'stale',
+            },
+          });
+          expect(isRefreshing(folderId), isActive);
+          expect(isRefreshing(identities.last.$1), isFalse);
+        }
         home?.refreshFavoriteStatuses();
         explore?.refreshFavoriteStatuses();
         expectOrder(home, explore);
@@ -3826,6 +3847,27 @@ void main() {
         });
         await controller.load();
         await bridge.requested.future;
+        var statusChanges = 0;
+        var listChanges = 0;
+        controller.readStatusListenable.addListener(() => statusChanges++);
+        controller.recentListensListenable.addListener(() => listChanges++);
+        for (final limit in [50, 40]) {
+          bridge.eventsController.add({
+            'type': 'catalog_read_changed',
+            'query': {
+              'RecentlyPlayed': {'limit': limit},
+            },
+            'snapshot': {
+              'phase': 'refreshing',
+              'is_refreshing': true,
+              'knowledge': 'observed_response',
+              'freshness': 'stale',
+            },
+          });
+        }
+        expect(statusChanges, 1);
+        expect(controller.recentReadState?.isRefreshing, isTrue);
+        expect(listChanges, 0);
         bridge.eventsController.add({
           'type': 'catalog_updated',
           'query': {

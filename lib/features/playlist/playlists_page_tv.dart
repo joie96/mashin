@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../shared/widgets/page_load_status.dart';
 
 import '../../app/session/app_session_controller.dart';
 import '../core/core_models.dart';
@@ -73,10 +74,13 @@ class _PlaylistsPageTvState extends State<PlaylistsPageTv> {
         );
         return TvPage(
           title: 'Playlists',
+          loadStatus: PageLoadStatus(
+            isTv: true,
+            isLoading: controller.isLoading,
+            hasLoadError: controller.hasPageLoadError,
+          ),
           status: controller.hasLoadError
               ? 'Playlists konnten nicht geladen werden'
-              : controller.isLoading
-              ? 'Wird geladen…'
               : null,
           sections: [
             MediaRowSectionTv(

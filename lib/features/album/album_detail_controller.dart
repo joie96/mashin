@@ -54,6 +54,8 @@ class AlbumDetailController extends ChangeNotifier {
   List<Artist> _similarArtists = const <Artist>[];
 
   bool _isLoadingMetadata = true;
+  bool _hasMetadataError = false;
+  bool _hasTracksError = false;
   bool _isLoadingTracks = true;
   bool _isLoadingOtherAlbums = true;
   bool _isLoadingSimilarArtists = true;
@@ -78,6 +80,8 @@ class AlbumDetailController extends ChangeNotifier {
     if (!isVisible) {
       _requiresReload =
           _loadingFuture != null || _isLoadingMetadata || isLoadingSections;
+        _metadataReadState = null;
+        _tracksReadState = null;
       _queryScope.cancel();
       _sectionsQueryScope.cancel();
       if (_firstMetadata case final pending? when !pending.isCompleted) {
@@ -189,12 +193,14 @@ class AlbumDetailController extends ChangeNotifier {
       providerInstanceIdOrDomain,
     )) {
       _metadataReadState = change;
+      _hasMetadataError = false;
     } else if (change.matches(
       CatalogQueryKind.albumTracks,
       sectionProvider.selectedItemId,
       sectionProvider.selectedProvider,
     )) {
       _tracksReadState = change;
+      _hasTracksError = false;
     } else {
       return;
     }
@@ -236,6 +242,16 @@ class AlbumDetailController extends ChangeNotifier {
   List<Artist> get similarArtists => _similarArtists;
 
   bool get isLoadingMetadata => _isLoadingMetadata;
+  bool get hasPageLoadError =>
+      _hasMetadataError ||
+      _hasTracksError ||
+      _metadataReadState?.hasLoadError == true ||
+      _tracksReadState?.hasLoadError == true;
+  bool get isPageLoading =>
+      isLoadingMetadata ||
+      isLoadingSections ||
+      _metadataReadState?.isRefreshing == true ||
+      _tracksReadState?.isRefreshing == true;
   CatalogReadChange? get metadataReadState => _metadataReadState;
   CatalogReadChange? get tracksReadState => _tracksReadState;
   bool get isLoadingTracks => _isLoadingTracks;
@@ -285,6 +301,8 @@ class AlbumDetailController extends ChangeNotifier {
   Future<void> _loadAlbum() async {
     if (_isLoadCanceled) return;
     _logSection('page', 'load started');
+    _hasMetadataError = false;
+    _metadataReadState = null;
     _isLoadingMetadata = _album == null;
     _isLoadingTracks = !_hasObservedTracks;
     _isLoadingOtherAlbums = true;
@@ -437,6 +455,7 @@ class AlbumDetailController extends ChangeNotifier {
       _logSection('metadata', 'loaded elapsed_ms=${timer.elapsedMilliseconds}');
     } catch (error) {
       if (_isLoadCanceled) return;
+      _hasMetadataError = true;
       _logSection(
         'metadata',
         'failed elapsed_ms=${timer.elapsedMilliseconds} error=$error',
@@ -453,6 +472,8 @@ class AlbumDetailController extends ChangeNotifier {
   }
 
   Future<void> _loadTracks() async {
+    _hasTracksError = false;
+    _tracksReadState = null;
     final timer = Stopwatch()..start();
     var hasNewTracks = false;
     _logSection('tracks', 'started');
@@ -478,6 +499,7 @@ class AlbumDetailController extends ChangeNotifier {
       );
     } catch (error) {
       if (_isLoadCanceled) return;
+      _hasTracksError = true;
       _logSection(
         'tracks',
         'failed elapsed_ms=${timer.elapsedMilliseconds} error=$error',

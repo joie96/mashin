@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../shared/widgets/page_load_status.dart';
 import 'settings_screen.dart';
 
 import '../../app/theme/app_theme.dart';
@@ -9,6 +10,7 @@ import 'settings_log_view.dart';
 class SettingsScreenMobile extends StatelessWidget {
   static Widget fromPresentation(SettingsPresentation presentation) =>
       SettingsScreenMobile(
+        isPageLoading: presentation.isPageLoading,
         accentColorContent: presentation.accentColorContent,
         cacheContent: presentation.cacheContent,
         musicAssistantUrl: presentation.musicAssistantUrl,
@@ -22,6 +24,7 @@ class SettingsScreenMobile extends StatelessWidget {
 
   const SettingsScreenMobile({
     super.key,
+    this.isPageLoading = false,
     required this.cacheContent,
     required this.accentColorContent,
     required this.musicAssistantUrl,
@@ -33,6 +36,7 @@ class SettingsScreenMobile extends StatelessWidget {
     required this.buildPlaybackDevicesField,
   });
 
+  final bool isPageLoading;
   final Widget cacheContent;
   final Widget accentColorContent;
   final String musicAssistantUrl;
@@ -52,6 +56,12 @@ class SettingsScreenMobile extends StatelessWidget {
         backgroundColor: colors.bgPrimary,
         appBar: AppBar(
           title: const Text('Einstellungen'),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 18),
+              child: PageLoadStatus(isLoading: isPageLoading, hasLoadError: false),
+            ),
+          ],
           backgroundColor: colors.bgPrimary,
           surfaceTintColor: Colors.transparent,
           bottom: const TabBar(

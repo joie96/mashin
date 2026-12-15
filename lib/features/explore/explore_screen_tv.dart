@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../shared/widgets/page_load_status.dart';
 
 import '../../app/session/app_session_controller.dart';
 import '../core/core_models.dart';
@@ -101,6 +102,15 @@ class _ExploreScreenTvState extends State<ExploreScreenTv> {
       );
       return TvPage(
         title: 'Entdecken',
+        loadStatus: ListenableBuilder(
+          listenable: _controller.readStatusListenable,
+          builder: (context, child) => PageLoadStatus(
+            isTv: true,
+            hasBackdrop: true,
+            isLoading: _controller.isPageLoading,
+            hasLoadError: _controller.hasPageLoadError,
+          ),
+        ),
         isContentReadOnly: openingIndex < 0,
         openingShelf: openingIndex < 0
             ? null
@@ -110,9 +120,7 @@ class _ExploreScreenTvState extends State<ExploreScreenTv> {
               ),
         status: _controller.hasLoadError
             ? 'Entdecken konnte nicht geladen werden'
-            : _controller.isLoading
-            ? 'Wird geladen…'
-            : _controller.foldersWithPrefix('').isEmpty
+            : !_controller.isLoading && _controller.foldersWithPrefix('').isEmpty
             ? 'Keine Empfehlungen verfügbar'
             : null,
         sections: [

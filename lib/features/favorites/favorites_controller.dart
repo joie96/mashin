@@ -56,10 +56,19 @@ class FavoritesController extends ChangeNotifier {
     super.dispose();
   }
 
+  // The native favorites snapshot completes all four categories together.
+  bool get isRefreshing =>
+      userDataController.isLoadingFavorites &&
+      (tracks.isNotEmpty ||
+          albums.isNotEmpty ||
+          playlists.isNotEmpty ||
+          artists.isNotEmpty);
   bool get isLoading =>
       !_hasLoadError &&
       (_isLoadingSnapshot || userDataController.isLoadingFavorites);
   bool get hasLoadError => _hasLoadError;
+  bool get hasPageLoadError =>
+      _hasLoadError || userDataController.hasFavoritesLoadError;
 
   List<Track> get tracks =>
       _hasReadSnapshot ? userDataController.favoriteTracks : const [];

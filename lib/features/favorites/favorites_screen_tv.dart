@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../shared/widgets/page_load_status.dart';
 
 import '../../app/session/app_session_controller.dart';
 import '../shared/widgets/media_list_section_tv.dart';
@@ -50,6 +51,11 @@ class _FavoritesScreenTvState extends State<FavoritesScreenTv> {
         );
         return TvPage(
           title: 'Favoriten',
+          loadStatus: PageLoadStatus(
+            isTv: true,
+            isLoading: controller.isLoading,
+            hasLoadError: controller.hasPageLoadError,
+          ),
           isContentReadOnly:
               controller.tracks.isEmpty &&
               controller.albums.isEmpty &&
@@ -57,8 +63,6 @@ class _FavoritesScreenTvState extends State<FavoritesScreenTv> {
               controller.artists.isEmpty,
           status: controller.hasLoadError
               ? 'Favoriten konnten nicht geladen werden'
-              : controller.isLoading
-              ? 'Wird geladen…'
               : null,
           sections: [
             MediaListSectionTv(

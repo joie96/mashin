@@ -3,6 +3,7 @@ import 'settings_screen.dart';
 
 import '../../app/theme/app_theme.dart';
 import '../core/core_models.dart';
+import '../shared/widgets/page_load_status_desktop.dart';
 import 'settings_info_view.dart';
 import 'settings_log_view.dart';
 
@@ -39,6 +40,7 @@ class SettingsScreenDesktop extends StatelessWidget {
       SettingsScreenDesktop(
         accentColorContent: presentation.accentColorContent,
         cacheContent: presentation.cacheContent,
+        isPageLoading: presentation.isPageLoading,
         musicAssistantUrl: presentation.musicAssistantUrl,
         themePreference: presentation.themePreference,
         logLevel: presentation.logLevel,
@@ -50,6 +52,7 @@ class SettingsScreenDesktop extends StatelessWidget {
   const SettingsScreenDesktop({
     super.key,
     required this.cacheContent,
+    required this.isPageLoading,
     required this.accentColorContent,
     required this.musicAssistantUrl,
     required this.themePreference,
@@ -60,6 +63,7 @@ class SettingsScreenDesktop extends StatelessWidget {
   });
 
   final Widget cacheContent;
+  final bool isPageLoading;
   final Widget accentColorContent;
   final String musicAssistantUrl;
   final ThemePreference themePreference;
@@ -80,10 +84,16 @@ class SettingsScreenDesktop extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(
-                'Einstellungen',
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
+              PageHeadingDesktop(
+                title: Text(
+                  'Einstellungen',
+                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                status: PageLoadStatus(
+                  isLoading: isPageLoading,
+                  hasLoadError: false,
                 ),
               ),
               const SizedBox(height: 20),

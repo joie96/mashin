@@ -43,6 +43,8 @@ enum CatalogQueryKind {
   similarArtists,
   similarTracks,
   trackVersions,
+  recommendationFolders,
+  recommendationItems,
   recentlyPlayed,
   search,
   other,
@@ -72,6 +74,7 @@ class CatalogReadChange {
     this.cacheError,
     this.searchQuery,
     this.mediaType,
+    this.isRefreshing = false,
     this.isServerComplete = false,
     this.isPersisting = false,
     this.isPersistenceComplete = false,
@@ -91,6 +94,8 @@ class CatalogReadChange {
   final String? cacheError;
   final String? searchQuery;
   final MediaType? mediaType;
+  final bool isRefreshing;
+  bool get hasLoadError => phase == CatalogLoadPhase.failed;
   final bool isServerComplete;
   final bool isPersisting;
   final bool isPersistenceComplete;
@@ -139,6 +144,7 @@ class CatalogReadChange {
         _ => throw const FormatException('invalid catalog data source'),
       },
       cacheError: snapshot['cache_error'] as String?,
+      isRefreshing: snapshot['is_refreshing'] == true,
       isServerComplete: snapshot['is_server_complete'] == true,
       isPersisting: snapshot['is_persisting'] == true,
       isPersistenceComplete: snapshot['is_persistence_complete'] == true,
@@ -2613,6 +2619,46 @@ class RecommendationDelta {
             (identity['provider'] as String, identity['item_id'] as String),
         ],
       );
+}
+
+/// A folder inventory read can refresh embedded items independently of item reads.
+class RecommendationReadStatus {
+  final _activeItems = <(String, String)>{};
+  bool _isRefreshingInventory = false;
+
+  // Only the current view's folder identities participate in its progress.
+  bool get isRefreshing => _isRefreshingInventory || _activeItems.isNotEmpty;
+
+  bool isFolderRefreshing(RecommendationSnapshot snapshot, String itemId) =>
+      snapshot.folders.any(
+        (folder) =>
+            folder.itemId == itemId &&
+            (_isRefreshingInventory ||
+                _activeItems.contains((folder.provider, itemId))),
+      );
+
+  bool update(CatalogReadChange change, RecommendationSnapshot snapshot) {
+    if (change.kind == CatalogQueryKind.recommendationFolders) {
+      if (_isRefreshingInventory == change.isRefreshing) return false;
+      _isRefreshingInventory = change.isRefreshing;
+      return true;
+    }
+    if (change.kind != CatalogQueryKind.recommendationItems) return false;
+    final identity = (change.provider ?? '', change.itemId ?? '');
+    if (!change.isRefreshing) return _activeItems.remove(identity);
+    return snapshot.folders.any(
+          (folder) => (folder.provider, folder.itemId) == identity,
+        ) &&
+        _activeItems.add(identity);
+  }
+
+  // Replaced folders can cancel an item stream without a terminal event.
+  bool clear() {
+    if (!_isRefreshingInventory && _activeItems.isEmpty) return false;
+    _isRefreshingInventory = false;
+    _activeItems.clear();
+    return true;
+  }
 }
 
 class RecommendationFolder {

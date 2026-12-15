@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../shared/widgets/page_load_status.dart';
 
 import '../core/core_bridge.dart';
 import '../core/core_models.dart';
@@ -179,6 +180,10 @@ class _PlaylistsPageMobileState extends State<PlaylistsPageMobile> {
                     ),
                   ),
                 ),
+                PageLoadStatus(
+                  isLoading: _controller.isLoading,
+                  hasLoadError: _controller.hasPageLoadError,
+                ),
                 IconButton(
                   tooltip: 'Wiedergabeliste erstellen',
                   onPressed: _createPlaylist,
@@ -195,13 +200,6 @@ class _PlaylistsPageMobileState extends State<PlaylistsPageMobile> {
             ),
           ),
         ),
-        if (_controller.isLoading && _controller.playlists.isNotEmpty)
-          const SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16),
-              child: LinearProgressIndicator(),
-            ),
-          ),
         SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           sliver: MediaTableSectionMobile<Playlist>(

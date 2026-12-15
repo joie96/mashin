@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../shared/widgets/page_load_status.dart';
 import 'package:flutter/rendering.dart';
 
 import '../core/core_models.dart';
@@ -253,11 +254,15 @@ class _HomeScreenMobileState extends State<HomeScreenMobile> {
         SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: 18),
           sliver: SliverToBoxAdapter(
-            child: Text(
-              'Home',
-              style: Theme.of(
-                context,
-              ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+            child: PageHeadingMobile(
+              title: 'Home',
+              status: ListenableBuilder(
+                listenable: Listenable.merge([_controller, _controller.readStatusListenable]),
+                builder: (context, child) => PageLoadStatus(
+                  isLoading: _controller.isPageLoading,
+                  hasLoadError: _controller.hasPageLoadError,
+                ),
+              ),
             ),
           ),
         ),

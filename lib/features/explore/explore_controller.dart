@@ -8,6 +8,13 @@ import '../core/core_userdata.dart';
 
 class ExploreController extends ChangeNotifier {
   ExploreController({required this.coreBridge, this.userDataController}) {
+    _readSubscription = coreBridge.catalogReadChanges.listen((change) {
+      if (!_isDisposed &&
+          _snapshotRefresh != null &&
+          _recommendationStatus.update(change, _snapshot)) {
+        _readStatusNotifier.notifyListeners();
+      }
+    });
     _eventSubscription = coreBridge.events.listen((event) {
       if (!_isDisposed &&
           _hasStartedLoading &&
@@ -36,6 +43,9 @@ class ExploreController extends ChangeNotifier {
   final MashinCoreBridgeApi coreBridge;
   final UserData? userDataController;
   StreamSubscription<Map<String, dynamic>>? _eventSubscription;
+  StreamSubscription<CatalogReadChange>? _readSubscription;
+  final _recommendationStatus = RecommendationReadStatus();
+  final _readStatusNotifier = ChangeNotifier();
   Future<void>? _snapshotRefresh;
   bool _needsSnapshotRefresh = false;
   bool _shouldRefreshRecommendations = false;
@@ -55,13 +65,21 @@ class ExploreController extends ChangeNotifier {
   void dispose() {
     _isDisposed = true;
     unawaited(_eventSubscription?.cancel());
+    unawaited(_readSubscription?.cancel());
+    _readStatusNotifier.dispose();
     super.dispose();
   }
 
   // Recommendation snapshots.
   bool get isLoading => _isLoading;
+  bool get isPageLoading => _isLoading || _recommendationStatus.isRefreshing;
   bool get hasLoadError => _hasLoadError;
+  bool get hasPageLoadError =>
+      _hasLoadError || _snapshot.folders.any((folder) => folder.hasLoadError);
   bool isFolderLoading(String itemId) => _snapshot.isFolderLoading(itemId);
+  Listenable get readStatusListenable => _readStatusNotifier;
+  bool isFolderRefreshing(String itemId) =>
+      _recommendationStatus.isFolderRefreshing(_snapshot, itemId);
 
   List<T> itemsForFolder<T extends MediaItem>(String itemId) => _folders
       .where((folder) => folder.itemId == itemId)
@@ -109,6 +127,10 @@ class ExploreController extends ChangeNotifier {
         _snapshot = RecommendationSnapshot(folders: _snapshot.folders);
         _isLoading = false;
         notifyListeners();
+      }
+    } finally {
+      if (!_isDisposed && _recommendationStatus.clear()) {
+        _readStatusNotifier.notifyListeners();
       }
     }
   }

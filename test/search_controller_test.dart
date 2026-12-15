@@ -15,6 +15,49 @@ import 'package:mashin/features/shared/widgets/media_table_section_desktop.dart'
 import 'package:mashin/features/shared/widgets/media_table_section_mobile.dart';
 
 void main() {
+  test('search refresh status is scoped and never rebuilds results', () async {
+    final bridge = _ObservedSearchCoreBridge();
+    final controller = SearchController(coreBridge: bridge);
+    addTearDown(() async {
+      controller.dispose();
+      await bridge.updates.close();
+    });
+    final pending = controller.runSearch('jazz');
+    var resultChanges = 0;
+    var statusChanges = 0;
+    controller.sectionChanges(MediaType.track).addListener(() => resultChanges++);
+    controller.readStatusListenable.addListener(() => statusChanges++);
+    void publish(String query, {required bool isRefreshing}) {
+      bridge.updates.add({
+        'type': 'catalog_read_changed',
+        'query': {
+          'Search': {'query': query, 'media_type': 'track', 'limit': 50},
+        },
+        'snapshot': {
+          'phase': 'refreshing',
+          'knowledge': 'observed_response',
+          'freshness': 'stale',
+          'is_refreshing': isRefreshing,
+          'is_server_complete': !isRefreshing,
+          'is_persisting': !isRefreshing,
+        },
+      });
+    }
+
+    publish('old', isRefreshing: true);
+    publish('jazz', isRefreshing: true);
+    expect(controller.sectionReadState(MediaType.track)?.isRefreshing, isTrue);
+    expect(controller.sectionReadState(MediaType.album), isNull);
+    publish('jazz', isRefreshing: false);
+    expect(controller.sectionReadState(MediaType.track)?.isRefreshing, isFalse);
+    expect(statusChanges, 2);
+    expect(resultChanges, 0);
+    controller.resetResults();
+    expect(controller.sectionReadState(MediaType.track), isNull);
+    bridge.failAll('jazz');
+    await pending;
+  });
+
   test('search updates notify only the affected result section', () async {
     final bridge = _ObservedSearchCoreBridge();
     final controller = SearchController(coreBridge: bridge);
@@ -745,6 +788,43 @@ void main() {
 
     expect(tester.widget<EditableText>(input).focusNode.hasFocus, isFalse);
     expect(tester.testTextInput.isVisible, isFalse);
+  });
+
+  testWidgets('desktop search replaces its top right spinner on failure', (
+    tester,
+  ) async {
+    final bridge = _DeferredSearchCoreBridge();
+    final events = MashinCoreBridgeEvents(coreBridge: bridge);
+    addTearDown(events.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: Scaffold(
+          body: SearchScreenDesktop(
+            coreBridge: bridge,
+            coreEvents: events,
+            desktopSearchDriven: true,
+            desktopSearchQuery: 'jazz',
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    final spinner = find.byType(CircularProgressIndicator);
+    expect(bridge.requests, hasLength(4));
+    expect(spinner, findsOneWidget);
+    final center = tester.getCenter(spinner);
+    expect(center.dy, tester.getCenter(find.text('Suche')).dy);
+    expect(center.dx, greaterThan(tester.getSize(find.byType(Scaffold)).width - 64));
+    for (final request in bridge.requests.values.take(3)) {
+      request.complete(_emptyResults);
+    }
+    await tester.pump();
+    expect(spinner, findsOneWidget);
+    bridge.requests.values.last.completeError(StateError('offline'));
+    await tester.pumpAndSettle();
+    expect(spinner, findsNothing);
+    expect(tester.getCenter(find.byIcon(Icons.cloud_off_outlined)), center);
   });
 
   testWidgets('desktop search keeps scroll extent stable with results', (

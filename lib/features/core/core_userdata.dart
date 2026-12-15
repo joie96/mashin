@@ -36,6 +36,8 @@ class UserData extends ChangeNotifier {
   int _unversionedSnapshotRequest = 0;
   bool _isLoadingLibraryData = false;
   bool _isLoadingFavorites = false;
+  bool _hasFavoritesLoadError = false;
+  bool _hasPlaylistsLoadError = false;
   bool _hasLoadedFavorites = false;
   Map<(MediaType, String, String), bool> _favoriteOverrides = {};
   final List<_PendingFavoriteChange> _pendingFavorites = [];
@@ -55,6 +57,8 @@ class UserData extends ChangeNotifier {
   bool get isLoadingLibraryData => _isLoadingLibraryData;
   bool get isLoadingFavorites => _isLoadingFavorites;
   bool get isLoadingPlaylists => _isLoadingPlaylists;
+  bool get hasFavoritesLoadError => _hasFavoritesLoadError;
+  bool get hasPlaylistsLoadError => _hasPlaylistsLoadError;
   bool isLoadingPlaylistTracks(String playlistId) =>
       _loadingPlaylistIds.contains(playlistId);
   List<Track> get favoriteTracks => _projectPendingFavorites(_favoriteTracks);
@@ -388,6 +392,8 @@ class UserData extends ChangeNotifier {
     _nativeSnapshotRevision = revision;
     _playlistRevisions.removeWhere((_, value) => value <= revision);
     final previousLoadingFavorites = _isLoadingFavorites;
+    final hadFavoritesLoadError = _hasFavoritesLoadError;
+    final hadPlaylistsLoadError = _hasPlaylistsLoadError;
     final previousLoadedFavorites = _hasLoadedFavorites;
     final previousOverrides = _favoriteOverrides;
     final previousLoadingPlaylists = _isLoadingPlaylists;
@@ -399,6 +405,7 @@ class UserData extends ChangeNotifier {
     final previousFavoritePlaylists = _favoritePlaylists;
     final previousFavoriteArtists = _favoriteArtists;
     _isLoadingFavorites = snapshot['is_loading_favorites'] == true;
+    _hasFavoritesLoadError = snapshot['has_favorites_load_error'] == true;
     _hasLoadedFavorites = snapshot['has_loaded_favorites'] == true;
     if (includesFavorites) {
       _favoriteOverrides = {
@@ -440,6 +447,7 @@ class UserData extends ChangeNotifier {
     }
     if (includesPlaylists) {
       _isLoadingPlaylists = snapshot['is_loading_playlists'] == true;
+      _hasPlaylistsLoadError = snapshot['has_playlists_load_error'] == true;
     }
 
     final Map<String, List<Track>> tracksByPlaylist = includesPlaylists
@@ -480,6 +488,7 @@ class UserData extends ChangeNotifier {
       );
     }
     final favoritesChanged =
+      hadFavoritesLoadError != _hasFavoritesLoadError ||
         previousLoadingFavorites != _isLoadingFavorites ||
         previousLoadedFavorites != _hasLoadedFavorites ||
         !mapEquals(previousOverrides, _favoriteOverrides) ||
@@ -488,6 +497,7 @@ class UserData extends ChangeNotifier {
         !identical(previousFavoritePlaylists, _favoritePlaylists) ||
         !identical(previousFavoriteArtists, _favoriteArtists);
     final playlistsChanged =
+      hadPlaylistsLoadError != _hasPlaylistsLoadError ||
         previousLoadingPlaylists != _isLoadingPlaylists ||
         !identical(previousPlaylists, _playlists);
     final changedPlaylistIds = <String>{

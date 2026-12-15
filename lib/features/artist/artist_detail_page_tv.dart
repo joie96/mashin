@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import '../shared/widgets/page_load_status.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/theme/app_theme.dart';
@@ -89,6 +90,15 @@ class _ArtistDetailPageTvState extends State<ArtistDetailPageTv>
             items.map((item) => widget.buildTile(context, item)).toList();
         return TvPage(
           title: artist.name,
+          loadStatus: ListenableBuilder(
+            listenable: _controller.readStatusListenable,
+            builder: (context, child) => PageLoadStatus(
+              isTv: true,
+              hasBackdrop: true,
+              isLoading: _controller.isPageLoading,
+              hasLoadError: _controller.hasPageLoadError,
+            ),
+          ),
           pageHeader: _buildHeader(context, artist),
           sections: [
             for (final section in [

@@ -7,6 +7,7 @@ import '../core/core_events.dart';
 import '../core/core_models.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_table_section_desktop.dart';
+import '../shared/widgets/page_load_status_desktop.dart';
 import 'playlist_name_dialog.dart';
 import 'playlists_controller.dart';
 
@@ -59,16 +60,20 @@ class _PlaylistsPageDesktopState extends State<PlaylistsPageDesktop> {
     builder: (context, _) => ListView(
       padding: const EdgeInsets.all(24),
       children: [
-        Align(
-          alignment: Alignment.centerRight,
-          child: IconButton(
-            tooltip: 'Wiedergabeliste erstellen',
-            onPressed: _createPlaylist,
-            icon: const Icon(Icons.add_outlined),
-          ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            IconButton(
+              tooltip: 'Wiedergabeliste erstellen',
+              onPressed: _createPlaylist,
+              icon: const Icon(Icons.add_outlined),
+            ),
+            PageLoadStatus(
+              isLoading: _controller.isLoading,
+              hasLoadError: _controller.hasPageLoadError,
+            ),
+          ],
         ),
-        if (_controller.isLoading && _controller.playlists.isNotEmpty)
-          const LinearProgressIndicator(),
         MediaTableSectionDesktop<Playlist>(
           title: 'Playlists',
           items: _controller.playlists,

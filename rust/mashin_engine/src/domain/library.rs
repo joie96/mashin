@@ -40,6 +40,10 @@ pub(crate) struct UserDataSnapshot {
     #[serde(default)]
     pub(crate) is_loading_playlists: bool,
     #[serde(default)]
+    pub(crate) has_favorites_load_error: bool,
+    #[serde(default)]
+    pub(crate) has_playlists_load_error: bool,
+    #[serde(default)]
     pub(crate) has_loaded_favorites: bool,
     #[serde(default)]
     pub(crate) favorite_overrides: Vec<FavoriteOverride>,
@@ -58,6 +62,8 @@ pub(crate) struct UserDataMetadataSnapshot {
     playlists: Vec<PrivatePlaylistMetadata>,
     is_loading_favorites: bool,
     is_loading_playlists: bool,
+    has_favorites_load_error: bool,
+    has_playlists_load_error: bool,
     has_loaded_favorites: bool,
 }
 
@@ -71,6 +77,8 @@ impl From<&UserDataSnapshot> for UserDataMetadataSnapshot {
             }).collect(),
             is_loading_favorites: snapshot.is_loading_favorites,
             is_loading_playlists: snapshot.is_loading_playlists,
+            has_favorites_load_error: snapshot.has_favorites_load_error,
+            has_playlists_load_error: snapshot.has_playlists_load_error,
             has_loaded_favorites: snapshot.has_loaded_favorites,
         }
     }
@@ -81,6 +89,7 @@ pub(crate) struct UserDataFavoritesSnapshot {
     revision: u64,
     favorites: Favorites,
     is_loading_favorites: bool,
+    has_favorites_load_error: bool,
     has_loaded_favorites: bool,
     favorite_overrides: Vec<FavoriteOverride>,
 }
@@ -91,6 +100,7 @@ impl From<UserDataSnapshot> for UserDataFavoritesSnapshot {
             revision: snapshot.revision,
             favorites: snapshot.favorites,
             is_loading_favorites: snapshot.is_loading_favorites,
+            has_favorites_load_error: snapshot.has_favorites_load_error,
             has_loaded_favorites: snapshot.has_loaded_favorites,
             favorite_overrides: snapshot.favorite_overrides,
         }
@@ -151,6 +161,14 @@ impl PrivatePlaylist {
 }
 
 impl UserDataSnapshot {
+    // Each successful branch clears its own loading flag before the joined result arrives.
+    pub(crate) fn finish_initial_load(&mut self, has_failed: bool) {
+        self.has_favorites_load_error = has_failed && self.is_loading_favorites;
+        self.has_playlists_load_error = has_failed && self.is_loading_playlists;
+        self.is_loading_favorites = false;
+        self.is_loading_playlists = false;
+    }
+
     // Confirmed removal clears only the deleted library identity from visible projections.
     pub(crate) fn record_playlist_removal(&mut self, playlist: &Playlist) {
         let matches = |item: &Playlist| {
@@ -250,6 +268,7 @@ impl UserDataSnapshot {
         }
         self.playlists = playlists;
         self.is_loading_playlists = !has_observed_all_pages;
+        self.has_playlists_load_error = false;
     }
 
     // Command knowledge remains visible while a complete favorite listing is unavailable.

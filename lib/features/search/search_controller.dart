@@ -29,6 +29,9 @@ class SearchController extends ChangeNotifier {
   StreamSubscription<CatalogReadChange>? _readSubscription;
   StreamSubscription<void>? _cacheSubscription;
   String? _activeQuery;
+  final _readStatusNotifier = ChangeNotifier();
+  final _sectionReadStates = <MediaType, CatalogReadChange>{};
+  final _failedSearches = <MediaType>{};
   CoreQueryScope _queryScope = CoreQueryScope();
   final _artistAlbumScopes = <(String, String), CoreQueryScope>{};
   final _observedArtistAlbums = <(String, String), List<Album>>{};
@@ -73,6 +76,7 @@ class SearchController extends ChangeNotifier {
     unawaited(_cacheSubscription?.cancel());
     _requestId++;
     requestChanges.dispose();
+    _readStatusNotifier.dispose();
     for (final notifier in _sectionChanges.values) {
       notifier.dispose();
     }
@@ -95,7 +99,19 @@ class SearchController extends ChangeNotifier {
   }
 
   // Current result snapshots.
+  Listenable get readStatusListenable => _readStatusNotifier;
+  CatalogReadChange? sectionReadState(MediaType type) => _sectionReadStates[type];
+
   bool get hasSearchRequest => _hasSearchRequest;
+  bool get hasPageLoadError =>
+      _failedSearches.isNotEmpty ||
+      _sectionReadStates.values.any((state) => state.hasLoadError);
+  bool get isPageLoading =>
+      _isLoadingTracks ||
+      _isLoadingAlbums ||
+      _isLoadingPlaylists ||
+      _isLoadingArtists ||
+      _sectionReadStates.values.any((state) => state.isRefreshing);
   bool get isLoadingTracks => _isLoadingTracks;
   bool get isLoadingAlbums => _isLoadingAlbums;
   bool get isLoadingPlaylists => _isLoadingPlaylists;
@@ -123,6 +139,7 @@ class SearchController extends ChangeNotifier {
     _queryScope = scope;
     _clearTrackAlbums();
     _activeQuery = query;
+    _clearReadStates();
 
     _hasSearchRequest = true;
     _isLoadingTracks = true;
@@ -166,6 +183,10 @@ class SearchController extends ChangeNotifier {
       }
       _applyResults(mediaType, results);
     } catch (_) {
+      if (!_isDisposed && requestId == _requestId && !_queryScope.isCanceled) {
+        _failedSearches.add(mediaType);
+        _readStatusNotifier.notifyListeners();
+      }
     } finally {
       if (requestId == _requestId && !_isDisposed) {
         bool wasLoading;
@@ -230,15 +251,22 @@ class SearchController extends ChangeNotifier {
         change.kind == CatalogQueryKind.search &&
         change.searchQuery == _activeQuery &&
         change.limit == 50 &&
-        const {
-          MediaType.track,
-          MediaType.album,
-          MediaType.playlist,
-          MediaType.artist,
-        }.contains(change.mediaType) &&
-        change.phase == CatalogLoadPhase.invalidated) {
-      _invalidateSearch();
+        _sectionChanges.containsKey(change.mediaType)) {
+      if (change.phase == CatalogLoadPhase.invalidated) {
+        _invalidateSearch();
+        return;
+      }
+      _failedSearches.remove(change.mediaType);
+      _sectionReadStates[change.mediaType!] = change;
+      _readStatusNotifier.notifyListeners();
     }
+  }
+
+  void _clearReadStates() {
+    if (_sectionReadStates.isEmpty && _failedSearches.isEmpty) return;
+    _failedSearches.clear();
+    _sectionReadStates.clear();
+    _readStatusNotifier.notifyListeners();
   }
 
   // Early and terminal results share deduplication and first-loading transitions.
@@ -426,6 +454,7 @@ class SearchController extends ChangeNotifier {
   void _clearResults({bool shouldRetainQuery = false}) {
     if (!shouldRetainQuery) _activeQuery = null;
     _queryScope.cancel();
+    _clearReadStates();
     _clearTrackAlbums();
     _sourceTracks = const <Track>[];
     _requestId++;

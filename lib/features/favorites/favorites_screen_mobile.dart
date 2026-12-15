@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../shared/widgets/page_load_status.dart';
 
 import '../core/core_bridge.dart';
 import '../core/core_models.dart';
@@ -309,11 +310,12 @@ class _FavoritesScreenMobileState extends State<FavoritesScreenMobile> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(18, 20, 18, 28),
       children: <Widget>[
-        Text(
-          'Favoriten',
-          style: Theme.of(
-            context,
-          ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+        PageHeadingMobile(
+          title: 'Favoriten',
+          status: PageLoadStatus(
+            isLoading: _controller.isLoading,
+            hasLoadError: _controller.hasPageLoadError,
+          ),
         ),
         const SizedBox(height: 20),
         if (_controller.hasLoadError)

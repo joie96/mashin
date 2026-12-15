@@ -509,17 +509,26 @@ void main() {
       controller.addListener(() => contentChanges++);
       controller.readStatusListenable.addListener(() => statusChanges++);
       bridge.emitTracks();
+      bridge.emitPhase('refreshing', kind: 'Playlist');
+      expect(controller.metadataReadState?.isRefreshing, isTrue);
       bridge.emitPhase('refreshing');
+      expect(controller.tracksReadState?.isRefreshing, isTrue);
       bridge.emitPhase('failed');
+      expect(controller.tracksReadState?.isRefreshing, isFalse);
       expect(contentChanges, 0);
-      expect(statusChanges, 2);
+      expect(statusChanges, 3);
       expect(identical(controller.tracks, tracks), isTrue);
       expect(identical(controller.playlist, header), isTrue);
       bridge.tracks.completeError(StateError('offline'));
       await loading;
       expect(identical(controller.tracks, tracks), isTrue);
       expect(controller.tracksReadState?.phase, CatalogLoadPhase.failed);
+      expect(controller.hasPageLoadError, isTrue);
+      bridge.emitPhase('ready');
+      expect(controller.hasPageLoadError, isFalse);
       await controller.setPageVisible(false);
+      expect(controller.metadataReadState, isNull);
+      expect(controller.tracksReadState, isNull);
       bridge.emitTracks(name: 'Hidden');
       expect(identical(controller.tracks, tracks), isTrue);
     },
@@ -683,6 +692,7 @@ class _PlaylistBridge implements MashinCoreBridgeApi {
       },
       'snapshot': {
         'phase': phase,
+        'is_refreshing': phase == 'refreshing',
         'knowledge': 'observed_response',
         'freshness': 'unknown',
       },

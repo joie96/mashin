@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../shared/widgets/page_load_status.dart';
 
 import '../../app/theme/app_theme.dart';
 import '../core/core_bridge.dart';
@@ -237,11 +238,15 @@ class _SearchScreenMobileState extends State<SearchScreenMobile> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(18, 20, 18, 28),
       children: <Widget>[
-        Text(
-          'Suche',
-          style: Theme.of(
-            context,
-          ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+        PageHeadingMobile(
+          title: 'Suche',
+          status: ListenableBuilder(
+            listenable: Listenable.merge([_controller, _controller.readStatusListenable]),
+            builder: (context, child) => PageLoadStatus(
+              isLoading: _controller.isPageLoading,
+              hasLoadError: _controller.hasPageLoadError,
+            ),
+          ),
         ),
         const SizedBox(height: 20),
         TextField(

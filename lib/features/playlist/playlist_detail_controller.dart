@@ -42,6 +42,7 @@ class PlaylistDetailController extends ChangeNotifier {
   StreamSubscription<void>? _cacheSubscription;
   StreamSubscription<CatalogReadChange>? _catalogReadSubscription;
   final ChangeNotifier _readStatusNotifier = ChangeNotifier();
+  CatalogReadChange? _metadataReadState;
   CatalogReadChange? _tracksReadState;
   bool _isSelectingProvider = false;
 
@@ -63,6 +64,8 @@ class PlaylistDetailController extends ChangeNotifier {
   Timer? _artistAlbumsAdmission;
 
   bool _isLoadingMetadata = true;
+  bool _hasMetadataError = false;
+  bool _hasTracksError = false;
   bool _isLoadingTracks = true;
   bool _isLoadingTrackAlbums = false;
   bool _hasLoadedPrivatePlaylist = false;
@@ -95,6 +98,8 @@ class PlaylistDetailController extends ChangeNotifier {
       _artistAlbumsAdmission?.cancel();
       _loadGeneration++;
       _queryScope.cancel();
+      _metadataReadState = null;
+      _tracksReadState = null;
       _loadingFuture = null;
       return;
     }
@@ -148,10 +153,21 @@ class PlaylistDetailController extends ChangeNotifier {
 
   Playlist? get playlist => _playlist;
   List<Track> get tracks => _tracks;
+  CatalogReadChange? get metadataReadState => _metadataReadState;
   CatalogReadChange? get tracksReadState => _tracksReadState;
   Listenable get readStatusListenable => _readStatusNotifier;
 
   bool get isLoadingMetadata => _isLoadingMetadata;
+  bool get hasPageLoadError =>
+      _hasMetadataError ||
+      _hasTracksError ||
+      _metadataReadState?.hasLoadError == true ||
+      _tracksReadState?.hasLoadError == true;
+  bool get isPageLoading =>
+      isLoadingMetadata ||
+      isLoadingSections ||
+      _metadataReadState?.isRefreshing == true ||
+      _tracksReadState?.isRefreshing == true;
   bool get isLoadingTracks => _isLoadingTracks;
   bool get isLoadingSections => _isSelectingProvider || _isLoadingTracks;
   bool get isPlaylistFavorite =>
@@ -272,7 +288,13 @@ class PlaylistDetailController extends ChangeNotifier {
         )) {
       return;
     }
-    if (!isHeader) _tracksReadState = change;
+    if (isHeader) {
+      _metadataReadState = change;
+      _hasMetadataError = false;
+    } else {
+      _tracksReadState = change;
+      _hasTracksError = false;
+    }
     _readStatusNotifier.notifyListeners();
     if (change.phase == CatalogLoadPhase.invalidated) {
       _invalidateServerContext();
@@ -311,6 +333,10 @@ class PlaylistDetailController extends ChangeNotifier {
     if (_isLoadCanceled) return;
     final int loadGeneration = ++_loadGeneration;
     bool hasLoadedPrivateTracks = false;
+    _hasMetadataError = false;
+    _hasTracksError = false;
+    _metadataReadState = null;
+    _tracksReadState = null;
     _isLoadingMetadata = true;
     _isLoadingTracks = true;
     notifyListeners();
@@ -337,7 +363,11 @@ class PlaylistDetailController extends ChangeNotifier {
             userData.refreshLibrarySnapshot,
             onCancel: () {},
           );
+        } on CoreQueryCanceled {
+          return;
         } catch (_) {
+          if (_isLoadCanceled || loadGeneration != _loadGeneration) return;
+          _hasMetadataError = true;
           if (!_isDisposed &&
               loadGeneration == _loadGeneration &&
               !_hasLoadedPrivatePlaylist) {
@@ -386,12 +416,16 @@ class PlaylistDetailController extends ChangeNotifier {
               );
               final refreshedPlaylist = await metadataResult;
               if (!_isLoadCanceled && loadGeneration == _loadGeneration) {
+                _hasMetadataError = refreshedPlaylist == null;
                 _loadPrivatePlaylist(refreshedPlaylist ?? local, tracks);
                 hasLoadedPrivateTracks = true;
               }
             } on CoreQueryCanceled {
               return;
             } catch (_) {
+              if (!_isLoadCanceled && loadGeneration == _loadGeneration) {
+                _hasTracksError = true;
+              }
               return;
             }
           }
@@ -446,6 +480,8 @@ class PlaylistDetailController extends ChangeNotifier {
       if (!_isDisposed && loadGeneration == _loadGeneration) {
         _isLoadingMetadata = false;
         _isLoadingTracks =
+          !_hasTracksError &&
+          !_hasMetadataError &&
             !hasLoadedPrivateTracks &&
             _playlist != null &&
             (userDataController?.isLoadingPlaylistTracks(_playlist!.itemId) ??
@@ -551,7 +587,10 @@ class PlaylistDetailController extends ChangeNotifier {
       if (_isLoadCanceled) return;
       final incoming = userDataController?.withFavoriteStatus(online) ?? online;
       if (!hasSameMediaContent(_playlist, incoming)) _playlist = incoming;
+    } on CoreQueryCanceled {
+      return;
     } catch (_) {
+      if (!_isLoadCanceled) _hasMetadataError = true;
     } finally {
       if (!_isLoadCanceled) {
         _isLoadingMetadata = false;
@@ -561,6 +600,8 @@ class PlaylistDetailController extends ChangeNotifier {
   }
 
   Future<void> _loadTracks(int loadGeneration) async {
+    _hasTracksError = false;
+    _tracksReadState = null;
     try {
       final trackRead = _activeQueryScope.execute(
         () => coreBridge.getPlaylistTracks(
@@ -586,7 +627,13 @@ class PlaylistDetailController extends ChangeNotifier {
             .toList(growable: false),
       );
       _applyTracks(incoming);
-    } catch (_) {}
+    } on CoreQueryCanceled {
+      return;
+    } catch (_) {
+      if (!_isLoadCanceled && loadGeneration == _loadGeneration) {
+        _hasTracksError = true;
+      }
+    }
   }
 
   bool _applyTracks(List<Track> incoming) {

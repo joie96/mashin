@@ -8,10 +8,16 @@ import 'package:mashin/features/core/core_bridge.dart';
 import 'package:mashin/features/core/core_events.dart';
 import 'package:mashin/features/core/core_models.dart';
 import 'package:mashin/features/core/core_userdata.dart';
+import 'package:mashin/features/favorites/favorites_controller.dart';
 import 'package:mashin/features/playlist/playlists_controller.dart';
 import 'package:mashin/features/playlist/playlists_page_mobile.dart';
 
 class _PlaylistBridge extends Fake implements MashinCoreBridgeApi {
+  Map<String, dynamic> snapshot = {};
+
+  @override
+  Future<Map<String, dynamic>> getUserData() async => snapshot;
+
   @override
   Stream<Map<String, dynamic>> get events => const Stream.empty();
 }
@@ -63,6 +69,29 @@ class _CountingTracks extends ListBase<Track> {
 }
 
 void main() {
+  test('library status updates only the failed page and clears on recovery', () async {
+    final bridge = _PlaylistBridge();
+    final data = UserData(coreBridge: bridge);
+    final playlists = PlaylistsController(coreBridge: bridge, userDataController: data);
+    final favorites = FavoritesController(coreBridge: bridge, userDataController: data);
+    addTearDown(data.dispose);
+    addTearDown(playlists.dispose);
+    addTearDown(favorites.dispose);
+    await playlists.load();
+    await favorites.load();
+    var changes = 0;
+    playlists.addListener(() => changes++);
+    bridge.snapshot = {'has_playlists_load_error': true};
+    await data.refreshLibrarySnapshot();
+    expect(playlists.hasPageLoadError, isTrue);
+    expect(favorites.hasPageLoadError, isFalse);
+    bridge.snapshot = {'has_favorites_load_error': true};
+    await data.refreshLibrarySnapshot();
+    expect(playlists.hasPageLoadError, isFalse);
+    expect(favorites.hasPageLoadError, isTrue);
+    expect(changes, 2);
+  });
+
   final playlist = Playlist.fromJson({
     'item_id': 'playlist',
     'provider': 'library',
@@ -238,11 +267,17 @@ void main() {
     expect(completion.isCompleted, isFalse);
     expect(find.text('Playlist'), findsOneWidget);
     expect(find.text('1 Titel • 2m'), findsOneWidget);
-    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    final position = tester.getCenter(find.byType(CircularProgressIndicator));
+    expect(position.dy, tester.getCenter(find.text('Playlists')).dy);
+    expect(position.dx, lessThan(tester.getCenter(find.byIcon(Icons.add_outlined)).dx));
     completion.completeError(StateError('offline'));
     await tester.pumpAndSettle();
     expect(find.text('Playlist'), findsOneWidget);
-    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(tester.getCenter(find.byIcon(Icons.cloud_off_outlined)), position);
     expect(
       find.text('Wiedergabelisten konnten nicht geladen werden.'),
       findsNothing,
