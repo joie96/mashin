@@ -89,6 +89,7 @@ class _PageLoadStatusState extends State<PageLoadStatus> {
         child: CircularProgressIndicator(
           strokeWidth: widget.isTv ? 3 : 2,
           color: accent,
+          backgroundColor: Colors.transparent,
           semanticsLabel: 'Daten werden geladen',
         ),
       );
@@ -101,15 +102,15 @@ class _PageLoadStatusState extends State<PageLoadStatus> {
       indicator = widget.isTv
           ? Semantics(label: message, liveRegion: true, child: icon)
           : Tooltip(message: message, child: icon);
-    }
-    if (indicator != null && widget.hasBackdrop) {
-      indicator = DecoratedBox(
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: context.mashinColors.bgPrimary.withValues(alpha: 0.9),
-        ),
-        child: Center(child: indicator),
-      );
+      if (widget.hasBackdrop) {
+        indicator = DecoratedBox(
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: context.mashinColors.bgPrimary.withValues(alpha: 0.9),
+          ),
+          child: Center(child: indicator),
+        );
+      }
     }
     return SizedBox.square(
       dimension: (widget.isTv ? 32 : 24) + (widget.hasBackdrop ? 8.0 : 0.0),

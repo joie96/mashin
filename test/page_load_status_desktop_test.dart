@@ -4,6 +4,38 @@ import 'package:mashin/app/theme/app_theme.dart';
 import 'package:mashin/features/shared/widgets/page_load_status_desktop.dart';
 
 void main() {
+  for (final isTv in [false, true]) {
+    final platform = isTv ? 'TV' : 'mobile';
+    testWidgets('$platform page progress has no backdrop', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: PageLoadStatus(
+              isLoading: true,
+              hasLoadError: false,
+              isTv: isTv,
+              hasBackdrop: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final spinner = find.byType(CircularProgressIndicator);
+      final indicator = tester.widget<CircularProgressIndicator>(spinner);
+      expect(indicator.color, tester.element(spinner).mashinColors.accent);
+      expect(indicator.backgroundColor, Colors.transparent);
+      expect(
+        find.descendant(
+          of: find.byType(PageLoadStatus),
+          matching: find.byType(DecoratedBox),
+        ),
+        findsNothing,
+      );
+    });
+  }
+
   testWidgets('desktop page progress skips brief reads without moving content', (
     tester,
   ) async {
