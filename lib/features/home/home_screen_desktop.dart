@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../shared/widgets/media_item_provider_icon.dart';
+
 import '../../app/theme/app_theme.dart';
 import '../core/core_models.dart';
 import '../core/core_bridge.dart';
@@ -231,7 +233,10 @@ class _HomeScreenDesktopState extends State<HomeScreenDesktop> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      RecommendationProviderBadgeScope(child: _buildScreen(context));
+
+  Widget _buildScreen(BuildContext context) {
     final colors = context.mashinColors;
 
     return Container(

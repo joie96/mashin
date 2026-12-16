@@ -67,6 +67,81 @@ void main() {
     expect(image.getProxyPath(size: 256, ownerUri: 'first'), isNot(source));
   });
 
+  for (final hasDarkBytes in [true, false]) {
+    testWidgets(
+      'playlist artwork follows the theme, dark available=$hasDarkBytes',
+      (tester) async {
+        final lightBytes = (await tester.runAsync(() => bitmap(Colors.red)))!;
+        final darkBytes = (await tester.runAsync(() => bitmap(Colors.blue)))!;
+        final lightProxy = 'a' * 64;
+        final darkProxy = 'b' * 64;
+        final stem = 'theme-v1-${'c' * 64}';
+        final requested = <String?>[];
+        MediaImage.configureImageLoader((request, _) async {
+          final proxy = request.image.proxyId;
+          requested.add(proxy);
+          return ImageReadSnapshot(
+            bytes: switch (proxy) {
+              _ when proxy == lightProxy => lightBytes,
+              _ when proxy == darkProxy && hasDarkBytes => darkBytes,
+              _ => null,
+            },
+          );
+        });
+        final playlist = Playlist.fromJson({
+          'item_id': 'mood',
+          'provider': 'lastfm_recommendations_enhanced',
+          'metadata': {
+            'images': [
+              for (final (suffix, proxy) in [
+                ('', lightProxy),
+                ('-dark', darkProxy),
+              ])
+                {
+                  'type': 'thumb',
+                  'provider': 'lastfm_recommendations_enhanced',
+                  'path': '$stem$suffix.png',
+                  'proxy_id': proxy,
+                },
+            ],
+          },
+        });
+        final source = playlist.imageUriForSize(256)!;
+        Future<void> switchTheme(ThemeData theme) async {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: theme,
+              home: Center(
+                child: SizedBox.square(
+                  dimension: 64,
+                  child: MediaImage(
+                    source: source,
+                    fit: BoxFit.cover,
+                    fallback: const SizedBox.shrink(),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        Uint8List displayedBytes() =>
+            (tester.widget<Image>(find.byType(Image)).image as MemoryImage)
+                .bytes;
+
+        await switchTheme(ThemeData.light());
+        expect(requested, [lightProxy]);
+        expect(displayedBytes(), lightBytes);
+        await switchTheme(ThemeData.dark());
+        expect(requested, contains(darkProxy));
+        expect(displayedBytes(), hasDarkBytes ? darkBytes : lightBytes);
+        await switchTheme(ThemeData.light());
+        expect(displayedBytes(), lightBytes);
+      },
+    );
+  }
+
   for (final variant in [
     'mobile-slide',
     'desktop-slide',

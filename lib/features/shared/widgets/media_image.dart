@@ -655,7 +655,7 @@ class _MediaImageState extends State<MediaImage>
   }
 
   bool get _requiresImageLoading {
-    if (_validationWaitPosition != null) return false;
+    if (_validationWaitPosition != null || _hasThemeVariants) return false;
     final isArtwork = widget.source.startsWith('mashin-artwork:');
     return _hasPendingSourceChange ||
         (isArtwork && !_hasLoadedArtwork) ||
@@ -967,8 +967,38 @@ class _MediaImageState extends State<MediaImage>
     }
   }
 
+  // Use the ordinary image lifecycle for each registered thumbnail.
+  bool get _hasThemeVariants =>
+      widget.source.startsWith('mashin-image:') &&
+      widget.source.contains('&theme-dark=');
+
+  Widget _buildThemedCover(BuildContext context) {
+    final uri = Uri.parse(widget.source);
+    final parameters = Map.of(uri.queryParameters);
+    final darkSource = parameters.remove('theme-dark')!;
+    final lightSource = uri.replace(queryParameters: parameters).toString();
+    final lightCover = MediaImage(
+      source: lightSource,
+      fit: widget.fit,
+      fallback: widget.fallback,
+      cacheWidth: widget.cacheWidth,
+      cacheHeight: widget.cacheHeight,
+      isBackground: widget.isBackground,
+    );
+    if (Theme.of(context).brightness != Brightness.dark) return lightCover;
+    return MediaImage(
+      source: darkSource,
+      fit: widget.fit,
+      fallback: lightCover,
+      cacheWidth: widget.cacheWidth,
+      cacheHeight: widget.cacheHeight,
+      isBackground: widget.isBackground,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_hasThemeVariants) return _buildThemedCover(context);
     final cachedBytes = _bytes;
     if (cachedBytes != null) {
       return Image.memory(

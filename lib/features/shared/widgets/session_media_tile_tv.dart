@@ -17,18 +17,15 @@ TvMediaTile Function(MediaItem) sessionMediaTileBuilder(
   BuildContext context,
   MashinCoreBridgeApi bridge, {
   UserData? userDataController,
-  Widget? Function(Playlist)? playlistCoverBuilder,
   TvSelectionActions? buildAdditionalSelectionActions,
 }) => (item) {
-  final customCover = item is Playlist ? playlistCoverBuilder?.call(item) : null;
-  final source = customCover == null ? item.imageUriForSize(256) : null;
+  final source = item.imageUriForSize(256);
   final (subtitle, tertiary) = _mediaDetails(item);
   TvMediaTile buildDetailTile(BuildContext detailContext, MediaItem media) =>
       sessionMediaTileBuilder(
         detailContext,
         bridge,
         userDataController: userDataController,
-        playlistCoverBuilder: playlistCoverBuilder,
       )(media);
   void openMedia(MediaItem media) {
     final Widget? detailPage = switch (media) {
@@ -49,7 +46,6 @@ TvMediaTile Function(MediaItem) sessionMediaTileBuilder(
         coreBridge: bridge,
         userDataController: userDataController,
         buildTile: buildDetailTile,
-        buildCover: playlistCoverBuilder,
       ),
       _ => null,
     };
@@ -66,8 +62,8 @@ TvMediaTile Function(MediaItem) sessionMediaTileBuilder(
     title: item.name,
     mediaItem: item,
     onPlayTracks: item is Track
-      ? (tracks) => _play(context, bridge, tracks)
-      : null,
+        ? (tracks) => _play(context, bridge, tracks)
+        : null,
     buildSelectionActions: (items) => [
       ..._selectionActions(bridge, items, openMedia, userDataController),
       ...?buildAdditionalSelectionActions?.call(items),
@@ -85,15 +81,13 @@ TvMediaTile Function(MediaItem) sessionMediaTileBuilder(
       _ => null,
     },
     isCircular: item is Artist,
-    artwork:
-        customCover ??
-        (source == null
-            ? null
-            : MediaImage(
-                source: source,
-                fit: BoxFit.cover,
-                fallback: const Icon(Icons.music_note_outlined),
-              )),
+    artwork: source == null
+        ? null
+        : MediaImage(
+            source: source,
+            fit: BoxFit.cover,
+            fallback: const Icon(Icons.music_note_outlined),
+          ),
     onOpen: () => openMedia(item),
   );
 };
@@ -152,13 +146,14 @@ List<ContextMenuAction> tvMediaContextActions(
 ) {
   final selected = items.length == 1 ? items.single : null;
   final artist = switch (selected) {
-    Track(:final artists) || Album(:final artists) => artists
-      .where(
-        (artist) =>
-          artist.itemId.trim().isNotEmpty &&
-          artist.provider.trim().isNotEmpty,
-      )
-      .firstOrNull,
+    Track(:final artists) || Album(:final artists) =>
+      artists
+          .where(
+            (artist) =>
+                artist.itemId.trim().isNotEmpty &&
+                artist.provider.trim().isNotEmpty,
+          )
+          .firstOrNull,
     Artist() => selected,
     _ => null,
   };

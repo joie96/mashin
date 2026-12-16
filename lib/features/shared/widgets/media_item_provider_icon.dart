@@ -6,6 +6,26 @@ import '../../core/core_models.dart';
 import '../item_provider_selection.dart';
 import 'media_provider_icon.dart';
 
+/// Keeps generated Last.fm recommendation artwork free of provider badges.
+class RecommendationProviderBadgeScope extends InheritedWidget {
+  const RecommendationProviderBadgeScope({super.key, required super.child});
+
+  static bool hidesBadge(BuildContext context, MediaItem item) =>
+      context
+              .dependOnInheritedWidgetOfExactType<
+                RecommendationProviderBadgeScope
+              >() !=
+          null &&
+      (item.provider.split('--').first == 'lastfm_recommendations_enhanced' ||
+          item.providerMappings.any(
+            (mapping) =>
+                mapping.providerDomain == 'lastfm_recommendations_enhanced',
+          ));
+
+  @override
+  bool updateShouldNotify(RecommendationProviderBadgeScope oldWidget) => false;
+}
+
 /// Cycles a loaded item's providers without changing the global preference.
 class MediaItemProviderIcon extends StatefulWidget {
   const MediaItemProviderIcon({
@@ -73,6 +93,9 @@ class _MediaItemProviderIconState extends State<MediaItemProviderIcon> {
 
   @override
   Widget build(BuildContext context) {
+    if (RecommendationProviderBadgeScope.hidesBadge(context, widget.item)) {
+      return const SizedBox.shrink();
+    }
     final initialization = _selection.initialize();
     final iconArea = widget.hitTargetSize;
     final primaryIconOffset =

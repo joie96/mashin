@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import '../shared/widgets/media_item_provider_icon.dart';
 import '../shared/widgets/page_load_status.dart';
 import 'package:flutter/rendering.dart';
 
@@ -195,7 +197,9 @@ class _HomeScreenMobileState extends State<HomeScreenMobile> {
     final editablePlaylists = userData?.playlists.where(
       (playlist) => playlist.isEditable,
     );
-    if (tracks.isNotEmpty && userData != null && editablePlaylists!.isNotEmpty) {
+    if (tracks.isNotEmpty &&
+        userData != null &&
+        editablePlaylists!.isNotEmpty) {
       actions
         ..add(const ContextMenuAction.separator())
         ..add(
@@ -246,7 +250,10 @@ class _HomeScreenMobileState extends State<HomeScreenMobile> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      RecommendationProviderBadgeScope(child: _buildScreen(context));
+
+  Widget _buildScreen(BuildContext context) {
     return CustomScrollView(
       scrollCacheExtent: const ScrollCacheExtent.pixels(260),
       slivers: <Widget>[
@@ -257,7 +264,10 @@ class _HomeScreenMobileState extends State<HomeScreenMobile> {
             child: PageHeadingMobile(
               title: 'Home',
               status: ListenableBuilder(
-                listenable: Listenable.merge([_controller, _controller.readStatusListenable]),
+                listenable: Listenable.merge([
+                  _controller,
+                  _controller.readStatusListenable,
+                ]),
                 builder: (context, child) => PageLoadStatus(
                   isLoading: _controller.isPageLoading,
                   hasLoadError: _controller.hasPageLoadError,

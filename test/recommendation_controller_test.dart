@@ -1,4 +1,5 @@
 import 'package:mashin/features/shared/widgets/media_item_provider_icon.dart';
+import 'package:mashin/features/shared/widgets/media_provider_icon.dart';
 import 'package:mashin/features/shared/widgets/media_section_header.dart';
 import 'dart:async';
 import 'dart:ui' as ui;
@@ -8,7 +9,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_symbols_icons/symbols.dart';
 import 'package:mashin/app/theme/app_theme.dart';
 import 'package:mashin/features/core/core_bridge.dart';
 import 'package:mashin/features/core/core_events.dart';
@@ -36,93 +36,140 @@ import 'package:mashin/features/shared/widgets/media_slide_section_mobile.dart';
 import 'package:mashin/features/shared/widgets/media_table_section_desktop.dart';
 import 'package:mashin/features/shared/widgets/media_table_section_mobile.dart';
 import 'package:mashin/features/shared/widgets/media_track_row_skeleton.dart';
-import 'package:mashin/features/shared/widgets/mood_playlist_cover.dart';
 import 'package:mashin/features/shared/widgets/media_image.dart';
 
 void main() {
-  for (final isMobile in [false, true]) {
-    testWidgets('Home recommendations offer playlist targets, mobile=$isMobile', (
-      tester,
-    ) async {
-      tester.view.physicalSize = isMobile
-          ? const Size(390, 640)
-          : const Size(1200, 850);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final bridge = _RecommendationBridge();
-      final events = MashinCoreBridgeEvents(coreBridge: bridge);
-      final userData = _HomePlaylistUserData(coreBridge: bridge);
-      addTearDown(bridge.eventsController.close);
-      addTearDown(events.dispose);
-      addTearDown(userData.dispose);
-      bridge.result.complete(
-        RecommendationSnapshot.fromJson({
-          'is_loading': false,
-          'has_load_error': false,
-          'folders': [
-            _folder('user_recommendations', 'track', ['recommended-track']),
-          ],
-        }),
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.light(),
-          home: Scaffold(
-            body: isMobile
-                ? HomeScreenMobile(
-                    coreBridge: bridge,
-                    coreEvents: events,
-                    userDataController: userData,
-                  )
-                : HomeScreenDesktop(
-                    coreBridge: bridge,
-                    coreEvents: events,
-                    userDataController: userData,
-                  ),
+  testWidgets('Only Last.fm Enhanced badges are hidden in recommendations', (
+    tester,
+  ) async {
+    Playlist playlist(String provider) => Playlist.fromJson({
+      'provider': provider,
+      'item_id': provider,
+      'name': provider,
+    });
+    final lastFm = playlist('lastfm_recommendations_enhanced--test');
+    final other = playlist('builtin');
+    const hiddenKey = ValueKey('recommendation-lastfm');
+    const otherKey = ValueKey('recommendation-other');
+    const detailKey = ValueKey('detail-lastfm');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: Column(
+            children: [
+              RecommendationProviderBadgeScope(
+                child: Row(
+                  children: [
+                    MediaItemProviderIcon(key: hiddenKey, item: lastFm),
+                    MediaItemProviderIcon(key: otherKey, item: other),
+                  ],
+                ),
+              ),
+              MediaItemProviderIcon(key: detailKey, item: lastFm),
+            ],
           ),
         ),
-      );
-      await tester.pumpAndSettle();
-      if (isMobile) {
-        final section = tester.widget<MediaSlideSectionMobile<Track>>(
-          find.byType(MediaSlideSectionMobile<Track>),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Finder badgeFor(Key key) => find.descendant(
+      of: find.byKey(key),
+      matching: find.byType(MediaProviderIcon),
+    );
+    expect(badgeFor(hiddenKey), findsNothing);
+    expect(badgeFor(otherKey), findsOneWidget);
+    expect(badgeFor(detailKey), findsOneWidget);
+  });
+
+  for (final isMobile in [false, true]) {
+    testWidgets(
+      'Home recommendations offer playlist targets, mobile=$isMobile',
+      (tester) async {
+        tester.view.physicalSize = isMobile
+            ? const Size(390, 640)
+            : const Size(1200, 850);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final bridge = _RecommendationBridge();
+        final events = MashinCoreBridgeEvents(coreBridge: bridge);
+        final userData = _HomePlaylistUserData(coreBridge: bridge);
+        addTearDown(bridge.eventsController.close);
+        addTearDown(events.dispose);
+        addTearDown(userData.dispose);
+        bridge.result.complete(
+          RecommendationSnapshot.fromJson({
+            'is_loading': false,
+            'has_load_error': false,
+            'folders': [
+              _folder('user_recommendations', 'track', ['recommended-track']),
+            ],
+          }),
         );
-        section.onSelectionMenuTap!([section.items.single]);
-      } else {
-        final sectionFinder = find.byType(MediaSlideSectionDesktop<Track>);
-        final section = tester.widget<MediaSlideSectionDesktop<Track>>(
-          sectionFinder,
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: isMobile
+                  ? HomeScreenMobile(
+                      coreBridge: bridge,
+                      coreEvents: events,
+                      userDataController: userData,
+                    )
+                  : HomeScreenDesktop(
+                      coreBridge: bridge,
+                      coreEvents: events,
+                      userDataController: userData,
+                    ),
+            ),
+          ),
         );
-        section.onRowMoreAnchorTap!(
-          section.items.single,
-          0,
-          tester.element(sectionFinder),
-        );
-      }
-      await tester.pumpAndSettle();
-      final action = find.text('Zu Wiedergabeliste hinzufügen');
-      expect(action.hitTestable(), findsOneWidget);
-      if (isMobile) {
-        await tester.tap(action);
         await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
-        expect(find.text('Read-only playlist'), findsNothing);
-        final lastPlaylist = find.text('Playlist 24');
-        final scrollable = find.descendant(
-          of: find.byType(Dialog),
-          matching: find.byType(Scrollable),
-        );
-        expect(lastPlaylist.hitTestable(), findsNothing);
-        await tester.scrollUntilVisible(lastPlaylist, 220, scrollable: scrollable);
-        await tester.tap(lastPlaylist);
+        if (isMobile) {
+          final section = tester.widget<MediaSlideSectionMobile<Track>>(
+            find.byType(MediaSlideSectionMobile<Track>),
+          );
+          section.onSelectionMenuTap!([section.items.single]);
+        } else {
+          final sectionFinder = find.byType(MediaSlideSectionDesktop<Track>);
+          final section = tester.widget<MediaSlideSectionDesktop<Track>>(
+            sectionFinder,
+          );
+          section.onRowMoreAnchorTap!(
+            section.items.single,
+            0,
+            tester.element(sectionFinder),
+          );
+        }
         await tester.pumpAndSettle();
-        expect(userData.targetPlaylist, 'playlist-24');
-        expect(userData.addedTracks.map((track) => track.itemId), [
-          'recommended-track',
-        ]);
-      }
-    });
+        final action = find.text('Zu Wiedergabeliste hinzufügen');
+        expect(action.hitTestable(), findsOneWidget);
+        if (isMobile) {
+          await tester.tap(action);
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          expect(find.text('Read-only playlist'), findsNothing);
+          final lastPlaylist = find.text('Playlist 24');
+          final scrollable = find.descendant(
+            of: find.byType(Dialog),
+            matching: find.byType(Scrollable),
+          );
+          expect(lastPlaylist.hitTestable(), findsNothing);
+          await tester.scrollUntilVisible(
+            lastPlaylist,
+            220,
+            scrollable: scrollable,
+          );
+          await tester.tap(lastPlaylist);
+          await tester.pumpAndSettle();
+          expect(userData.targetPlaylist, 'playlist-24');
+          expect(userData.addedTracks.map((track) => track.itemId), [
+            'recommended-track',
+          ]);
+        }
+      },
+    );
   }
 
   for (final isDark in [false, true]) {
@@ -531,192 +578,9 @@ void main() {
     expect(handled, [true, false]);
   });
 
-  const moodIcons = <String, IconData>{
-    'relax': Symbols.self_improvement,
-    'focus': Symbols.mindfulness,
-    'energy': Symbols.power,
-    'melancholy': Symbols.sentiment_sad,
-    'love': Symbols.favorite,
-    'party': Symbols.celebration,
-    'happy': Symbols.sentiment_excited,
-    'nostalgic': Symbols.local_cafe,
-    'angry': Symbols.sentiment_extremely_dissatisfied,
-    'epic': Symbols.mode_heat,
-  };
-  for (final isDark in [false, true]) {
-    testWidgets('mood cover glyphs render from bundled font, dark=$isDark', (
-      tester,
-    ) async {
-      final fontLoader =
-          FontLoader(
-            'packages/material_symbols_icons/MaterialSymbolsOutlined',
-          )..addFont(
-            rootBundle.load(
-              'packages/material_symbols_icons/lib/fonts/MaterialSymbolsOutlined.ttf',
-            ),
-          );
-      await fontLoader.load();
-      final boundaryKey = GlobalKey();
-      final moodKeys = moodIcons.keys.toList();
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: isDark ? AppTheme.dark() : AppTheme.light(),
-          home: Scaffold(
-            body: RepaintBoundary(
-              key: boundaryKey,
-              child: SizedBox(
-                width: 600,
-                height: 240,
-                child: Column(
-                  children: [
-                    for (final start in [0, 5])
-                      Row(
-                        children: [
-                          for (final moodKey in moodKeys.skip(start).take(5))
-                            SizedBox.square(
-                              dimension: 120,
-                              child: buildMoodPlaylistCover(
-                                Playlist.fromJson({
-                                  'provider':
-                                      'lastfm_recommendations_enhanced--test',
-                                  'item_id': 'global_mood_playlist_$moodKey',
-                                  'name': moodKey,
-                                }),
-                              ),
-                            ),
-                        ],
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final boundary =
-          boundaryKey.currentContext!.findRenderObject()!
-              as RenderRepaintBoundary;
-      final image = await tester.runAsync(() => boundary.toImage());
-      final pixels = await tester.runAsync(
-        () => image!.toByteData(format: ui.ImageByteFormat.rawRgba),
-      );
-      expect(pixels, isNotNull);
-      final foregroundColors = find
-          .byType(MoodPlaylistCover)
-          .evaluate()
-          .map(
-            (element) => tester
-                .widget<Icon>(
-                  find.descendant(
-                    of: find.byWidget(element.widget),
-                    matching: find.byType(Icon),
-                  ),
-                )
-                .color!,
-          );
-      var moodIndex = 0;
-      for (final foreground in foregroundColors) {
-        final originX = (moodIndex % 5) * 120;
-        final originY = (moodIndex ~/ 5) * 120;
-        final red = (foreground.r * 255).round();
-        final green = (foreground.g * 255).round();
-        final blue = (foreground.b * 255).round();
-        var glyphPixels = 0;
-        for (var vertical = originY; vertical < originY + 120; vertical++) {
-          for (
-            var horizontal = originX;
-            horizontal < originX + 120;
-            horizontal++
-          ) {
-            final offset = (vertical * image!.width + horizontal) * 4;
-            if ((pixels!.getUint8(offset) - red).abs() <= 2 &&
-                (pixels.getUint8(offset + 1) - green).abs() <= 2 &&
-                (pixels.getUint8(offset + 2) - blue).abs() <= 2)
-              glyphPixels++;
-          }
-        }
-        expect(
-          glyphPixels,
-          greaterThan(20),
-          reason: 'Blank glyph: ${moodKeys[moodIndex]}',
-        );
-        moodIndex++;
-      }
-      image!.dispose();
-      expect(moodIndex, 10);
-      expect(tester.takeException(), isNull);
-    });
-  }
-  for (final mood in moodIcons.entries) {
-    for (final isDark in [false, true]) {
-      testWidgets(
-        'mood cover maps ${mood.key} with theme contrast, dark=$isDark',
-        (tester) async {
-          final playlist = Playlist.fromJson({
-            'provider': 'lastfm_recommendations_enhanced--test',
-            'item_id': 'global_mood_playlist_${mood.key}',
-            'name': 'Translated mood name',
-          });
-          final cover = buildMoodPlaylistCover(playlist);
-          expect(cover, isNotNull);
-          expect(cover!.icon, mood.value);
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: isDark ? AppTheme.dark() : AppTheme.light(),
-              home: Scaffold(
-                body: Center(
-                  child: SizedBox.square(dimension: 146, child: cover),
-                ),
-              ),
-            ),
-          );
-          final icon = tester.widget<Icon>(find.byIcon(mood.value));
-          final background = tester.widget<ColoredBox>(
-            find.descendant(
-              of: find.byType(MoodPlaylistCover),
-              matching: find.byType(ColoredBox),
-            ),
-          );
-          final iconLuminance = icon.color!.computeLuminance();
-          final backgroundLuminance = background.color.computeLuminance();
-          final contrast =
-              (isDark ? iconLuminance + 0.05 : backgroundLuminance + 0.05) /
-              (isDark ? backgroundLuminance + 0.05 : iconLuminance + 0.05);
-          expect(contrast, greaterThanOrEqualTo(3));
-          expect(
-            tester.getSize(find.byType(MoodPlaylistCover)),
-            const Size(146, 146),
-          );
-          expect(tester.takeException(), isNull);
-        },
-      );
-    }
-  }
-  test(
-    'mood cover leaves unrelated and unknown playlist artwork unchanged',
-    () {
-      for (final itemId in [
-        'global_genre_playlist_relax',
-        'global_mood_playlist_unknown',
-      ]) {
-        expect(
-          buildMoodPlaylistCover(
-            Playlist.fromJson({
-              'provider': 'source',
-              'item_id': itemId,
-              'name': 'Relax',
-            }),
-          ),
-          isNull,
-        );
-      }
-    },
-  );
-
   for (final isMobile in [false, true]) {
     testWidgets(
-      'mood row replaces existing cover and retains actions, mobile=$isMobile',
+      'mood row displays the server cover and retains actions, mobile=$isMobile',
       (tester) async {
         final bridge = _RecommendationBridge();
         final events = MashinCoreBridgeEvents(coreBridge: bridge);
@@ -757,7 +621,6 @@ void main() {
                       coreBridge: bridge,
                       coreEvents: events,
                       showPlaylistDetails: false,
-                      playlistCoverBuilder: buildMoodPlaylistCover,
                       onItemTap: (item) => openedPlaylist = item,
                     )
                   : MediaRowSectionDesktop<Playlist>(
@@ -768,7 +631,6 @@ void main() {
                       coreBridge: bridge,
                       coreEvents: events,
                       showPlaylistDetails: false,
-                      playlistCoverBuilder: buildMoodPlaylistCover,
                       onPlaylistTap: (item) => openedPlaylist = item,
                       onRowMoreAnchorTap: (item, index, anchor) =>
                           menuPlaylist = item,
@@ -777,14 +639,18 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byType(MoodPlaylistCover), findsOneWidget);
-        expect(find.byType(MediaImage), findsNothing);
+        final cover = find.byType(MediaImage);
+        expect(cover, findsOneWidget);
+        expect(
+          tester.widget<MediaImage>(cover).source,
+          playlist.imageUriForSize(256),
+        );
         if (!isMobile) {
           final mouse = await tester.createGesture(
             kind: PointerDeviceKind.mouse,
           );
           await mouse.addPointer();
-          await mouse.moveTo(tester.getCenter(find.byType(MoodPlaylistCover)));
+          await mouse.moveTo(tester.getCenter(cover));
           await tester.pumpAndSettle();
           await tester.tap(find.byIcon(Icons.more_vert_outlined).first);
           expect(menuPlaylist, same(playlist));
@@ -3362,27 +3228,6 @@ void main() {
                   },
                 );
             expect(sectionTitles, sections.map((section) => section.$1));
-            final playlistRows = tester
-                .widget<CustomScrollView>(find.byType(CustomScrollView))
-                .slivers
-                .whereType<SliverPadding>()
-                .map((padding) => padding.child)
-                .whereType<SliverToBoxAdapter>()
-                .map((sliver) => sliver.child);
-            for (final row in playlistRows) {
-              switch (row) {
-                case MediaRowSectionDesktop<Playlist> section:
-                  expect(
-                    section.playlistCoverBuilder != null,
-                    section.title == 'Musik für deine Stimmung',
-                  );
-                case MediaRowSectionMobile<Playlist> section:
-                  expect(
-                    section.playlistCoverBuilder != null,
-                    section.title == 'Musik für deine Stimmung',
-                  );
-              }
-            }
           }
           for (final (title, controlType) in sections) {
             for (
@@ -3495,7 +3340,8 @@ void main() {
         bridge.emitFolders(view, folders);
         expectOrder(home, explore);
         final folderId = identities.first.$1;
-        final isRefreshing = home?.isFolderRefreshing ?? explore!.isFolderRefreshing;
+        final isRefreshing =
+            home?.isFolderRefreshing ?? explore!.isFolderRefreshing;
         for (final isActive in [true, false]) {
           bridge.eventsController.add({
             'type': 'catalog_read_changed',
@@ -4092,7 +3938,10 @@ class _HomePlaylistUserData extends UserData {
   List<Track> addedTracks = [];
 
   @override
-  Future<bool> addPlaylistTracks(String playlistId, Iterable<Track> tracks) async {
+  Future<bool> addPlaylistTracks(
+    String playlistId,
+    Iterable<Track> tracks,
+  ) async {
     targetPlaylist = playlistId;
     addedTracks = tracks.toList();
     return true;

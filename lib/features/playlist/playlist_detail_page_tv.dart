@@ -21,14 +21,12 @@ class PlaylistDetailPageTv extends StatefulWidget {
     required this.coreBridge,
     required this.buildTile,
     this.userDataController,
-    this.buildCover,
   });
 
   final Playlist playlist;
   final MashinCoreBridgeApi coreBridge;
   final TvMediaTile Function(BuildContext, MediaItem) buildTile;
   final UserData? userDataController;
-  final Widget? Function(Playlist)? buildCover;
 
   @override
   State<PlaylistDetailPageTv> createState() => _PlaylistDetailPageTvState();
@@ -89,7 +87,6 @@ class _PlaylistDetailPageTvState extends State<PlaylistDetailPageTv>
           pageHeader: CollectionDetailHeaderTv(
             item: playlist,
             category: 'Wiedergabeliste',
-            artwork: widget.buildCover?.call(playlist),
             metadata: [
               ?(_controller.ownerName ?? playlist.owner),
               if (!_controller.isLoadingTracks) ...[

@@ -51,7 +51,6 @@ class MediaRowSectionDesktop<T> extends StatefulWidget {
   final ValueChanged<Album>? onAlbumTap;
   final ValueChanged<Playlist>? onPlaylistTap;
   final bool showPlaylistDetails;
-  final Widget? Function(Playlist playlist)? playlistCoverBuilder;
 
   const MediaRowSectionDesktop({
     super.key,
@@ -78,7 +77,6 @@ class MediaRowSectionDesktop<T> extends StatefulWidget {
     this.onAlbumTap,
     this.onPlaylistTap,
     this.showPlaylistDetails = true,
-    this.playlistCoverBuilder,
   });
 
   bool get shouldShowLoadingPlaceholder => isLoading && items.isEmpty;
@@ -753,7 +751,6 @@ class _MediaRowSectionDesktopState<T> extends State<MediaRowSectionDesktop<T>> {
         onSelectPointerDown: onSelectPointerDown,
         onPlaylistTap: widget.onPlaylistTap,
         showDetails: widget.showPlaylistDetails,
-        coverContent: widget.playlistCoverBuilder?.call(item),
       );
     }
     if (item is Artist) {
@@ -1438,13 +1435,11 @@ Widget _buildDesktopMediaRowPlaylist({
   required ValueChanged<PointerDownEvent>? onSelectPointerDown,
   ValueChanged<Playlist>? onPlaylistTap,
   required bool showDetails,
-  Widget? coverContent,
 }) {
   return _buildDesktopMediaRowItemBase(
     itemWidth: itemWidth,
     coverSize: coverSize,
     icon: Icons.queue_music_outlined,
-    coverContent: coverContent,
     title: _prefer(item.name, 'Unknown Playlist'),
     titleLinkItem: item,
     onTitleTap: onPlaylistTap == null
@@ -1616,7 +1611,6 @@ Widget _buildDesktopMediaRowItemBase({
   bool isCircularCover = false,
   MashinCoreBridgeEvents? coreEvents,
   MediaItem? playbackItem,
-  Widget? coverContent,
 }) {
   return Builder(
     builder: (BuildContext context) {
@@ -1641,7 +1635,6 @@ Widget _buildDesktopMediaRowItemBase({
           coverBuilder: (bool isHovered) => _DesktopMediaCover(
             coverSize: insetCoverSize,
             icon: icon,
-            coverContent: coverContent,
             coverUrl: coverUrl,
             providerLabel: providerLabel,
             providerId: providerId,
@@ -1815,7 +1808,6 @@ class _DesktopMediaCover extends StatefulWidget {
   final double coverSize;
   final IconData icon;
   final String? coverUrl;
-  final Widget? coverContent;
   final String providerLabel;
   final String? providerId;
   final MediaItem? providerItem;
@@ -1834,7 +1826,6 @@ class _DesktopMediaCover extends StatefulWidget {
     required this.coverSize,
     required this.icon,
     required this.coverUrl,
-    this.coverContent,
     required this.providerLabel,
     required this.providerId,
     this.providerItem,
@@ -1887,19 +1878,13 @@ class _DesktopMediaCoverState extends State<_DesktopMediaCover> {
     const bool showSelectControl = true;
     final bool showSelectControlVisible = widget.isHovered || widget.isSelected;
     const bool showOverlayActions = true;
-    final coverContent =
-        widget.coverContent ??
-        (hasCover
-            ? MediaImage(
-                source: widget.coverUrl!,
-                fit: BoxFit.cover,
-                fallback: Icon(
-                  widget.icon,
-                  color: colors.textSecondary,
-                  size: 34,
-                ),
-              )
-            : Icon(widget.icon, color: colors.textSecondary, size: 34));
+    final coverContent = hasCover
+        ? MediaImage(
+            source: widget.coverUrl!,
+            fit: BoxFit.cover,
+            fallback: Icon(widget.icon, color: colors.textSecondary, size: 34),
+          )
+        : Icon(widget.icon, color: colors.textSecondary, size: 34);
 
     final Widget clippedContent = SizedBox(
       width: widget.coverSize,

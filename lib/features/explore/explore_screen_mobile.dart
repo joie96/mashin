@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import '../shared/widgets/media_item_provider_icon.dart';
 import '../shared/widgets/page_load_status.dart';
 
 import '../core/core_bridge.dart';
@@ -11,7 +13,6 @@ import '../shared/context_menu/context_menu_controller.dart';
 import '../shared/context_menu/context_menu_mobile.dart';
 import '../shared/widgets/media_list_section_mobile.dart';
 import '../shared/widgets/media_row_section_mobile.dart';
-import '../shared/widgets/mood_playlist_cover.dart';
 import 'explore_controller.dart';
 
 class ExploreScreenMobile extends StatefulWidget {
@@ -203,7 +204,10 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
 
   // Mobile page layout and typed media sections.
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) =>
+      RecommendationProviderBadgeScope(child: _buildScreen(context));
+
+  Widget _buildScreen(BuildContext context) => ListenableBuilder(
     listenable: _controller,
     builder: (context, child) => CustomScrollView(
       slivers: [
@@ -261,7 +265,6 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
             'Musik für deine Stimmung',
             _controller.itemsForFolder<Playlist>('global_mood_playlists'),
             'Keine Stimmungs-Playlists verfügbar.',
-            playlistCoverBuilder: buildMoodPlaylistCover,
           ),
           _genrePlaylists(),
           for (final folder in _controller.foldersWithPrefix(
@@ -330,9 +333,8 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
     String folderId,
     String title,
     List<T> items,
-    String emptyText, {
-    Widget? Function(Playlist playlist)? playlistCoverBuilder,
-  }) => MediaRowSectionMobile<T>(
+    String emptyText,
+  ) => MediaRowSectionMobile<T>(
     title: title,
     items: items,
     emptyText: emptyText,
@@ -342,7 +344,6 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
     onItemTap: _openItem,
     onSelectionMenuTap: (items) => unawaited(_showMediaMenu(items)),
     showPlaylistDetails: false,
-    playlistCoverBuilder: playlistCoverBuilder,
   );
 
   Widget _genrePlaylists() => MediaListSectionMobile<Playlist>(

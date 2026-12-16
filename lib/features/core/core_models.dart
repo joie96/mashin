@@ -1816,6 +1816,8 @@ class Playlist implements MediaItem {
   @override
   MediaType get mediaType => MediaType.playlist;
 
+  static final _themedCoverPath = RegExp(r'^theme-v1-[a-f0-9]{64}\.png$');
+
   MediaItemImage? get primaryImage {
     if (metadata == null || metadata!.images.isEmpty) {
       return null;
@@ -1823,12 +1825,50 @@ class Playlist implements MediaItem {
     return metadata!.images.first;
   }
 
-  String? get imageUri {
+  String? get imageUri => _imageSource();
+
+  String? _imageSource({int? size}) {
     final image = primaryImage;
-    if (image == null) {
-      return null;
+    if (image == null) return null;
+    final source = image.getProxyPath(
+      checksum: metadata?.cacheChecksum,
+      size: size,
+      ownerUri: uri,
+    );
+    if (source == null ||
+        !source.startsWith('mashin-image:') ||
+        image.remotelyAccessible ||
+        !_themedCoverPath.hasMatch(image.path)) {
+      return source;
     }
-    return image.getProxyPath(checksum: metadata?.cacheChecksum, ownerUri: uri);
+    final darkPath =
+        '${image.path.substring(0, image.path.length - 4)}-dark.png';
+    for (final (position, variant) in metadata!.images.indexed) {
+      if (variant.path != darkPath ||
+          variant.type != image.type ||
+          variant.provider != image.provider ||
+          variant.remotelyAccessible ||
+          variant.proxyId?.isNotEmpty != true ||
+          variant.proxyId == image.proxyId) {
+        continue;
+      }
+      final darkSource = variant.getProxyPath(
+        size: size,
+        ownerUri: uri,
+        position: position,
+      );
+      if (darkSource == null) return source;
+      final lightUri = Uri.parse(source);
+      return lightUri
+          .replace(
+            queryParameters: {
+              ...lightUri.queryParameters,
+              'theme-dark': darkSource,
+            },
+          )
+          .toString();
+    }
+    return source;
   }
 
   factory Playlist.fromJson(Map<String, dynamic> json) {
@@ -1929,16 +1969,10 @@ extension MediaItemImageSizing on MediaItem {
 
     if (this is Playlist) {
       final Playlist playlist = this as Playlist;
-      final MediaItemImage? image = playlist.primaryImage;
-      if (image == null) {
+      if (playlist.primaryImage == null) {
         return MediaItemImage.missingArtworkSource?.call(this, normalizedSize);
       }
-
-      return image.getProxyPath(
-        checksum: playlist.metadata?.cacheChecksum,
-        size: normalizedSize,
-        ownerUri: playlist.uri,
-      );
+      return playlist._imageSource(size: normalizedSize);
     }
 
     final MediaItemMetadata? meta = metadata;
@@ -3135,15 +3169,16 @@ class PlaybackDevices {
   final String? activeRemotePlayerId;
   final List<PlaybackDevice> players;
 
-  factory PlaybackDevices.fromJson(Map<String, dynamic> json) => PlaybackDevices(
-    localName: json['localName'] as String,
-    activeRemotePlayerId: json['activeRemotePlayerId'] as String?,
-    players: List<PlaybackDevice>.unmodifiable(
-      (json['players'] as List).cast<Map<String, dynamic>>().map(
-        PlaybackDevice.fromJson,
-      ),
-    ),
-  );
+  factory PlaybackDevices.fromJson(Map<String, dynamic> json) =>
+      PlaybackDevices(
+        localName: json['localName'] as String,
+        activeRemotePlayerId: json['activeRemotePlayerId'] as String?,
+        players: List<PlaybackDevice>.unmodifiable(
+          (json['players'] as List).cast<Map<String, dynamic>>().map(
+            PlaybackDevice.fromJson,
+          ),
+        ),
+      );
 }
 
 class SessionSettingsUpdate {
@@ -3169,7 +3204,7 @@ class SessionSettingsUpdate {
     themePreference: themePreference ?? this.themePreference,
     logLevel: logLevel ?? this.logLevel,
     selectedRemotePlayerIds:
-      selectedRemotePlayerIds ?? this.selectedRemotePlayerIds,
+        selectedRemotePlayerIds ?? this.selectedRemotePlayerIds,
     accentColor: accentColor ?? this.accentColor,
   );
 

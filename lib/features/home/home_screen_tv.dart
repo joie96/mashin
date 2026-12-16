@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import '../shared/widgets/media_item_provider_icon.dart';
 import '../shared/widgets/page_load_status.dart';
 
 import '../../app/session/app_session_controller.dart';
@@ -32,7 +34,10 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) =>
+      RecommendationProviderBadgeScope(child: _buildScreen(context));
+
+  Widget _buildScreen(BuildContext context) => ListenableBuilder(
     listenable: _controller,
     builder: (context, _) {
       final controller = _controller;
@@ -96,7 +101,7 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
         shelf(
           'Playlists, die du lieben wirst',
           controller.artistPlaylists,
-            ({required title, required items}) =>
+          ({required title, required items}) =>
               MediaRowSectionTv(title: title, items: items, maxDetailLines: 0),
         ),
         shelf(
@@ -107,7 +112,7 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
         shelf(
           'Deine meistgehörten Künstler:innen',
           controller.topArtists,
-            ({required title, required items}) =>
+          ({required title, required items}) =>
               MediaRowSectionTv(title: title, items: items, maxDetailLines: 0),
         ),
         shelf(

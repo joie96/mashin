@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../shared/widgets/media_item_provider_icon.dart';
+
 import '../core/core_bridge.dart';
 import '../core/core_models.dart';
 import '../core/core_events.dart';
@@ -10,7 +12,6 @@ import '../shared/context_menu/context_menu_controller.dart';
 import '../shared/context_menu/context_menu_desktop.dart';
 import '../shared/widgets/media_list_section_desktop.dart';
 import '../shared/widgets/media_row_section_desktop.dart';
-import '../shared/widgets/mood_playlist_cover.dart';
 import '../shared/widgets/page_load_status_desktop.dart';
 import 'explore_controller.dart';
 
@@ -205,7 +206,10 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
 
   // Desktop page layout and typed media sections.
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) =>
+      RecommendationProviderBadgeScope(child: _buildScreen(context));
+
+  Widget _buildScreen(BuildContext context) => ListenableBuilder(
     listenable: _controller,
     builder: (context, child) => CustomScrollView(
       slivers: [
@@ -214,9 +218,9 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
           PageHeadingDesktop(
             title: Text(
               'Entdecken',
-              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
+              style: Theme.of(
+                context,
+              ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
             ),
             status: ListenableBuilder(
               listenable: _controller.readStatusListenable,
@@ -280,7 +284,6 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
             'Musik für deine Stimmung',
             _controller.itemsForFolder<Playlist>('global_mood_playlists'),
             'Keine Stimmungs-Playlists verfügbar.',
-            playlistCoverBuilder: buildMoodPlaylistCover,
           ),
           _genrePlaylists(),
           for (final folder in _controller.foldersWithPrefix(
@@ -360,9 +363,8 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
     String folderId,
     String title,
     List<T> items,
-    String emptyText, {
-    Widget? Function(Playlist playlist)? playlistCoverBuilder,
-  }) => MediaRowSectionDesktop<T>(
+    String emptyText,
+  ) => MediaRowSectionDesktop<T>(
     title: title,
     items: items,
     emptyText: emptyText,
@@ -381,7 +383,6 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
     onAlbumTap: widget.onOpenAlbum,
     onPlaylistTap: widget.onOpenPlaylist,
     showPlaylistDetails: false,
-    playlistCoverBuilder: playlistCoverBuilder,
   );
 
   Widget _genrePlaylists() => MediaListSectionDesktop<Playlist>(

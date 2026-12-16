@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import '../shared/widgets/media_item_provider_icon.dart';
 import '../shared/widgets/page_load_status.dart';
 
 import '../../app/session/app_session_controller.dart';
@@ -7,7 +9,6 @@ import '../shared/widgets/media_list_section_tv.dart';
 import '../shared/widgets/media_row_section_tv.dart';
 import '../shared/widgets/media_section_tv.dart';
 import '../shared/widgets/media_slide_section_tv.dart';
-import '../shared/widgets/mood_playlist_cover.dart';
 import '../shared/widgets/session_media_tile_tv.dart';
 import 'explore_controller.dart';
 
@@ -32,7 +33,10 @@ class _ExploreScreenTvState extends State<ExploreScreenTv> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) =>
+      RecommendationProviderBadgeScope(child: _buildScreen(context));
+
+  Widget _buildScreen(BuildContext context) => ListenableBuilder(
     listenable: _controller,
     builder: (context, _) {
       final tile = sessionMediaTileBuilder(
@@ -40,19 +44,13 @@ class _ExploreScreenTvState extends State<ExploreScreenTv> {
         widget.session.coreBridge,
         userDataController: widget.session.userDataController,
       );
-      final moodTile = sessionMediaTileBuilder(
-        context,
-        widget.session.coreBridge,
-        userDataController: widget.session.userDataController,
-        playlistCoverBuilder: buildMoodPlaylistCover,
-      );
       ({Widget section, TvShelfTiles tiles}) shelf<T extends MediaItem>(
         String folderId,
         String title,
       ) {
         final items = TvShelfTiles(
           _controller.itemsForFolder<T>(folderId),
-          folderId == 'global_mood_playlists' ? moodTile : tile,
+          tile,
         );
         final section = switch (folderId) {
           'global_top_tracks' ||
@@ -121,7 +119,8 @@ class _ExploreScreenTvState extends State<ExploreScreenTv> {
               ),
         status: _controller.hasLoadError
             ? 'Entdecken konnte nicht geladen werden'
-            : !_controller.isLoading && _controller.foldersWithPrefix('').isEmpty
+            : !_controller.isLoading &&
+                  _controller.foldersWithPrefix('').isEmpty
             ? 'Keine Empfehlungen verfügbar'
             : null,
         sections: [
