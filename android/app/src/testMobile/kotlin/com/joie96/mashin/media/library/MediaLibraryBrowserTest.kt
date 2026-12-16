@@ -177,6 +177,7 @@ class MediaLibraryBrowserTest {
             Triple("home:topTracks", "user_top_tracks_monthly", "track"),
             Triple("home:topArtists", "user_top_artists_monthly", "artist"),
             Triple("discover:artistRadio", "global_artist_radio_playlists", "playlist"),
+            Triple("discover:seasonal", "global_seasonal_playlists", "playlist"),
             Triple("discover:globalTracks", "global_top_tracks", "track"),
             Triple("discover:globalArtists", "global_top_artists", "artist"),
             Triple("discover:moods", "global_mood_playlists", "playlist"),
@@ -349,7 +350,7 @@ class MediaLibraryBrowserTest {
                 "node:home" to listOf("home:recommendations", "home:favoriteGenres", "home:playlistSuggestions",
                     "home:topTracks", "home:topArtists", "home:artistRecommendations", "home:topAlbums",
                     "home:albumRecommendations", "home:rediscovery", "home:recent"),
-                "node:discover" to listOf("discover:artistRadio", "discover:globalTracks", "discover:globalArtists",
+                "node:discover" to listOf("discover:artistRadio", "discover:seasonal", "discover:globalTracks", "discover:globalArtists",
                     "discover:moods", "discover:genres", "discover:decades", "discover:globalAlbums"),
                 "node:favorites" to listOf("favorites:tracks", "favorites:albums", "favorites:playlists", "favorites:artists"),
             )) {
@@ -405,11 +406,12 @@ class MediaLibraryBrowserTest {
     @Test
     fun discoverListsRequestedSectionsWithMatchingIconsAndGridStyles() {
         val sections = children("node:discover")
-        assertEquals(listOf("Das hören andere", "Track-Charts weltweit", "Künstler:innen-Charts",
+        assertEquals(listOf("Das hören andere", "Was jetzt passt", "Track-Charts weltweit", "Künstler:innen-Charts",
             "Musik für deine Stimmung", "Genres entdecken", "Dekadenmixe",
             "Album-Empfehlungen"), sections.map { it.mediaMetadata.title.toString() })
         assertTrue(sections.all { it.mediaMetadata.isBrowsable == true && it.mediaMetadata.isPlayable == false })
-        val icons = listOf("groups", "music_note", "artist", "sentiment_satisfied", "genres", "calendar_month", "album")
+        val icons = listOf("groups", "calendar_month", "music_note", "artist", "sentiment_satisfied",
+            "genres", "history_2", "album")
         sections.take(icons.size).zip(icons).forEach { (section, icon) ->
             assertEquals("android.resource://com.joie96.mashin/drawable/$icon",
                 section.mediaMetadata.artworkUri.toString())
@@ -426,6 +428,7 @@ class MediaLibraryBrowserTest {
     fun discoverPlaylistGridsAndTrackChartsExposeOnlyTheirCorrespondingMedia() {
         for ((parent, folderId) in listOf(
             "discover:artistRadio" to "global_artist_radio_playlists",
+            "discover:seasonal" to "global_seasonal_playlists",
             "discover:genres" to "global_genre_playlists",
             "discover:decades" to "global_decade_playlists",
         )) {

@@ -596,6 +596,7 @@ internal class MediaLibraryBrowser(
         "home:rediscovery" -> recommendationItems(parentId, "user_rediscovery_tracks", "track")
         "home:recent" -> catalogItems(parentId, LibraryRead(LibraryReadKind.Recent))
         "discover:artistRadio" -> discoverRecommendationItems(parentId, "global_artist_radio_playlists", "playlist")
+        "discover:seasonal" -> discoverRecommendationItems(parentId, "global_seasonal_playlists", "playlist")
         "discover:globalTracks" -> discoverRecommendationItems(parentId, "global_top_tracks", "track")
         "discover:globalArtists" -> discoverRecommendationItems(parentId, "global_top_artists", "artist")
         "discover:moods" -> discoverRecommendationItems(parentId, "global_mood_playlists", "playlist")
@@ -631,11 +632,12 @@ internal class MediaLibraryBrowser(
 
     private fun discoverItems(): List<MediaItem> = listOf(
         libraryItem("discover:artistRadio", "Das hören andere", false, browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM, iconResource = R.drawable.groups),
+        libraryItem("discover:seasonal", "Was jetzt passt", false, browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM, iconResource = R.drawable.calendar_month),
         libraryItem("discover:globalTracks", "Track-Charts weltweit", false, iconResource = R.drawable.music_note),
         libraryItem("discover:globalArtists", "Künstler:innen-Charts", false, browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM, iconResource = R.drawable.artist),
         libraryItem("discover:moods", "Musik für deine Stimmung", false, browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM, iconResource = R.drawable.sentiment_satisfied),
         libraryItem("discover:genres", "Genres entdecken", false, browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM, iconResource = R.drawable.genres),
-        libraryItem("discover:decades", "Dekadenmixe", false, browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM, iconResource = R.drawable.calendar_month),
+        libraryItem("discover:decades", "Dekadenmixe", false, browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM, iconResource = R.drawable.history_2),
         libraryItem("discover:globalAlbums", "Album-Empfehlungen", false, browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM, iconResource = R.drawable.album),
     )
 
