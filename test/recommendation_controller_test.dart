@@ -3018,6 +3018,9 @@ void main() {
                       '$genre-artist',
                     ])
                 else ...[
+                  _folder('global_seasonal_playlists', 'playlist', [
+                    'Wintermix',
+                  ]),
                   _folder('global_genre_albums_rock', 'album', ['rock-album']),
                   _folder('global_genre_artists_rock', 'artist', [
                     'rock-artist',
@@ -3136,6 +3139,12 @@ void main() {
                     : MediaRowSectionDesktop<Artist>,
               ),
               (
+                'Saisonale Playlists',
+                isCompact
+                    ? MediaRowSectionMobile<Playlist>
+                    : MediaRowSectionDesktop<Playlist>,
+              ),
+              (
                 'Track-Charts Deutschland',
                 isCompact
                     ? MediaListSectionMobile<Track>
@@ -3228,6 +3237,21 @@ void main() {
                   },
                 );
             expect(sectionTitles, sections.map((section) => section.$1));
+            final seasonalPlaylists = tester
+                .widget<CustomScrollView>(find.byType(CustomScrollView))
+                .slivers
+                .whereType<SliverPadding>()
+                .map((padding) => padding.child)
+                .whereType<SliverToBoxAdapter>()
+                .map((sliver) => switch (sliver.child) {
+                  MediaRowSectionDesktop<Playlist>(:final title, :final items) ||
+                  MediaRowSectionMobile<Playlist>(:final title, :final items)
+                      when title == 'Saisonale Playlists' => items,
+                  _ => null,
+                })
+                .nonNulls
+                .single;
+            expect(seasonalPlaylists.single.itemId, 'Wintermix');
           }
           for (final (title, controlType) in sections) {
             for (

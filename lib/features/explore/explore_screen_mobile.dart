@@ -253,6 +253,12 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
             _controller.itemsForFolder<Artist>('global_top_artists'),
             'Keine Artist-Charts verfügbar.',
           ),
+          _mediaRow<Playlist>(
+            'global_seasonal_playlists',
+            'Saisonale Playlists',
+            _controller.itemsForFolder<Playlist>('global_seasonal_playlists'),
+            'Keine saisonalen Playlists verfügbar.',
+          ),
           _trackCharts('de_top_tracks', 'Track-Charts Deutschland'),
           _mediaRow<Artist>(
             'de_top_artists',

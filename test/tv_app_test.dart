@@ -300,6 +300,18 @@ class _TvCatalog extends Fake implements MashinCoreBridge {
                   ],
                 ),
                 RecommendationFolder(
+                  itemId: 'global_seasonal_playlists',
+                  provider: 'library',
+                  title: 'Saisonale Playlists',
+                  items: [
+                    Playlist.fromJson({
+                      'item_id': 'winter-mix',
+                      'provider': 'library',
+                      'name': 'Wintermix',
+                    }),
+                  ],
+                ),
+                RecommendationFolder(
                   itemId: 'global_mood_playlists',
                   provider: 'library',
                   title: 'Stimmungs-Playlists',
@@ -3306,6 +3318,7 @@ void main() {
       containsAllInOrder([
         'Künstler-Charts weltweit',
         'Das hören andere',
+        'Saisonale Playlists',
         'Track-Charts Deutschland',
         'Musik für deine Stimmung',
         'Alben in Deutschland beliebter Künstler:innen',
@@ -3313,6 +3326,15 @@ void main() {
     );
     await _revealTvSection(tester, find.text('Das hören andere'));
     expect(find.text('Radio-Mix'), findsOneWidget);
+    final seasonalPlaylists = find.widgetWithText(
+      MediaRowSectionTv,
+      'Saisonale Playlists',
+    );
+    await _revealTvSection(tester, seasonalPlaylists);
+    expect(
+      find.descendant(of: seasonalPlaylists, matching: find.text('Wintermix')),
+      findsOneWidget,
+    );
     final germanCharts = find.widgetWithText(
       MediaSlideSectionTv,
       'Track-Charts Deutschland',

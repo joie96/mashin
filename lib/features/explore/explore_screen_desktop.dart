@@ -266,6 +266,12 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
             _controller.itemsForFolder<Artist>('global_top_artists'),
             'Keine Artist-Charts verfügbar.',
           ),
+          _mediaRow<Playlist>(
+            'global_seasonal_playlists',
+            'Saisonale Playlists',
+            _controller.itemsForFolder<Playlist>('global_seasonal_playlists'),
+            'Keine saisonalen Playlists verfügbar.',
+          ),
           _trackCharts(
             'de_top_tracks',
             'Track-Charts Deutschland',

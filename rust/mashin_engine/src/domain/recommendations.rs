@@ -39,6 +39,7 @@ impl RecommendationView {
                     "de_popular_artist_albums",
                     "global_genre_playlists",
                     "global_artist_radio_playlists",
+                    "global_seasonal_playlists",
                     "global_mood_playlists",
                     "global_decade_playlists",
                 ],
@@ -140,7 +141,8 @@ mod tests {
                     "global_popular_artist_albums", "de_popular_artist_albums",
                     "global_genre_artists_rock", "global_genre_artists_pop", "global_genre_artists_jazz",
                     "global_genre_albums_rock", "global_genre_albums_pop", "global_genre_albums_jazz"],
-                vec!["global_top_tracks", "de_top_tracks", "global_top_artists", "de_top_artists", "global_decade_playlists"]),
+                vec!["global_top_tracks", "de_top_tracks", "global_top_artists", "de_top_artists",
+                    "global_seasonal_playlists", "global_decade_playlists"]),
         ] {
             for item_id in shuffled {
                 assert!(view.includes(item_id));
