@@ -255,7 +255,7 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
           ),
           _mediaRow<Playlist>(
             'global_seasonal_playlists',
-            'Saisonale Playlists',
+            'Was jetzt passt',
             _controller.itemsForFolder<Playlist>('global_seasonal_playlists'),
             'Keine saisonalen Playlists verfügbar.',
           ),

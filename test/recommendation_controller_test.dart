@@ -3139,7 +3139,7 @@ void main() {
                     : MediaRowSectionDesktop<Artist>,
               ),
               (
-                'Saisonale Playlists',
+                'Was jetzt passt',
                 isCompact
                     ? MediaRowSectionMobile<Playlist>
                     : MediaRowSectionDesktop<Playlist>,
@@ -3246,7 +3246,7 @@ void main() {
                 .map((sliver) => switch (sliver.child) {
                   MediaRowSectionDesktop<Playlist>(:final title, :final items) ||
                   MediaRowSectionMobile<Playlist>(:final title, :final items)
-                      when title == 'Saisonale Playlists' => items,
+                      when title == 'Was jetzt passt' => items,
                   _ => null,
                 })
                 .nonNulls

@@ -68,6 +68,7 @@ impl RecommendationView {
             Self::Explore => {
                 matches!(item_id,
                     "global_artist_radio_playlists"
+                    | "global_seasonal_playlists"
                     | "global_mood_playlists"
                     | "global_genre_playlists"
                     | "global_popular_artist_albums"
@@ -137,12 +138,13 @@ mod tests {
                     "user_genre_artists_rock", "user_genre_artists_pop", "user_genre_artists_jazz"],
                 vec!["user_top_tracks_monthly", "user_top_artists_monthly", "user_top_albums_monthly"]),
             (RecommendationView::Explore,
-                vec!["global_artist_radio_playlists", "global_mood_playlists", "global_genre_playlists",
+                vec!["global_artist_radio_playlists", "global_seasonal_playlists",
+                    "global_mood_playlists", "global_genre_playlists",
                     "global_popular_artist_albums", "de_popular_artist_albums",
                     "global_genre_artists_rock", "global_genre_artists_pop", "global_genre_artists_jazz",
                     "global_genre_albums_rock", "global_genre_albums_pop", "global_genre_albums_jazz"],
                 vec!["global_top_tracks", "de_top_tracks", "global_top_artists", "de_top_artists",
-                    "global_seasonal_playlists", "global_decade_playlists"]),
+                    "global_decade_playlists"]),
         ] {
             for item_id in shuffled {
                 assert!(view.includes(item_id));

@@ -73,7 +73,7 @@ class _ExploreScreenTvState extends State<ExploreScreenTv> {
         shelf<Track>('global_top_tracks', 'Track-Charts weltweit'),
         shelf<Artist>('global_top_artists', 'Künstler-Charts weltweit'),
         shelf<Playlist>('global_artist_radio_playlists', 'Das hören andere'),
-        shelf<Playlist>('global_seasonal_playlists', 'Saisonale Playlists'),
+        shelf<Playlist>('global_seasonal_playlists', 'Was jetzt passt'),
         shelf<Track>('de_top_tracks', 'Track-Charts Deutschland'),
         shelf<Artist>('de_top_artists', 'Künstler-Charts Deutschland'),
         shelf<Playlist>('global_mood_playlists', 'Musik für deine Stimmung'),

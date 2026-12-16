@@ -3318,7 +3318,7 @@ void main() {
       containsAllInOrder([
         'Künstler-Charts weltweit',
         'Das hören andere',
-        'Saisonale Playlists',
+        'Was jetzt passt',
         'Track-Charts Deutschland',
         'Musik für deine Stimmung',
         'Alben in Deutschland beliebter Künstler:innen',
@@ -3328,7 +3328,7 @@ void main() {
     expect(find.text('Radio-Mix'), findsOneWidget);
     final seasonalPlaylists = find.widgetWithText(
       MediaRowSectionTv,
-      'Saisonale Playlists',
+      'Was jetzt passt',
     );
     await _revealTvSection(tester, seasonalPlaylists);
     expect(
