@@ -83,6 +83,11 @@ try {
             'x86' { 'x86' }
             default { throw "Unsupported Windows host architecture: $hostProcessorArchitecture" }
         }
+        $hostTarget = switch ($hostArchitecture) {
+            'x64' { 'x86_64-pc-windows-msvc' }
+            'arm64' { 'aarch64-pc-windows-msvc' }
+            'x86' { 'i686-pc-windows-msvc' }
+        }
         $developerCommand = Join-Path $visualStudio 'Common7/Tools/VsDevCmd.bat'
         $environment = & cmd /d /c "call `"$developerCommand`" -host_arch=$hostArchitecture -arch=$architecture -no_logo >nul & set"
         if ($LASTEXITCODE -ne 0) { throw 'Cannot initialize the Visual Studio toolchain.' }
@@ -125,9 +130,13 @@ try {
         $configureArguments += @(
             '--target-os=win32', "--arch=$architecture", '--enable-cross-compile',
             '--toolchain=msvc', "--cc=clang-cl --target=$Target",
-            "--host-cc=clang --target=$Target",
+            "--host-cc=clang --target=$hostTarget",
             '--ld=lld-link', '--ar=llvm-lib', '--nm=llvm-nm'
         )
+        # Let Clang discover host libraries instead of using the target's LIB paths.
+        if ($hostTarget -ne $Target) {
+            $configureArguments += "--host-ld=env -u LIB clang --target=$hostTarget"
+        }
     } else {
         $toolchain = ConvertTo-ShellPath (Join-Path $ndkRoot 'toolchains/llvm/prebuilt/windows-x86_64/bin')
         $configureArguments += @(
