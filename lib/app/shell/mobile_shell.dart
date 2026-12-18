@@ -6,7 +6,7 @@ import '../../features/shared/context_menu/context_menu_mobile.dart';
 import '../../features/core/core_events.dart';
 import '../../features/shared/widgets/overlay_lifecycle.dart';
 import '../../features/core/core_models.dart';
-import '../../features/queue/queue_overlay.dart';
+import '../../features/shared/widgets/sliding_overlay.dart';
 import '../../features/queue/queue_overlay_mobile.dart';
 import '../../features/shared/widgets/media_image.dart';
 import 'package:go_router/go_router.dart';
@@ -14,7 +14,8 @@ import 'package:go_router/go_router.dart';
 import '../navigation/app_router.dart';
 import '../theme/app_theme.dart';
 
-import '../../features/playerbar/playerbar_overlay.dart';
+import '../../features/playerbar/mobile_track_swipe.dart';
+import '../../features/playerbar/playerbar_overlay_mobile.dart';
 import '../../features/playerbar/playback_seek_slider.dart';
 import 'session_shell.dart';
 
@@ -42,23 +43,41 @@ class _MobileShellState extends SessionShellState<MobileShell> {
   static const double _mobileSelectionOverlayBottomInset = 84;
   bool _isMobilePlayerOverlayOpen = false;
   bool _isPlaybackOptionsOpen = false;
-  double _mobilePlayerOverlayOpenProgress = 0;
-  double _mobileQueueOverlayOpenProgress = 0;
+  final _mobilePlayerOverlayOpenProgress = ValueNotifier<double>(0);
+  final _mobileQueueOverlayOpenProgress = ValueNotifier<double>(0);
+
+  // The shell observes overlay visibility. The panels consume drag positions.
+  @override
+  void dispose() {
+    _mobilePlayerOverlayOpenProgress.dispose();
+    _mobileQueueOverlayOpenProgress.dispose();
+    super.dispose();
+  }
 
   @override
-    void onPlaybackOptionsVisibilityChanged(bool isOpen) =>
+  void onPlaybackOptionsVisibilityChanged(bool isOpen) =>
       setState(() => _isPlaybackOptionsOpen = isOpen);
 
-  /// Shell layout
+  // Keep both Back handlers in sync with selection without rebuilding the
+  // navigator, player bar or panels when the selected count changes.
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
+    return ListenableBuilder(
+      listenable: selectionSessionController,
+      child: Scaffold(
+        backgroundColor: context.mashinColors.bgPrimary,
+        body: SafeArea(
+          top: true,
+          bottom: false,
+          child: _buildMobileLayout(context),
+        ),
+      ),
+      builder: (context, child) {
         final bool hasMobileOverlayBackAction =
             isQueueOverlayOpen ||
-            _mobileQueueOverlayOpenProgress > 0 ||
+            _mobileQueueOverlayOpenProgress.value > 0 ||
             _isMobilePlayerOverlayOpen ||
-            _mobilePlayerOverlayOpenProgress > 0 ||
+            _mobilePlayerOverlayOpenProgress.value > 0 ||
             _isPlaybackOptionsOpen ||
             selectionSessionController.isVisible;
         return _MobileBackState(
@@ -71,17 +90,49 @@ class _MobileShellState extends SessionShellState<MobileShell> {
                 _handleMobileBack();
               }
             },
-            child: Scaffold(
-              backgroundColor: context.mashinColors.bgPrimary,
-              body: SafeArea(
-                top: true,
-                bottom: false,
-                child: _buildMobileLayout(context),
-              ),
-            ),
+            child: child!,
           ),
         );
       },
+    );
+  }
+
+  // A requested selection has no confirmed neighbours until its queue arrives.
+  Widget _buildPlayerBar() {
+    final session = coreEvents.mediaSessionState;
+    return _MobilePlayerBar(
+      coreEvents: coreEvents,
+      trackSwipe: MobileTrackSwipe(
+        key: const ValueKey('mobile-player-track-swipe'),
+        queue: session.playerState.requestedMedia == null
+            ? session.queue
+            : const Queue(),
+        currentTrack: _MobileTrackInfo(
+          trackTitle: currentTrackTitle,
+          trackSubtitle: currentTrackSubtitle,
+          trackCoverUrl: currentTrackCoverUrl,
+        ),
+        previewBuilder: _buildTrackPreview,
+        onPrevious: coreBridge.transportPrevious,
+        onNext: coreBridge.transportNext,
+      ),
+      playbackState: session.playerState.playbackState,
+      maxSeconds: currentTrackMaxSeconds,
+      onTogglePlayPause: togglePlayPause,
+      onOpenPlayerOverlay: _openMobilePlayerOverlay,
+      onPlayerOverlayDragUpdate: _updateMobilePlayerOverlayDrag,
+      onPlayerOverlayDragEnd: _endMobilePlayerOverlayDrag,
+    );
+  }
+
+  // Resolve preview artwork at the same size as the current cover.
+  Widget _buildTrackPreview(QueueItem entry) {
+    final coverUrl = entry.imageUriForSize(80)?.trim() ?? '';
+    return _MobileTrackInfo(
+      trackTitle: trackTitleFor(entry.mediaItem, queueName: entry.name),
+      trackSubtitle: trackSubtitleFor(entry.mediaItem),
+      trackCoverUrl: coverUrl.isEmpty ? null : coverUrl,
+      isPreview: true,
     );
   }
 
@@ -97,88 +148,72 @@ class _MobileShellState extends SessionShellState<MobileShell> {
             ),
             MediaSessionScope(
               mediaSessionChanges: coreEvents,
-              child: QueueUiScope(
-                mediaSessionChanges: coreEvents,
-                builder: (BuildContext context) => _MobileCurrentTrackInfo(
-                  trackTitle: currentTrackTitle,
-                  trackSubtitle: currentTrackSubtitle,
-                  trackCoverUrl: currentTrackCoverUrl,
-                ),
-              ),
-              builder: (BuildContext context, Widget? currentTrackInfo) =>
-                  _MobilePlayerBar(
-                    coreEvents: coreEvents,
-                    currentTrackInfo:
-                        currentTrackInfo ?? const SizedBox.shrink(),
-                    playbackState:
-                        coreEvents.mediaSessionState.playerState.playbackState,
-                    maxSeconds: currentTrackMaxSeconds,
-                    trackTransitionKey: currentQueueItem?.queueItemId ?? '',
-                    onTogglePlayPause: togglePlayPause,
-                    onPrevious: playPrevious,
-                    onNext: playNext,
-                    onOpenPlayerOverlay: _openMobilePlayerOverlay,
-                    onPlayerOverlayDragUpdate: _updateMobilePlayerOverlayDrag,
-                    onPlayerOverlayDragEnd: _endMobilePlayerOverlayDrag,
-                  ),
+              builder: (context, _) => _buildPlayerBar(),
             ),
-            _MobileBottomNav(
-              location: GoRouterState.of(context).uri,
-              onSelected: select,
+            RepaintBoundary(
+              child: _MobileBottomNav(
+                location: GoRouterState.of(context).uri,
+                onSelected: select,
+              ),
             ),
           ],
         ),
         OverlayLifecycle(
           isActive:
               _isMobilePlayerOverlayOpen ||
-              _mobilePlayerOverlayOpenProgress > 0,
+              _mobilePlayerOverlayOpenProgress.value > 0,
           builder: (context, hasEntered, onAnimationEnd) => MediaSessionScope(
             mediaSessionChanges: coreEvents,
-            builder: (BuildContext context, Widget? child) => PlayerBarOverlay(
-              coreEvents: coreEvents,
-                onOpenPlaybackDevices: widget.session.selectedRemotePlayerIds.isEmpty
-                  ? null
-                  : showPlaybackDevices,
-              isOpen: hasEntered && _isMobilePlayerOverlayOpen,
-              openProgress: hasEntered ? _mobilePlayerOverlayOpenProgress : 0,
-              trackTitle: currentTrackTitle,
-              trackSubtitle: currentTrackSubtitle,
-              trackCoverUrl: currentQueueCoverUrl,
-              currentTrack: currentTrack,
-              playbackStateType:
-                  coreEvents.mediaSessionState.playerState.playbackState,
-              playbackQueue: coreEvents.mediaSessionState.queue,
-              maxSeconds: currentTrackMaxSeconds,
-              dontStopTheMusicEnabled:
-                  coreEvents.mediaSessionState.queue.autoplayEnabled,
-              userDataController: userDataController,
-              onClose: _closeMobilePlayerOverlay,
-              onAnimationEnd: onAnimationEnd,
-              onOpenQueue: _openQueueFromMobilePlayerOverlay,
-              onQueueDragUpdate: _updateMobileQueueOverlayDrag,
-              onQueueDragEnd: _endMobileQueueOverlayDrag,
-              onTogglePlayPause: togglePlayPause,
-              onPrevious: playPrevious,
-              onNext: playNext,
-              onToggleShuffle: toggleShuffle,
-              onToggleRepeatMode: toggleRepeatMode,
-              onToggleDontStopTheMusic: toggleDontStopTheMusic,
-              onToggleMute: toggleMute,
-              onSeek: seek,
-              onOpenAudioOptions: showAudioOptions,
-              onOpenArtist: _openArtistFromMobilePlayerOverlay,
-              onOpenAlbum: _openAlbumFromMobilePlayerOverlay,
-            ),
+            builder: (BuildContext context, Widget? child) =>
+                PlayerBarOverlayMobile(
+                  coreEvents: coreEvents,
+                  onOpenPlaybackDevices:
+                      widget.session.selectedRemotePlayerIds.isEmpty
+                      ? null
+                      : showPlaybackDevices,
+                  isOpen: hasEntered && _isMobilePlayerOverlayOpen,
+                  openProgress: hasEntered
+                      ? _mobilePlayerOverlayOpenProgress
+                      : null,
+                  trackTitle: currentTrackTitle,
+                  trackSubtitle: currentTrackSubtitle,
+                  trackCoverUrl: currentQueueCoverUrl,
+                  currentTrack: currentTrack,
+                  playbackStateType:
+                      coreEvents.mediaSessionState.playerState.playbackState,
+                  playbackQueue: coreEvents.mediaSessionState.queue,
+                  maxSeconds: currentTrackMaxSeconds,
+                  dontStopTheMusicEnabled:
+                      coreEvents.mediaSessionState.queue.autoplayEnabled,
+                  userDataController: userDataController,
+                  onClose: _closeMobilePlayerOverlay,
+                  onAnimationEnd: onAnimationEnd,
+                  onOpenQueue: _openQueueFromMobilePlayerOverlay,
+                  onQueueDragUpdate: _updateMobileQueueOverlayDrag,
+                  onQueueDragEnd: _endMobileQueueOverlayDrag,
+                  onTogglePlayPause: togglePlayPause,
+                  onPrevious: playPrevious,
+                  onNext: playNext,
+                  onToggleShuffle: toggleShuffle,
+                  onToggleRepeatMode: toggleRepeatMode,
+                  onToggleDontStopTheMusic: toggleDontStopTheMusic,
+                  onToggleMute: toggleMute,
+                  onSeek: seek,
+                  onOpenAudioOptions: showAudioOptions,
+                  onOpenArtist: _openArtistFromMobilePlayerOverlay,
+                  onOpenAlbum: _openAlbumFromMobilePlayerOverlay,
+                ),
           ),
         ),
         OverlayLifecycle(
-          isActive: isQueueOverlayOpen || _mobileQueueOverlayOpenProgress > 0,
+          isActive:
+              isQueueOverlayOpen || _mobileQueueOverlayOpenProgress.value > 0,
           builder: (context, hasEntered, onAnimationEnd) => QueueUiScope(
             mediaSessionChanges: coreEvents.queueChanges,
-            builder: (BuildContext context) => QueueOverlay(
+            builder: (BuildContext context) => SlidingOverlay(
               isOpen: hasEntered && isQueueOverlayOpen,
-              allowsDragDismiss: true,
-              openProgress: hasEntered ? _mobileQueueOverlayOpenProgress : 0,
+              dismissThreshold: 120,
+              openProgress: hasEntered ? _mobileQueueOverlayOpenProgress : null,
               onClose: _closeQueueOverlay,
               onAnimationEnd: onAnimationEnd,
               buildContent: (onDismissDragUpdate, onDismissDragEnd) => SafeArea(
@@ -226,14 +261,29 @@ class _MobileShellState extends SessionShellState<MobileShell> {
     );
   }
 
+  // Only mounting or releasing a panel changes the shell and its Back handler.
+  void _updateOpenProgress(
+    ValueNotifier<double> progress,
+    double upwardDelta,
+    double viewportHeight,
+  ) {
+    final wasActive = progress.value > 0;
+    progress.value = (progress.value + upwardDelta / viewportHeight).clamp(
+      0.0,
+      1.0,
+    );
+    if (wasActive != (progress.value > 0)) setState(() {});
+  }
+
+  // Player opening, closing and navigation.
   void _openMobilePlayerOverlay() {
     if (_isMobilePlayerOverlayOpen) {
       return;
     }
     setState(() {
       isQueueOverlayOpen = false;
-      _mobilePlayerOverlayOpenProgress = 0;
-      _mobileQueueOverlayOpenProgress = 0;
+      _mobilePlayerOverlayOpenProgress.value = 0;
+      _mobileQueueOverlayOpenProgress.value = 0;
       _isMobilePlayerOverlayOpen = true;
     });
   }
@@ -246,25 +296,25 @@ class _MobileShellState extends SessionShellState<MobileShell> {
       return;
     }
 
-    setState(() {
-      isQueueOverlayOpen = false;
-      _mobileQueueOverlayOpenProgress = 0;
-      _mobilePlayerOverlayOpenProgress =
-          (_mobilePlayerOverlayOpenProgress + (upwardDelta / viewportHeight))
-              .clamp(0, 1)
-              .toDouble();
-    });
+    _updateOpenProgress(
+      _mobilePlayerOverlayOpenProgress,
+      upwardDelta,
+      viewportHeight,
+    );
   }
 
   void _endMobilePlayerOverlayDrag(double primaryVelocity) {
-    if (_isMobilePlayerOverlayOpen && _mobilePlayerOverlayOpenProgress == 0) {
+    if (_isMobilePlayerOverlayOpen ||
+        (_mobilePlayerOverlayOpenProgress.value == 0 &&
+            primaryVelocity >= -450)) {
       return;
     }
 
     final bool shouldOpen =
-        _mobilePlayerOverlayOpenProgress >= 0.22 || primaryVelocity < -450;
+        _mobilePlayerOverlayOpenProgress.value >= 0.22 ||
+        primaryVelocity < -450;
     setState(() {
-      _mobilePlayerOverlayOpenProgress = 0;
+      _mobilePlayerOverlayOpenProgress.value = 0;
       if (shouldOpen) {
         isQueueOverlayOpen = false;
         _isMobilePlayerOverlayOpen = true;
@@ -274,20 +324,20 @@ class _MobileShellState extends SessionShellState<MobileShell> {
 
   void _closeMobilePlayerOverlay() {
     if (!_isMobilePlayerOverlayOpen &&
-        _mobilePlayerOverlayOpenProgress == 0 &&
-        _mobileQueueOverlayOpenProgress == 0) {
+        _mobilePlayerOverlayOpenProgress.value == 0 &&
+        _mobileQueueOverlayOpenProgress.value == 0) {
       return;
     }
     setState(() {
       _isMobilePlayerOverlayOpen = false;
-      _mobilePlayerOverlayOpenProgress = 0;
-      _mobileQueueOverlayOpenProgress = 0;
+      _mobilePlayerOverlayOpenProgress.value = 0;
+      _mobileQueueOverlayOpenProgress.value = 0;
     });
   }
 
   Future<void> _openArtistFromMobilePlayerOverlay(Artist artist) async {
     _closeMobilePlayerOverlay();
-    await Future<void>.delayed(QueueOverlay.animationDuration);
+    await Future<void>.delayed(SlidingOverlay.animationDuration);
     if (!mounted) {
       return;
     }
@@ -296,18 +346,19 @@ class _MobileShellState extends SessionShellState<MobileShell> {
 
   Future<void> _openAlbumFromMobilePlayerOverlay(Album album) async {
     _closeMobilePlayerOverlay();
-    await Future<void>.delayed(QueueOverlay.animationDuration);
+    await Future<void>.delayed(SlidingOverlay.animationDuration);
     if (!mounted) {
       return;
     }
     openAlbum(album);
   }
 
+  // Queue opening, closing and navigation.
   void _openQueueFromMobilePlayerOverlay() {
     setState(() {
       _isMobilePlayerOverlayOpen = true;
-      _mobilePlayerOverlayOpenProgress = 0;
-      _mobileQueueOverlayOpenProgress = 0;
+      _mobilePlayerOverlayOpenProgress.value = 0;
+      _mobileQueueOverlayOpenProgress.value = 0;
       isQueueOverlayOpen = true;
     });
   }
@@ -322,23 +373,25 @@ class _MobileShellState extends SessionShellState<MobileShell> {
       return;
     }
 
-    setState(() {
-      _mobileQueueOverlayOpenProgress =
-          (_mobileQueueOverlayOpenProgress + (upwardDelta / viewportHeight))
-              .clamp(0, 1)
-              .toDouble();
-    });
+    _updateOpenProgress(
+      _mobileQueueOverlayOpenProgress,
+      upwardDelta,
+      viewportHeight,
+    );
   }
 
   void _endMobileQueueOverlayDrag(double primaryVelocity) {
-    if (isQueueOverlayOpen && _mobileQueueOverlayOpenProgress == 0) {
+    if (isQueueOverlayOpen ||
+        !_isMobilePlayerOverlayOpen ||
+        (_mobileQueueOverlayOpenProgress.value == 0 &&
+            primaryVelocity >= -450)) {
       return;
     }
 
     final bool shouldOpen =
-        _mobileQueueOverlayOpenProgress >= 0.22 || primaryVelocity < -450;
+        _mobileQueueOverlayOpenProgress.value >= 0.22 || primaryVelocity < -450;
     setState(() {
-      _mobileQueueOverlayOpenProgress = 0;
+      _mobileQueueOverlayOpenProgress.value = 0;
       if (shouldOpen) {
         _isMobilePlayerOverlayOpen = true;
         isQueueOverlayOpen = true;
@@ -347,19 +400,19 @@ class _MobileShellState extends SessionShellState<MobileShell> {
   }
 
   void _closeQueueOverlay() {
-    if (!isQueueOverlayOpen && _mobileQueueOverlayOpenProgress == 0) {
+    if (!isQueueOverlayOpen && _mobileQueueOverlayOpenProgress.value == 0) {
       return;
     }
     setState(() {
       isQueueOverlayOpen = false;
-      _mobileQueueOverlayOpenProgress = 0;
+      _mobileQueueOverlayOpenProgress.value = 0;
     });
   }
 
   Future<void> _openArtistFromQueue(Artist artist) async {
     _closeQueueOverlay();
     _closeMobilePlayerOverlay();
-    await Future<void>.delayed(QueueOverlay.animationDuration);
+    await Future<void>.delayed(SlidingOverlay.animationDuration);
     if (!mounted) {
       return;
     }
@@ -369,7 +422,7 @@ class _MobileShellState extends SessionShellState<MobileShell> {
   Future<void> _openAlbumFromQueue(Album album) async {
     _closeQueueOverlay();
     _closeMobilePlayerOverlay();
-    await Future<void>.delayed(QueueOverlay.animationDuration);
+    await Future<void>.delayed(SlidingOverlay.animationDuration);
     if (!mounted) {
       return;
     }
@@ -387,12 +440,13 @@ class _MobileShellState extends SessionShellState<MobileShell> {
       return;
     }
 
-    if (isQueueOverlayOpen || _mobileQueueOverlayOpenProgress > 0) {
+    if (isQueueOverlayOpen || _mobileQueueOverlayOpenProgress.value > 0) {
       _closeQueueOverlay();
       return;
     }
 
-    if (_isMobilePlayerOverlayOpen || _mobilePlayerOverlayOpenProgress > 0) {
+    if (_isMobilePlayerOverlayOpen ||
+        _mobilePlayerOverlayOpenProgress.value > 0) {
       _closeMobilePlayerOverlay();
       return;
     }
@@ -437,99 +491,49 @@ class _MobileBackState extends InheritedWidget {
       hasOverlayBackAction != oldWidget.hasOverlayBackAction;
 }
 
-class _MobilePlayerBar extends StatefulWidget {
-  final MashinCoreBridgeEvents coreEvents;
-  final Widget currentTrackInfo;
-  final PlayState playbackState;
-  final double maxSeconds;
-  final String trackTransitionKey;
-  final Future<void> Function() onTogglePlayPause;
-  final Future<void> Function() onPrevious;
-  final Future<void> Function() onNext;
-  final VoidCallback onOpenPlayerOverlay;
-  final void Function(double upwardDelta, double viewportHeight)
-  onPlayerOverlayDragUpdate;
-  final ValueChanged<double> onPlayerOverlayDragEnd;
-
+class _MobilePlayerBar extends StatelessWidget {
   const _MobilePlayerBar({
     required this.coreEvents,
-    required this.currentTrackInfo,
+    required this.trackSwipe,
     required this.playbackState,
-    this.maxSeconds = 0,
-    required this.trackTransitionKey,
+    required this.maxSeconds,
     required this.onTogglePlayPause,
-    required this.onPrevious,
-    required this.onNext,
     required this.onOpenPlayerOverlay,
     required this.onPlayerOverlayDragUpdate,
     required this.onPlayerOverlayDragEnd,
   });
 
-  @override
-  State<_MobilePlayerBar> createState() => _MobilePlayerBarState();
-}
-
-class _MobilePlayerBarState extends State<_MobilePlayerBar> {
-  bool _isChangingTrack = false;
-  bool _isNextTrack = true;
-  bool _hasPendingSwipeTransition = false;
-  bool _usesSlideTransition = false;
-
-  @override
-  void didUpdateWidget(covariant _MobilePlayerBar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.trackTransitionKey == widget.trackTransitionKey) {
-      return;
-    }
-
-    // Only a locally initiated swipe should move the incoming track sideways.
-    _usesSlideTransition = _hasPendingSwipeTransition;
-    _hasPendingSwipeTransition = false;
-  }
-
-  // Serializes swipe commands until the transport command completes.
-  Future<void> _changeTrack({
-    required bool isNextTrack,
-    required Future<void> Function() change,
-  }) async {
-    if (_isChangingTrack) {
-      return;
-    }
-
-    setState(() {
-      _isChangingTrack = true;
-      _isNextTrack = isNextTrack;
-      _hasPendingSwipeTransition = true;
-    });
-    try {
-      await change();
-    } finally {
-      if (mounted) {
-        setState(() => _isChangingTrack = false);
-      }
-    }
-  }
+  final MashinCoreBridgeEvents coreEvents;
+  final Widget trackSwipe;
+  final PlayState playbackState;
+  final double maxSeconds;
+  final Future<void> Function() onTogglePlayPause;
+  final VoidCallback onOpenPlayerOverlay;
+  final void Function(double upwardDelta, double viewportHeight)
+  onPlayerOverlayDragUpdate;
+  final ValueChanged<double> onPlayerOverlayDragEnd;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.mashinColors;
-    final bool isPlaying = widget.playbackState == PlayState.playing;
+    final bool isPlaying = playbackState == PlayState.playing;
     final bool isBusy =
-        widget.playbackState == PlayState.buffering ||
-        widget.playbackState == PlayState.seeking;
+        playbackState == PlayState.buffering ||
+        playbackState == PlayState.seeking;
 
     return GestureDetector(
-      onTap: widget.onOpenPlayerOverlay,
+      onTap: onOpenPlayerOverlay,
       onVerticalDragUpdate: (DragUpdateDetails details) {
         if (details.delta.dy < 0) {
-          widget.onPlayerOverlayDragUpdate(
+          onPlayerOverlayDragUpdate(
             -details.delta.dy * 0.92,
             MediaQuery.sizeOf(context).height,
           );
         }
       },
+      onVerticalDragCancel: () => onPlayerOverlayDragEnd(0),
       onVerticalDragEnd: (DragEndDetails details) {
-        widget.onPlayerOverlayDragEnd(details.primaryVelocity ?? 0);
+        onPlayerOverlayDragEnd(details.primaryVelocity ?? 0);
       },
       behavior: HitTestBehavior.opaque,
       child: Container(
@@ -546,14 +550,12 @@ class _MobilePlayerBarState extends State<_MobilePlayerBar> {
             Positioned.fill(
               left: 64,
               child: PlaybackProgressBuilder(
-                coreEvents: widget.coreEvents,
+                coreEvents: coreEvents,
                 builder: (context, state) => Align(
                   alignment: Alignment.centerLeft,
                   child: FractionallySizedBox(
-                    widthFactor: widget.maxSeconds > 0
-                        ? ((state.positionMillis ?? 0) /
-                                  1000 /
-                                  widget.maxSeconds)
+                    widthFactor: maxSeconds > 0
+                        ? ((state.positionMillis ?? 0) / 1000 / maxSeconds)
                               .clamp(0.0, 1.0)
                         : 0.0,
                     heightFactor: 1,
@@ -564,65 +566,12 @@ class _MobilePlayerBarState extends State<_MobilePlayerBar> {
             ),
             Row(
               children: <Widget>[
-                Expanded(
-                  child: Dismissible(
-                    key: const ValueKey<String>('mobile-player-track-swipe'),
-                    direction: _isChangingTrack
-                        ? DismissDirection.none
-                        : DismissDirection.horizontal,
-                    resizeDuration: null,
-                    movementDuration: const Duration(milliseconds: 220),
-                    confirmDismiss: (DismissDirection direction) async {
-                      final bool isNextTrack =
-                          direction == DismissDirection.endToStart;
-                      await _changeTrack(
-                        isNextTrack: isNextTrack,
-                        change: isNextTrack ? widget.onNext : widget.onPrevious,
-                      );
-                      return false;
-                    },
-                    child: Stack(
-                      children: <Widget>[
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 220),
-                          // The incoming track travels opposite to the swipe direction.
-                          transitionBuilder:
-                              (Widget child, Animation<double> animation) {
-                                if (!_usesSlideTransition) {
-                                  return FadeTransition(
-                                    opacity: animation,
-                                    child: child,
-                                  );
-                                }
-                                final bool isIncoming =
-                                    child.key ==
-                                    ValueKey<String>(widget.trackTransitionKey);
-                                final double direction = _isNextTrack ? 1 : -1;
-                                return SlideTransition(
-                                  position: Tween<Offset>(
-                                    begin: Offset(
-                                      isIncoming ? direction : -direction,
-                                      0,
-                                    ),
-                                    end: Offset.zero,
-                                  ).animate(animation),
-                                  child: child,
-                                );
-                              },
-                          child: KeyedSubtree(
-                            key: ValueKey<String>(widget.trackTransitionKey),
-                            child: widget.currentTrackInfo,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+                Expanded(child: trackSwipe),
                 IconButton(
                   onPressed: isBusy
                       ? null
                       : () {
-                          widget.onTogglePlayPause();
+                          onTogglePlayPause();
                         },
                   icon: isBusy
                       ? SizedBox(
@@ -660,16 +609,18 @@ class _MobilePlayerBarState extends State<_MobilePlayerBar> {
   }
 }
 
-class _MobileCurrentTrackInfo extends StatelessWidget {
-  const _MobileCurrentTrackInfo({
+class _MobileTrackInfo extends StatelessWidget {
+  const _MobileTrackInfo({
     required this.trackTitle,
     required this.trackSubtitle,
     required this.trackCoverUrl,
+    this.isPreview = false,
   });
 
   final String trackTitle;
   final String trackSubtitle;
   final String? trackCoverUrl;
+  final bool isPreview;
 
   @override
   Widget build(BuildContext context) {
@@ -688,6 +639,7 @@ class _MobileCurrentTrackInfo extends StatelessWidget {
             child: trackCoverUrl != null
                 ? MediaImage(
                     source: trackCoverUrl!,
+                    isBackground: isPreview,
                     fit: BoxFit.cover,
                     fallback: Icon(
                       Icons.music_note_outlined,
@@ -737,43 +689,40 @@ class _MobileBottomNav extends StatefulWidget {
 }
 
 class _MobileBottomNavState extends State<_MobileBottomNav> {
-  AppSection? _pendingSection;
-  int _request = 0;
+  int? _selectionFrame;
 
   @override
-  void didUpdateWidget(_MobileBottomNav oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.location != widget.location) {
-      _request++;
-      _pendingSection = null;
-    }
+  void dispose() {
+    _cancelSelection();
+    super.dispose();
   }
 
-  // The first build starts the implicit animations; the next frame paints progress.
+  // Commit the last tap at the start of the next frame, before layout.
+  // The route and the selection animation then share their first frame.
   void _select(AppSection section) {
-    if (_pendingSection == section) return;
-    final request = ++_request;
-    if (AppRoutes.locationFor(section) == widget.location.path) {
-      if (_pendingSection != null) setState(() => _pendingSection = null);
-      return;
-    }
-    setState(() => _pendingSection = section);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || request != _request) return;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || request != _request) return;
-        widget.onSelected(section);
-        setState(() => _pendingSection = null);
-      });
-      WidgetsBinding.instance.ensureVisualUpdate();
+    _cancelSelection();
+    if (AppRoutes.locationFor(section) == widget.location.path) return;
+
+    final delegate = GoRouter.of(context).routerDelegate;
+    final origin = delegate.currentConfiguration;
+    _selectionFrame = WidgetsBinding.instance.scheduleFrameCallback((_) {
+      _selectionFrame = null;
+      if (delegate.currentConfiguration != origin) return;
+      widget.onSelected(section);
     });
+  }
+
+  void _cancelSelection() {
+    final frame = _selectionFrame;
+    if (frame == null) return;
+    WidgetsBinding.instance.cancelFrameCallbackWithId(frame);
+    _selectionFrame = null;
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = context.mashinColors;
-    final selectedSection =
-        _pendingSection ?? AppRoutes.sectionForLocation(widget.location.path);
+    final selectedSection = AppRoutes.sectionForLocation(widget.location.path);
 
     return Container(
       height: 72,
@@ -827,12 +776,7 @@ class _MobileBottomNavState extends State<_MobileBottomNav> {
   }
 }
 
-class _MobileNavButton extends StatelessWidget {
-  final IconData icon;
-  final IconData selectedIcon;
-  final bool selected;
-  final VoidCallback onTap;
-
+class _MobileNavButton extends StatefulWidget {
   const _MobileNavButton({
     required this.icon,
     required this.selectedIcon,
@@ -840,6 +784,51 @@ class _MobileNavButton extends StatelessWidget {
     required this.onTap,
   });
 
+  final IconData icon;
+  final IconData selectedIcon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_MobileNavButton> createState() => _MobileNavButtonState();
+}
+
+class _MobileNavButtonState extends State<_MobileNavButton>
+    with SingleTickerProviderStateMixin {
+  static const _selectionDuration = Duration(milliseconds: 125);
+  late final _selection = AnimationController(
+    vsync: this,
+    value: widget.selected ? 1 : 0,
+    duration: _selectionDuration,
+  );
+  late final _unselected = ReverseAnimation(_selection);
+
+  // Show feedback in the route's first frame. Start the remaining motion
+  // after layout so a heavy first frame cannot skip the whole transition.
+  @override
+  void didUpdateWidget(_MobileNavButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selected == oldWidget.selected) return;
+    final isSelected = widget.selected;
+    final target = isSelected ? 1.0 : 0.0;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _selection.value = target;
+      return;
+    }
+    _selection.value += (target - _selection.value) * 0.25;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.selected != isSelected) return;
+      _selection.animateTo(target, curve: Curves.easeOutCubic);
+    });
+  }
+
+  @override
+  void dispose() {
+    _selection.dispose();
+    super.dispose();
+  }
+
+  // The indicator and both icon layers share the same progress on reversals.
   @override
   Widget build(BuildContext context) {
     final colors = context.mashinColors;
@@ -854,40 +843,52 @@ class _MobileNavButton extends StatelessWidget {
           hoverColor: Colors.transparent,
           splashColor: Colors.transparent,
           highlightColor: Colors.transparent,
-          onTap: onTap,
+          onTap: widget.onTap,
           child: Center(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              width: selected ? 56 : 42,
-              height: 34,
-              decoration: BoxDecoration(
-                color: selected ? colors.selection : Colors.transparent,
-                borderRadius: BorderRadius.circular(17),
-              ),
-              alignment: Alignment.center,
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 180),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                transitionBuilder: (Widget child, Animation<double> animation) {
-                  return FadeTransition(
-                    opacity: animation,
-                    child: ScaleTransition(scale: animation, child: child),
-                  );
-                },
-                child: Icon(
-                  selected ? selectedIcon : icon,
-                  key: ValueKey<bool>(selected),
-                  color: selected ? colors.onSelection : colors.textSecondary,
-                ),
-              ),
+            child: AnimatedBuilder(
+              animation: _selection,
+              builder: (context, _) {
+                final progress = _selection.value;
+                return Container(
+                  width: 42 + 14 * progress,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: Color.lerp(null, colors.selection, progress),
+                    borderRadius: BorderRadius.circular(17),
+                  ),
+                  alignment: Alignment.center,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      if (progress < 1)
+                        _buildIcon(
+                          widget.icon,
+                          colors.textSecondary,
+                          _unselected,
+                        ),
+                      if (progress > 0)
+                        _buildIcon(
+                          widget.selectedIcon,
+                          colors.onSelection,
+                          _selection,
+                        ),
+                    ],
+                  ),
+                );
+              },
             ),
           ),
         ),
       ),
     );
   }
-}
 
-/// App root
+  Widget _buildIcon(IconData icon, Color color, Animation<double> visibility) =>
+      FadeTransition(
+        opacity: visibility,
+        child: ScaleTransition(
+          scale: visibility,
+          child: Icon(icon, color: color),
+        ),
+      );
+}

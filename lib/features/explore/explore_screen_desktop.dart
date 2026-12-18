@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../shared/detail_page_lifecycle.dart';
+import '../shared/widgets/desktop_media_sections.dart';
 import '../shared/widgets/media_item_provider_icon.dart';
 
 import '../core/core_bridge.dart';
@@ -10,10 +12,18 @@ import '../core/core_events.dart';
 import '../core/core_userdata.dart';
 import '../shared/context_menu/context_menu_controller.dart';
 import '../shared/context_menu/context_menu_desktop.dart';
+import '../shared/context_menu/playlist_menu_actions.dart';
 import '../shared/widgets/media_list_section_desktop.dart';
 import '../shared/widgets/media_row_section_desktop.dart';
 import '../shared/widgets/page_load_status_desktop.dart';
 import 'explore_controller.dart';
+
+typedef _FolderContent = ({
+  Key? key,
+  String title,
+  List<MediaItem> items,
+  bool isLoading,
+});
 
 class ExploreScreenDesktop extends StatefulWidget {
   const ExploreScreenDesktop({
@@ -39,7 +49,7 @@ class ExploreScreenDesktop extends StatefulWidget {
 
 class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
   late ExploreController _controller;
-  bool _isPageVisible = true;
+  var _folderSections = <_FolderContent, Widget>{};
   List<Track> _selectedGlobalChartTracks = const <Track>[];
   List<Track> _selectedGermanChartTracks = const <Track>[];
 
@@ -51,20 +61,9 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final isVisible = ModalRoute.isCurrentOf(context) ?? true;
-    if (isVisible && !_isPageVisible) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _isPageVisible) unawaited(_controller.load());
-      });
-    }
-    _isPageVisible = isVisible;
-  }
-
-  @override
   void didUpdateWidget(covariant ExploreScreenDesktop oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _folderSections.clear();
     if (oldWidget.userDataController != widget.userDataController ||
         oldWidget.coreBridge != widget.coreBridge) {
       oldWidget.userDataController?.favoritesChanges.removeListener(
@@ -92,8 +91,9 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
     widget.userDataController?.favoritesChanges.addListener(_onUserDataChanged);
     final controller = _controller;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && identical(controller, _controller))
+      if (mounted && identical(controller, _controller)) {
         unawaited(controller.load());
+      }
     });
   }
 
@@ -175,16 +175,12 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
           ContextMenuAction.submenu(
             label: 'Zu Wiedergabeliste hinzufügen',
             icon: Icons.playlist_add,
-            children: userData.playlists
-                .map(
-                  (playlist) => ContextMenuAction(
-                    label: playlist.name,
-                    icon: Icons.playlist_play,
-                    onSelected: () =>
-                        userData.addPlaylistTracks(playlist.itemId, tracks),
-                  ),
-                )
-                .toList(growable: false),
+            children: PlaylistMenuActions(
+              playlists: userData.playlists,
+              tracks: tracks,
+              addPlaylistTracks: userData.addPlaylistTracks,
+              icon: Icons.playlist_play,
+            ),
           ),
         const ContextMenuAction.separator(),
         ContextMenuAction(
@@ -194,11 +190,7 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
           clearsSelectionOnSuccess: areAllFavorites,
           icon: areAllFavorites ? Icons.favorite : Icons.favorite_border,
           isEnabled: userData != null,
-          onSelected: () async {
-            for (final item in items) {
-              await _controller.setFavorite(item, !areAllFavorites);
-            }
-          },
+          onSelected: () => _controller.setFavorite(items, !areAllFavorites),
         ),
       ],
     );
@@ -206,8 +198,10 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
 
   // Desktop page layout and typed media sections.
   @override
-  Widget build(BuildContext context) =>
-      RecommendationProviderBadgeScope(child: _buildScreen(context));
+  Widget build(BuildContext context) => RefreshOnRouteReturn(
+    onReturn: () => unawaited(_controller.load()),
+    child: RecommendationProviderBadgeScope(child: _buildScreen(context)),
+  );
 
   Widget _buildScreen(BuildContext context) => ListenableBuilder(
     listenable: _controller,
@@ -239,7 +233,7 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
             ),
           ),
         const SliverPadding(padding: EdgeInsets.only(top: 20)),
-        _sectionSliver(
+        _buildFolderSections([
           _mediaRow<Playlist>(
             'global_artist_radio_playlists',
             'Das hören andere',
@@ -248,9 +242,6 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
             ),
             'Keine Mixe verfügbar.',
           ),
-        ),
-        const SliverPadding(padding: EdgeInsets.only(top: 20)),
-        _sectionSliver(
           _trackCharts(
             'global_top_tracks',
             'Track-Charts weltweit',
@@ -258,8 +249,6 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
             onSelectionMenuTap: () =>
                 unawaited(_showMediaMenu(_selectedGlobalChartTracks)),
           ),
-        ),
-        for (final section in <Widget>[
           _mediaRow<Artist>(
             'global_top_artists',
             'Künstler-Charts weltweit',
@@ -298,8 +287,12 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
             _mediaRow<Artist>(
               folder.itemId,
               folder.title,
-              folder.items.whereType<Artist>().toList(growable: false),
+              _controller.itemsForFolder<Artist>(
+                folder.itemId,
+                provider: folder.provider,
+              ),
               'Keine Künstler:innen verfügbar.',
+              provider: folder.provider,
             ),
           _mediaRow<Playlist>(
             'global_decade_playlists',
@@ -325,17 +318,58 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
             _mediaRow<Album>(
               folder.itemId,
               folder.title,
-              folder.items.whereType<Album>().toList(growable: false),
+              _controller.itemsForFolder<Album>(
+                folder.itemId,
+                provider: folder.provider,
+              ),
               'Keine Alben verfügbar.',
+              provider: folder.provider,
             ),
-        ]) ...[
-          const SliverPadding(padding: EdgeInsets.only(top: 20)),
-          _sectionSliver(section),
-        ],
+        ]),
         const SliverPadding(padding: EdgeInsets.only(bottom: 28)),
       ],
     ),
   );
+
+  // The controller preserves each immutable item list until its folder changes.
+  // Retain only the current inventory, including distinct providers per genre.
+  Widget _buildFolderSections(List<Widget> sections) {
+    final next = <_FolderContent, Widget>{};
+    final children = <Widget>[];
+    for (final section in sections) {
+      final content = switch (section) {
+        MediaRowSectionDesktop<MediaItem>(
+          :final title,
+          :final items,
+          :final isLoading,
+        ) ||
+        MediaListSectionDesktop<MediaItem>(
+          :final title,
+          :final items,
+          :final isLoading,
+        ) => (
+          key: section.key,
+          title: title,
+          items: items,
+          isLoading: isLoading,
+        ),
+        _ => null,
+      };
+      if (content == null) {
+        children.add(section);
+      } else {
+        final child = _folderSections[content] ?? section;
+        next[content] = child;
+        children.add(child);
+      }
+    }
+    _folderSections = next;
+    return DesktopMediaSections(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      spacing: 20,
+      sections: children,
+    );
+  }
 
   Widget _sectionSliver(Widget child) => SliverPadding(
     padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -348,6 +382,7 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
     required ValueChanged<List<Track>> onSelectionChanged,
     required VoidCallback onSelectionMenuTap,
   }) => MediaListSectionDesktop<Track>(
+    key: ValueKey(folderId),
     title: title,
     items: _controller.itemsForFolder<Track>(folderId),
     isLoading: _controller.isFolderLoading(folderId),
@@ -369,8 +404,10 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
     String folderId,
     String title,
     List<T> items,
-    String emptyText,
-  ) => MediaRowSectionDesktop<T>(
+    String emptyText, {
+    String? provider,
+  }) => MediaRowSectionDesktop<T>(
+    key: ValueKey((folderId, provider)),
     title: title,
     items: items,
     emptyText: emptyText,
@@ -380,7 +417,7 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
     isRowFavorite: (item, index) => item.favorite,
     onRowFavoriteTap: widget.userDataController == null
         ? null
-        : (item, index) => _controller.setFavorite(item, !item.favorite),
+        : (item, index) => _controller.setFavorite([item], !item.favorite),
     onRowMoreAnchorTap: (item, index, anchor) =>
         unawaited(_showMediaMenu([item], anchor: anchor)),
     onRowContextMenu: (item, index, position) =>
@@ -392,6 +429,7 @@ class _ExploreScreenDesktopState extends State<ExploreScreenDesktop> {
   );
 
   Widget _genrePlaylists() => MediaListSectionDesktop<Playlist>(
+    key: const ValueKey('global_genre_playlists'),
     title: 'Genres entdecken',
     items: _controller.itemsForFolder<Playlist>('global_genre_playlists'),
     isLoading: _controller.isFolderLoading('global_genre_playlists'),

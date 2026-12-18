@@ -53,70 +53,59 @@ class MediaSlideSectionMobile<T> extends StatefulWidget {
       _MediaSlideSectionMobileState<T>();
 }
 
-class _MediaSlideSectionMobileState<T>
-    extends State<MediaSlideSectionMobile<T>> {
+class _MediaSlideSectionMobileState<T> extends State<MediaSlideSectionMobile<T>>
+    with AutomaticKeepAliveClientMixin {
   static const double _mobileChunkViewportFraction = 0.92;
   static const double _mobileChunkGap = 8;
 
   final PageController _mobileChunkPageController = PageController(
     viewportFraction: _mobileChunkViewportFraction,
   );
-  late final MobileSectionSelectionState _selectionController;
+  final _selectionController = MobileSectionSelectionState<T>();
+
+  // Moving a selected shelf offscreen must not close its active menu.
+  @override
+  bool get wantKeepAlive => _selectionController.isSelectionModeActive;
 
   @override
   void initState() {
     super.initState();
-    _selectionController = MobileSectionSelectionState(
-      itemType: T,
-      onMenuTap: _showSelectionMenu,
-    );
-    _selectionController.addListener(_onSelectionChanged);
+    _updateSelectionItems();
+    _selectionController.addListener(updateKeepAlive);
   }
 
   @override
   void didUpdateWidget(covariant MediaSlideSectionMobile<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _selectionController.updateItemCount(widget.items.length);
+    _updateSelectionItems();
+    updateKeepAlive();
   }
 
   @override
   void dispose() {
     _mobileChunkPageController.dispose();
     _selectionController
-      ..removeListener(_onSelectionChanged)
-      ..disposeSelection()
+      ..removeListener(updateKeepAlive)
       ..dispose();
     super.dispose();
   }
 
-  void _onSelectionChanged() {
-    if (mounted) {
-      setState(() {});
-    }
+  void _updateSelectionItems() {
+    _selectionController.updateItems(
+      widget.items,
+      onSelectionMenuTap: widget.onSelectionMenuTap,
+    );
   }
 
-  void _showSelectionMenu() {
-    final ValueChanged<List<T>>? onSelectionMenuTap = widget.onSelectionMenuTap;
-    if (onSelectionMenuTap == null) {
-      return;
-    }
-    final List<T> selectedItems = _selectionController.selectedIndexes
-        .where((int index) => index >= 0 && index < widget.items.length)
-        .map((int index) => widget.items[index])
-        .toList(growable: false);
-    if (selectedItems.isNotEmpty) {
-      onSelectionMenuTap(selectedItems);
-    }
-  }
-
+  // Section and item playback commands.
   void _playItem(int index) {
     final MashinCoreBridgeApi? bridge = widget.coreBridge;
     if (bridge == null || index < 0 || index >= widget.items.length) {
       return;
     }
 
-    final MediaItem? item = resolvePlayableMediaItem(widget.items[index]);
-    if (item == null || !isValidPlayable(item)) {
+    final MediaItem? item = mediaItemForPlayback(widget.items[index]);
+    if (item == null || !canStartPlayback(item)) {
       return;
     }
 
@@ -126,7 +115,9 @@ class _MediaSlideSectionMobileState<T>
           await bridge.startRadio(<MediaItem>[item]);
         } else {
           await bridge.queuePlayMedia(
-            item is Track ? _playableTracksFromIndex(index) : [item],
+            item is Track
+                ? playableItemsFrom<Track>(widget.items, startIndex: index)
+                : [item],
           );
         }
       } catch (_) {
@@ -137,31 +128,16 @@ class _MediaSlideSectionMobileState<T>
 
   bool get _isTrackSection => T == Track;
 
-  List<Track> _playableTracksFromIndex(int index) =>
-      playbackOrderFrom(widget.items, index)
-          .map(resolvePlayableMediaItem)
-          .whereType<Track>()
-          .where(isValidPlayable)
-          .toList();
-
-  List<MediaItem> _playableItems() {
-    final List<MediaItem> playItems = <MediaItem>[];
-    for (final T item in widget.items) {
-      final MediaItem? mediaItem = resolvePlayableMediaItem(item);
-      if (mediaItem != null && isValidPlayable(mediaItem)) {
-        playItems.add(mediaItem);
-      }
-    }
-    return playItems;
-  }
-
   void _playAll() {
     final MashinCoreBridgeApi? bridge = widget.coreBridge;
     if (bridge == null) {
       return;
     }
 
-    final List<MediaItem> playItems = _playableItems();
+    final playItems = playableItemsFrom<MediaItem>(
+      widget.items,
+      shouldStopAfterFirst: !_isTrackSection || widget.startsTrackRadio,
+    );
     if (playItems.isEmpty) {
       return;
     }
@@ -169,11 +145,9 @@ class _MediaSlideSectionMobileState<T>
     unawaited(() async {
       try {
         if (widget.startsTrackRadio && _isTrackSection) {
-          await bridge.startRadio(<MediaItem>[playItems.first]);
+          await bridge.startRadio(playItems);
         } else {
-          await bridge.queuePlayMedia(
-            _isTrackSection ? playItems : <MediaItem>[playItems.first],
-          );
+          await bridge.queuePlayMedia(playItems);
         }
       } catch (_) {
         // Keep header interactions responsive when playback rejects an item.
@@ -187,7 +161,7 @@ class _MediaSlideSectionMobileState<T>
       return;
     }
 
-    final List<MediaItem> playItems = _playableItems();
+    final playItems = playableItemsFrom<MediaItem>(widget.items);
     if (playItems.isEmpty) {
       return;
     }
@@ -203,11 +177,15 @@ class _MediaSlideSectionMobileState<T>
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final colors = context.mashinColors;
     final shouldShowLoadingPlaceholder = widget.shouldShowLoadingPlaceholder;
     final bool hasTitle = widget.title.trim().isNotEmpty;
     final bool hasPlayableContent =
-        !shouldShowLoadingPlaceholder && _playableItems().isNotEmpty;
+        hasTitle &&
+        widget.coreBridge != null &&
+        !shouldShowLoadingPlaceholder &&
+        widget.items.any(canStartPlayback);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -265,40 +243,29 @@ class _MediaSlideSectionMobileState<T>
       itemCount: widget.items.length,
       itemBuilder: (BuildContext context, int index) {
         final bool isLastPage = index == widget.items.length - 1;
+        final item = widget.items[index];
+        final canPlay = mediaItemForPlayback(item)?.canPlay;
 
         return Padding(
           padding: EdgeInsets.only(right: isLastPage ? 0 : _mobileChunkGap),
-          child: MobileSelectableSectionItem(
-            selectionModeActive: _selectionController.isSelectionModeActive,
-            isSelected: _selectionController.isSelected(index),
-            onLongPress: () =>
-                _selectionController.select(index, widget.items.length),
-            onToggleSelection: () =>
-                _selectionController.toggle(index, widget.items.length),
+          child: MobileSelectableSectionItem.forIndex(
+            selection: _selectionController,
+            index: index,
             onTap:
                 (widget.onItemTap == null && !widget.startsTrackRadio) ||
-                    (widget.items[index] is Track &&
-                        !(widget.items[index] as Track).canPlay)
+                    (item is Track && canPlay == false)
                 ? null
-                : () => widget.startsTrackRadio && widget.items[index] is Track
+                : () => widget.startsTrackRadio && item is Track
                       ? _playItem(index)
-                      : widget.onItemTap?.call(widget.items[index]),
+                      : widget.onItemTap?.call(item),
             child: Opacity(
-              opacity:
-                  resolvePlayableMediaItem(widget.items[index])?.canPlay ==
-                      false
-                  ? 0.35
-                  : 1,
+              opacity: canPlay == false ? 0.35 : 1,
               child: _MobileSlideCard<T>(
-                item: widget.items[index],
+                item: item,
                 itemWidth: double.infinity,
                 coverSize: widget.coverSize,
                 coreEvents: widget.coreEvents,
-                onPlayTap:
-                    resolvePlayableMediaItem(widget.items[index])?.canPlay ==
-                        true
-                    ? () => _playItem(index)
-                    : null,
+                onPlayTap: canPlay == true ? () => _playItem(index) : null,
                 onTap: null,
               ),
             ),
@@ -332,7 +299,7 @@ class _MobileSlideCard<T> extends StatelessWidget {
     final MediaSlideItemData data = resolveMediaSlideItemData(item);
     final String? coverUrl = data.coverUrl?.trim();
     final bool hasCover = coverUrl != null && coverUrl.isNotEmpty;
-    final double coverScale = MobileSectionSelectionScope.coverScaleOf(context);
+    final coverScale = MobileSectionSelectionScope.coverScaleOf(context);
 
     return GestureDetector(
       onTap: onTap,
@@ -346,8 +313,7 @@ class _MobileSlideCard<T> extends StatelessWidget {
             fit: StackFit.expand,
             children: <Widget>[
               if (hasCover)
-                Transform.scale(
-                  alignment: Alignment.center,
+                ScaleTransition(
                   scale: coverScale,
                   child: MediaArtworkBackground(
                     source: coverUrl,
@@ -356,8 +322,7 @@ class _MobileSlideCard<T> extends StatelessWidget {
                   ),
                 )
               else
-                Transform.scale(
-                  alignment: Alignment.center,
+                ScaleTransition(
                   scale: coverScale,
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(14),
@@ -371,8 +336,7 @@ class _MobileSlideCard<T> extends StatelessWidget {
                     child: Stack(
                       fit: StackFit.expand,
                       children: <Widget>[
-                        Transform.scale(
-                          alignment: Alignment.center,
+                        ScaleTransition(
                           scale: coverScale,
                           child: ColoredBox(
                             color: colors.bgTertiary,
@@ -633,22 +597,6 @@ MediaSlideItemData resolveMediaSlideItemData(Object? item) {
     coverUrl: null,
     fallbackIcon: Icons.music_note_outlined,
   );
-}
-
-MediaItem? resolvePlayableMediaItem(Object? item) {
-  if (item is QueueItem) {
-    return item.mediaItem;
-  }
-  if (item is MediaItem) {
-    return item;
-  }
-  return null;
-}
-
-bool isValidPlayable(MediaItem item) {
-  return item.canPlay &&
-      item.itemId.trim().isNotEmpty &&
-      item.provider.trim().isNotEmpty;
 }
 
 String _albumSubtitle(Album album) {

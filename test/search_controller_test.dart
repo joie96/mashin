@@ -157,8 +157,26 @@ void main() {
       final searching = controller.runSearch('jazz');
       bridge.emitSearch('jazz', MediaType.track);
       bridge.emitAlbums('artist-0', year: 2020);
+      var trackChanges = 0;
+      var albumChanges = 0;
+      controller
+          .sectionChanges(MediaType.track)
+          .addListener(() => trackChanges++);
+      controller
+          .sectionChanges(MediaType.album)
+          .addListener(() => albumChanges++);
+      final previous = controller.tracks;
+      controller.refreshFavoriteStatuses();
+      expect(controller.tracks, same(previous));
+      expect(trackChanges, 0);
       userData.isTrackFavorite = true;
       controller.refreshFavoriteStatuses();
+      expect(trackChanges, 1);
+      expect(albumChanges, 0);
+      final projected = controller.tracks;
+      controller.refreshFavoriteStatuses();
+      expect(controller.tracks, same(projected));
+      expect(trackChanges, 1);
       bridge.emitAlbums('artist-0', year: 2024);
       expect(controller.tracks.single.favorite, isTrue);
       expect(controller.tracks.single.album?.year, 2024);
@@ -724,13 +742,30 @@ void main() {
       isTrue,
     );
 
-    await tester.enterText(find.byType(TextField), 'rock');
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    final tracks = find.byType(MediaTableSectionMobile<Track>);
+    final visibleResults = tester.widget(tracks);
+    final field = tester.widget<TextField>(find.byType(TextField));
+    for (final query in ['r', 'ro', 'roc', 'rock']) {
+      await tester.enterText(find.byType(TextField), query);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.widget(tracks), same(visibleResults));
+      expect(tester.widget<TextField>(find.byType(TextField)), same(field));
+    }
     expect(coreBridge.query, 'jazz');
 
     await tester.tap(find.byTooltip('Suchen'));
     await tester.pump();
     expect(coreBridge.query, 'rock');
+    await tester.tap(find.byTooltip('Leeren'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Leeren'), findsNothing);
+    expect(find.byTooltip('Suchen'), findsNothing);
+    expect(tracks, findsNothing);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      isEmpty,
+    );
   });
 
   testWidgets('mobile search does not refocus after scrolling', (

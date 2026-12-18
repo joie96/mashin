@@ -133,16 +133,18 @@ class _AlbumDetailPageTvState extends State<AlbumDetailPageTv>
               if (_controller.otherAlbums.isNotEmpty)
                 MediaRowSectionTv(
                   title: 'Weitere Alben von ${_controller.artistName}',
-                  items: _controller.otherAlbums
-                      .map((album) => widget.buildTile(context, album))
-                      .toList(),
+                  items: TvShelfTiles(
+                    _controller.otherAlbums,
+                    (album) => widget.buildTile(context, album),
+                  ),
                 ),
               if (_controller.similarArtists.isNotEmpty)
                 MediaRowSectionTv(
                   title: 'Ähnliche Interpreten',
-                  items: _controller.similarArtists
-                      .map((artist) => widget.buildTile(context, artist))
-                      .toList(),
+                  items: TvShelfTiles(
+                    _controller.similarArtists,
+                    (artist) => widget.buildTile(context, artist),
+                  ),
                   maxDetailLines: 0,
                 ),
             ])

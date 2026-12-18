@@ -7,8 +7,13 @@ import '../core/core_bridge.dart';
 import '../core/core_userdata.dart';
 
 class HomeArtistSection {
-  const HomeArtistSection({required this.title, required this.artists});
+  const HomeArtistSection({
+    required this.folderIdentity,
+    required this.title,
+    required this.artists,
+  });
 
+  final (String provider, String itemId) folderIdentity;
   final String title;
   final List<Artist> artists;
 }
@@ -234,34 +239,60 @@ class HomeController extends ChangeNotifier {
     unawaited(_loadRecentListens());
   }
 
+  // A favorite can be visible in several sections. Publish each changed
+  // section once, after all lists have reached the same snapshot.
   void refreshFavoriteStatuses() {
-    _recommendationItems = _withFavoriteStatuses(_recommendationItems);
-    _genrePlaylists = _withFavoriteStatuses(_genrePlaylists);
-    _artistPlaylists = _withFavoriteStatuses(_artistPlaylists);
-    _topTracks = _withFavoriteStatuses(_topTracks);
-    _topArtists = _withFavoriteStatuses(_topArtists);
-    _artistRecommendations = _withFavoriteStatuses(_artistRecommendations);
-    _topAlbums = _withFavoriteStatuses(_topAlbums);
-    _albumRecommendations = _withFavoriteStatuses(_albumRecommendations);
-    _rediscoveryTracks = _withFavoriteStatuses(_rediscoveryTracks);
-    _artistSections = _artistSections
-        .map(
-          (HomeArtistSection section) => HomeArtistSection(
-            title: section.title,
-            artists: _withFavoriteStatuses(section.artists),
-          ),
-        )
-        .toList(growable: false);
-    _recentListens = _withFavoriteStatuses(_recentListens);
-    _notifyRecommendationSections();
-    _notifySection(_recentListensNotifier);
+    if (_isDisposed || userDataController == null) return;
+    final changed = <ChangeNotifier>{};
+    List<T> update<T extends MediaItem>(List<T> items, ChangeNotifier section) {
+      final result = _withFavoriteStatuses(items);
+      if (!identical(items, result)) changed.add(section);
+      return result;
+    }
+
+    _recommendationItems = update(
+      _recommendationItems,
+      _recommendationsNotifier,
+    );
+    _genrePlaylists = update(_genrePlaylists, _genrePlaylistsNotifier);
+    _artistPlaylists = update(_artistPlaylists, _artistPlaylistsNotifier);
+    _topTracks = update(_topTracks, _topTracksNotifier);
+    _topArtists = update(_topArtists, _topArtistsNotifier);
+    _artistRecommendations = update(
+      _artistRecommendations,
+      _personalSectionsNotifier,
+    );
+    _topAlbums = update(_topAlbums, _personalSectionsNotifier);
+    _albumRecommendations = update(
+      _albumRecommendations,
+      _personalSectionsNotifier,
+    );
+    _rediscoveryTracks = update(_rediscoveryTracks, _personalSectionsNotifier);
+    _recentListens = update(_recentListens, _recentListensNotifier);
+    List<HomeArtistSection>? updatedSections;
+    for (final (index, section) in _artistSections.indexed) {
+      final artists = update(section.artists, _artistSectionsNotifier);
+      if (identical(artists, section.artists)) continue;
+      updatedSections ??= _artistSections.toList(growable: false);
+      updatedSections[index] = HomeArtistSection(
+        folderIdentity: section.folderIdentity,
+        title: section.title,
+        artists: artists,
+      );
+    }
+    if (updatedSections != null) _artistSections = updatedSections;
+    if (changed.isEmpty) return;
+    for (final section in changed) {
+      _notifySection(section);
+    }
     notifyListeners();
   }
 
   bool isItemFavorite(MediaItem item) => item.favorite;
 
-  Future<void> setFavorite(MediaItem item, bool favorite) async {
-    await userDataController?.setFavorite(<MediaItem>[item], favorite);
+  // Submit multi-selection as one native change and one optimistic projection.
+  Future<void> setFavorite(Iterable<MediaItem> items, bool isFavorite) async {
+    await userDataController?.setFavorite(items, isFavorite);
   }
 
   Future<void> playAll(Iterable<MediaItem> items) async {
@@ -533,16 +564,13 @@ class HomeController extends ChangeNotifier {
     _topTracks = _retainMediaList(previousTopTracks, _topTracks);
     _topArtists = _retainMediaList(previousTopArtists, _topArtists);
     if (previousArtistSections.length == _artistSections.length &&
-        List.generate(
-          _artistSections.length,
-          (index) =>
-              previousArtistSections[index].title ==
-                  _artistSections[index].title &&
-              hasSameMediaListContent(
-                previousArtistSections[index].artists,
-                _artistSections[index].artists,
-              ),
-        ).every((isEqual) => isEqual)) {
+        _artistSections.indexed.every((entry) {
+          final previous = previousArtistSections[entry.$1];
+          final current = entry.$2;
+          return previous.folderIdentity == current.folderIdentity &&
+              previous.title == current.title &&
+              hasSameMediaListContent(previous.artists, current.artists);
+        })) {
       _artistSections = previousArtistSections;
     }
     final changes = [
@@ -698,15 +726,8 @@ class HomeController extends ChangeNotifier {
     }
   }
 
-  List<T> _withFavoriteStatuses<T extends MediaItem>(List<T> items) {
-    final UserData? controller = userDataController;
-    if (controller == null) {
-      return items;
-    }
-    return items
-        .map((T item) => controller.withFavoriteStatus(item))
-        .toList(growable: false);
-  }
+  List<T> _withFavoriteStatuses<T extends MediaItem>(List<T> items) =>
+      userDataController?.withFavoriteStatuses(items) ?? items;
 
   bool _isValidPlayable(MediaItem item) {
     return item.itemId.trim().isNotEmpty && item.provider.trim().isNotEmpty;
@@ -780,7 +801,15 @@ class HomeController extends ChangeNotifier {
       final identity = (folder.provider, folder.itemId);
       final previous = _loadedArtistSections[identity];
       if (folder.isLoading || folder.hasLoadError) {
-        if (previous != null) sections.add(previous);
+        if (previous != null) {
+          sections.add(
+            HomeArtistSection(
+              folderIdentity: identity,
+              title: previous.title,
+              artists: _withFavoriteStatuses(previous.artists),
+            ),
+          );
+        }
         continue;
       }
       final artists = folder.items
@@ -788,6 +817,7 @@ class HomeController extends ChangeNotifier {
           .where(_isValidPlayable)
           .toList();
       final candidate = HomeArtistSection(
+        folderIdentity: identity,
         title: folder.title,
         artists: artists,
       );
@@ -801,6 +831,7 @@ class HomeController extends ChangeNotifier {
       if (section.artists.isNotEmpty) {
         sections.add(
           HomeArtistSection(
+            folderIdentity: identity,
             title: section.title,
             artists: _withFavoriteStatuses(section.artists),
           ),

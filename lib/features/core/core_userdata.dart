@@ -6,10 +6,47 @@ import '../shared/item_provider_selection.dart';
 import 'core_bridge.dart';
 import 'core_models.dart';
 
+/// A favorite may be addressed by its library URI or any provider instance.
+/// Build the keys once per batch, even when many visible items check membership.
+class _FavoriteIdentityIndex {
+  _FavoriteIdentityIndex(Iterable<MediaItem> items) {
+    for (final item in items) {
+      add(item);
+    }
+  }
+
+  final _providers = <(MediaType, String, String)>{};
+  final _uris = <(MediaType, String)>{};
+
+  // Provider mappings and non-empty URIs never cross media types.
+  void add(MediaItem item) {
+    _providers.addAll(providerKeys(item));
+    final uri = item.uri?.trim() ?? '';
+    if (uri.isNotEmpty) _uris.add((item.mediaType, uri));
+  }
+
+  bool contains(MediaItem item) {
+    final uri = item.uri?.trim() ?? '';
+    if (uri.isNotEmpty && _uris.contains((item.mediaType, uri))) return true;
+    return providerKeys(item).any(_providers.contains);
+  }
+
+  static Iterable<(MediaType, String, String)> providerKeys(
+    MediaItem item,
+  ) sync* {
+    yield (item.mediaType, item.provider, item.itemId);
+    for (final mapping in item.providerMappings) {
+      yield (item.mediaType, mapping.providerInstance, mapping.itemId);
+    }
+  }
+}
+
 class _PendingFavoriteChange {
-  _PendingFavoriteChange(this.items, this.isFavorite);
+  _PendingFavoriteChange(this.items, this.isFavorite)
+    : identities = _FavoriteIdentityIndex(items);
 
   final List<MediaItem> items;
+  final _FavoriteIdentityIndex identities;
   final bool isFavorite;
   bool hasCompleted = false;
 }
@@ -48,12 +85,17 @@ class UserData extends ChangeNotifier {
   List<Album> _favoriteAlbums = const <Album>[];
   List<Playlist> _favoritePlaylists = const <Playlist>[];
   List<Artist> _favoriteArtists = const <Artist>[];
-  Set<(MediaType, String, String)> _favoriteIdentityKeys = {};
-  Set<(MediaType, String)> _favoriteUriKeys = {};
+  _FavoriteIdentityIndex _confirmedFavorites = _FavoriteIdentityIndex(const []);
+  final _pendingFavoriteLists = <Type, List<MediaItem>>{};
   List<Playlist> _playlists = const <Playlist>[];
-  Map<String, List<Track>> _playlistTracksByPlaylistId =
-      const <String, List<Track>>{};
+  final _editablePlaylists = Expando<List<Playlist>>();
+  final _playlistIndexes = <(String, String), int>{};
+  // Only immutable track lists escape this private, per-session lookup.
+  Map<String, List<Track>> _playlistTracksByPlaylistId = {};
 
+  // Library status and favorite projections.
+  bool get hasCurrentLibrarySnapshot =>
+      _snapshotRefresh == null && _hasAppliedSnapshot && !_needsSnapshotRefresh;
   bool get isLoadingLibraryData => _isLoadingLibraryData;
   bool get isLoadingFavorites => _isLoadingFavorites;
   bool get isLoadingPlaylists => _isLoadingPlaylists;
@@ -67,17 +109,25 @@ class UserData extends ChangeNotifier {
       _projectPendingFavorites(_favoritePlaylists);
   List<Artist> get favoriteArtists =>
       _projectPendingFavorites(_favoriteArtists);
-  List<Playlist> get playlists => _playlists;
   Listenable get favoritesChanges => _favoritesChanges;
+
+  // Playlist snapshots and their change notifications.
+  List<Playlist> get playlists => _playlists;
+
+  /// Each immutable snapshot owns its filtered view until the snapshot expires.
+  List<Playlist> get editablePlaylists {
+    final snapshot = playlists;
+    return _editablePlaylists[snapshot] ??= List.unmodifiable(
+      snapshot.where((playlist) => playlist.isEditable),
+    );
+  }
+
   Listenable get playlistsChanges => _playlistsChanges;
   Listenable playlistChanges(String playlistId) =>
       _playlistChanges.putIfAbsent(playlistId, ChangeNotifier.new);
 
-  bool isPrivatePlaylist(Playlist playlist) => _playlists.any(
-    (candidate) =>
-        candidate.itemId == playlist.itemId &&
-        candidate.provider == playlist.provider,
-  );
+  bool isPrivatePlaylist(Playlist playlist) =>
+      _playlistIndexes.containsKey((playlist.provider, playlist.itemId));
 
   List<Track> tracksForPlaylist(String playlistId) =>
       _playlistTracksByPlaylistId[playlistId.trim()] ?? const <Track>[];
@@ -110,35 +160,61 @@ class UserData extends ChangeNotifier {
     }
   }
 
-  // Reads the current Rust snapshot without restarting its session-owned loading.
+  // Session events keep an applied snapshot current across page visits. Pages
+  // joining an in-flight read must not supersede it with a second full read.
+  Future<void> ensureLibrarySnapshot() {
+    final pending = _snapshotRefresh;
+    if (pending != null) return pending;
+    if (hasCurrentLibrarySnapshot) {
+      return Future<void>.value();
+    }
+    return refreshLibrarySnapshot();
+  }
+
+  // Explicit refreshes still request the latest native revision.
   Future<void> refreshLibrarySnapshot() => _refreshSnapshot();
 
+  // The newest matching wish takes precedence until the native snapshot settles.
   bool isFavorite(MediaItem item) {
     for (final change in _pendingFavorites.reversed) {
-      if (change.items.any(
-        (candidate) => _isSameFavoriteItem(candidate, item),
-      )) {
-        return change.isFavorite;
+      if (change.identities.contains(item)) return change.isFavorite;
+    }
+    if (_favoriteOverrides.isNotEmpty) {
+      for (final key in _FavoriteIdentityIndex.providerKeys(item)) {
+        if (_favoriteOverrides[key] case final known?) return known;
       }
     }
-    for (final key in _itemIdentityKeys(item)) {
-      if (_favoriteOverrides[key] case final known?) return known;
-    }
-    if (_favoriteUriKeys.contains((item.mediaType, item.uri ?? '')) ||
-        _itemIdentityKeys(item).any(_favoriteIdentityKeys.contains)) {
-      return true;
-    }
+    if (_confirmedFavorites.contains(item)) return true;
     return _hasLoadedFavorites ? false : item.favorite;
+  }
+
+  // Keep the original list and item identities unless a displayed flag changes.
+  List<T> withFavoriteStatuses<T extends MediaItem>(List<T> items) {
+    List<T>? updated;
+    for (var index = 0; index < items.length; index++) {
+      final item = items[index];
+      final projected = withFavoriteStatus(item);
+      if (identical(item, projected)) continue;
+      updated ??= items.toList(growable: false);
+      updated[index] = projected;
+    }
+    return updated ?? items;
   }
 
   T withFavoriteStatus<T extends MediaItem>(T item) {
     final bool favorite = isFavorite(item);
     if (item.favorite == favorite) return item;
-    if (item is Track) return _copyTrack(item, favorite) as T;
-    if (item is Album) return _copyAlbum(item, favorite) as T;
-    if (item is Artist) return _copyArtist(item, favorite) as T;
-    if (item is Playlist) return _copyPlaylist(item, favorite) as T;
-    return item;
+    final projected = switch (item) {
+      Track() => _copyTrack(item, favorite),
+      Album() => _copyAlbum(item, favorite),
+      Artist() => _copyArtist(item, favorite),
+      Playlist() => _copyPlaylist(item, favorite),
+      _ => item,
+    };
+    if (!identical(projected, item) && item.providerMappings.isNotEmpty) {
+      ItemProviderSelection.copyToFavoriteProjection(item, projected);
+    }
+    return projected as T;
   }
 
   Future<void> setFavorite(Iterable<MediaItem> items, bool favorite) async {
@@ -147,7 +223,7 @@ class UserData extends ChangeNotifier {
     if (values.isEmpty) return;
     final change = _PendingFavoriteChange(values, favorite);
     _pendingFavorites.add(change);
-    _favoritesChanges.notifyListeners();
+    _notifyFavoritesChanged();
     notifyListeners();
     try {
       await _mutateUserData(
@@ -163,7 +239,7 @@ class UserData extends ChangeNotifier {
         _pendingFavorites.removeAt(0);
       }
       if (!_isDisposed) {
-        _favoritesChanges.notifyListeners();
+        _notifyFavoritesChanged();
         notifyListeners();
       }
     }
@@ -216,8 +292,7 @@ class UserData extends ChangeNotifier {
     if (playlistId.trim().isEmpty) return false;
     final List<Track> values = <Track>[];
     for (final track in tracks) {
-      final selection = ItemProviderSelection.forItem(track);
-      await selection.initialize();
+      final selection = ItemProviderSelection.forItem(track)..initialize();
       if ((selection.selectedUri ?? '').trim().isNotEmpty) {
         values.add(track);
       }
@@ -360,7 +435,11 @@ class UserData extends ChangeNotifier {
             _needsSnapshotRefresh = false;
           }
         } catch (_) {
-          if (!_isDisposed && !_needsSnapshotRefresh) rethrow;
+          if (!_isDisposed && !_needsSnapshotRefresh) {
+            // A later page visit must retry even when an older snapshot exists.
+            _needsSnapshotRefresh = true;
+            rethrow;
+          }
         }
       }
     } finally {
@@ -373,7 +452,7 @@ class UserData extends ChangeNotifier {
     final playlistsChanged = _isLoadingPlaylists != isLoading;
     _isLoadingFavorites = isLoading;
     _isLoadingPlaylists = isLoading;
-    if (favoritesChanged) _favoritesChanges.notifyListeners();
+    if (favoritesChanged) _notifyFavoritesChanged();
     if (playlistsChanged) _playlistsChanges.notifyListeners();
   }
 
@@ -410,7 +489,7 @@ class UserData extends ChangeNotifier {
     if (includesFavorites) {
       _favoriteOverrides = {
         for (final entry in _listOfMaps(snapshot['favorite_overrides']))
-          for (final key in _itemIdentityKeys(
+          for (final key in _FavoriteIdentityIndex.providerKeys(
             MediaItem.fromJson(_map(entry['item'])),
           ))
             key: entry['is_favorite'] == true,
@@ -432,18 +511,21 @@ class UserData extends ChangeNotifier {
         _favoriteArtists,
         _readArtists(favorites['artists'], true),
       );
-      final favoriteItems = <MediaItem>[
+    }
+
+    // Status and override changes can reuse the retained media indexes.
+    final haveFavoriteItemsChanged =
+        !identical(previousFavoriteTracks, _favoriteTracks) ||
+        !identical(previousFavoriteAlbums, _favoriteAlbums) ||
+        !identical(previousFavoritePlaylists, _favoritePlaylists) ||
+        !identical(previousFavoriteArtists, _favoriteArtists);
+    if (haveFavoriteItemsChanged) {
+      _confirmedFavorites = _FavoriteIdentityIndex([
         ..._favoriteTracks,
         ..._favoriteAlbums,
         ..._favoritePlaylists,
         ..._favoriteArtists,
-      ];
-      _favoriteIdentityKeys = favoriteItems.expand(_itemIdentityKeys).toSet();
-      _favoriteUriKeys = {
-        for (final item in favoriteItems)
-          if ((item.uri ?? '').trim().isNotEmpty)
-            (item.mediaType, item.uri!.trim()),
-      };
+      ]);
     }
     if (includesPlaylists) {
       _isLoadingPlaylists = snapshot['is_loading_playlists'] == true;
@@ -478,34 +560,29 @@ class UserData extends ChangeNotifier {
     }
     if (includesPlaylists) {
       playlists.sort(_comparePlaylists);
-      _playlists = _retainMediaList(
-        _playlists,
-        List<Playlist>.unmodifiable(playlists),
-      );
+      if (!hasSameMediaListContent(_playlists, playlists)) {
+        _replacePlaylistInventory(playlists);
+      }
       _loadingPlaylistIds = loadingPlaylistIds;
-      _playlistTracksByPlaylistId = Map<String, List<Track>>.unmodifiable(
-        tracksByPlaylist,
-      );
+      _playlistTracksByPlaylistId = tracksByPlaylist;
     }
     final favoritesChanged =
-      hadFavoritesLoadError != _hasFavoritesLoadError ||
+        haveFavoriteItemsChanged ||
+        hadFavoritesLoadError != _hasFavoritesLoadError ||
         previousLoadingFavorites != _isLoadingFavorites ||
         previousLoadedFavorites != _hasLoadedFavorites ||
-        !mapEquals(previousOverrides, _favoriteOverrides) ||
-        !identical(previousFavoriteTracks, _favoriteTracks) ||
-        !identical(previousFavoriteAlbums, _favoriteAlbums) ||
-        !identical(previousFavoritePlaylists, _favoritePlaylists) ||
-        !identical(previousFavoriteArtists, _favoriteArtists);
+        !mapEquals(previousOverrides, _favoriteOverrides);
     final playlistsChanged =
-      hadPlaylistsLoadError != _hasPlaylistsLoadError ||
+        hadPlaylistsLoadError != _hasPlaylistsLoadError ||
         previousLoadingPlaylists != _isLoadingPlaylists ||
         !identical(previousPlaylists, _playlists);
     final changedPlaylistIds = <String>{
-      for (final itemId in {...previousTracks.keys, ...tracksByPlaylist.keys})
-        if (!identical(previousTracks[itemId], tracksByPlaylist[itemId]) ||
-            previousLoadingIds.contains(itemId) !=
-                loadingPlaylistIds.contains(itemId))
-          itemId,
+      if (includesPlaylists)
+        for (final itemId in {...previousTracks.keys, ...tracksByPlaylist.keys})
+          if (!identical(previousTracks[itemId], tracksByPlaylist[itemId]) ||
+              previousLoadingIds.contains(itemId) !=
+                  loadingPlaylistIds.contains(itemId))
+            itemId,
     };
     final shouldNotify =
         !_hasAppliedSnapshot ||
@@ -513,7 +590,7 @@ class UserData extends ChangeNotifier {
         playlistsChanged ||
         changedPlaylistIds.isNotEmpty;
     _hasAppliedSnapshot = true;
-    if (favoritesChanged) _favoritesChanges.notifyListeners();
+    if (favoritesChanged) _notifyFavoritesChanged();
     if (playlistsChanged) _playlistsChanges.notifyListeners();
     for (final itemId in changedPlaylistIds) {
       _playlistChanges[itemId]?.notifyListeners();
@@ -521,13 +598,20 @@ class UserData extends ChangeNotifier {
     if (shouldNotify) notifyListeners();
   }
 
+  // Publish a sorted inventory before notifying listeners. Match the first
+  // occurrence if a provider returns a duplicate identity.
+  void _replacePlaylistInventory(List<Playlist> playlists) {
+    _playlists = List.unmodifiable(playlists);
+    _playlistIndexes.clear();
+    for (final (index, item) in playlists.indexed) {
+      _playlistIndexes[(item.provider, item.itemId)] ??= index;
+    }
+  }
+
   bool _applyPlaylistSnapshot(Map<String, dynamic> value, int revision) {
     final playlist = Playlist.fromJson(value);
-    final index = _playlists.indexWhere(
-      (item) =>
-          item.itemId == playlist.itemId && item.provider == playlist.provider,
-    );
-    if (index < 0) return false;
+    final index = _playlistIndexes[(playlist.provider, playlist.itemId)];
+    if (index == null) return false;
     _playlistRevisions[playlist.itemId] = revision;
     final previous =
         _playlistTracksByPlaylistId[playlist.itemId] ?? const <Track>[];
@@ -544,15 +628,15 @@ class UserData extends ChangeNotifier {
     if (metadataChanged) {
       final playlists = _playlists.toList();
       playlists[index] = playlist;
-      playlists.sort(_comparePlaylists);
-      _playlists = List.unmodifiable(playlists);
+      if (_comparePlaylists(_playlists[index], playlist) == 0) {
+        _playlists = List.unmodifiable(playlists);
+      } else {
+        playlists.sort(_comparePlaylists);
+        _replacePlaylistInventory(playlists);
+      }
     }
     if (tracksChanged) {
-      _playlistTracksByPlaylistId = Map.unmodifiable({
-        ..._playlistTracksByPlaylistId,
-        playlist.itemId: tracks,
-      });
-      _loadingPlaylistIds = {..._loadingPlaylistIds};
+      _playlistTracksByPlaylistId[playlist.itemId] = tracks;
       if (isLoading) {
         _loadingPlaylistIds.add(playlist.itemId);
       } else {
@@ -597,22 +681,16 @@ class UserData extends ChangeNotifier {
         ).map((json) => _copyArtist(Artist.fromJson(json), favorite)),
       );
 
+  // Normalize native snapshot collections at the bridge boundary.
   Map<String, dynamic> _map(Object? value) => switch (value) {
     Map<String, dynamic> typed => typed,
     Map other => Map<String, dynamic>.from(other),
     _ => const <String, dynamic>{},
   };
-    Iterable<Map<String, dynamic>> _listOfMaps(Object? value) => value is List
+
+  Iterable<Map<String, dynamic>> _listOfMaps(Object? value) => value is List
       ? value.whereType<Map>().map(_map)
       : const <Map<String, dynamic>>[];
-  Iterable<(MediaType, String, String)> _itemIdentityKeys(
-    MediaItem item,
-  ) sync* {
-    yield (item.mediaType, item.provider, item.itemId);
-    for (final mapping in item.providerMappings) {
-      yield (item.mediaType, mapping.providerInstance, mapping.itemId);
-    }
-  }
 
   int _comparePlaylists(Playlist left, Playlist right) {
     final int sortComparison = (left.sortName ?? '').toLowerCase().compareTo(
@@ -623,29 +701,28 @@ class UserData extends ChangeNotifier {
         : left.name.toLowerCase().compareTo(right.name.toLowerCase());
   }
 
-  // Pending UI wishes never change the confirmed native snapshot.
-  bool _isSameFavoriteItem(MediaItem left, MediaItem right) {
-    if (left.mediaType != right.mediaType) return false;
-    final uri = left.uri?.trim() ?? '';
-    if (uri.isNotEmpty && uri == right.uri?.trim()) return true;
-    final keys = _itemIdentityKeys(left).toSet();
-    return _itemIdentityKeys(right).any(keys.contains);
+  // Invalidate before synchronous listeners read the next optimistic snapshot.
+  void _notifyFavoritesChanged() {
+    _pendingFavoriteLists.clear();
+    _favoritesChanges.notifyListeners();
   }
 
   List<T> _projectPendingFavorites<T extends MediaItem>(List<T> confirmed) {
     if (_pendingFavorites.isEmpty) return confirmed;
+    if (_pendingFavoriteLists[T] case final List<T> cached) return cached;
     final projected = confirmed.where(isFavorite).toList();
+    // Removals do not need an additional index of the remaining library.
+    late final included = _FavoriteIdentityIndex(projected);
     for (final change in _pendingFavorites) {
       for (final item in change.items.whereType<T>()) {
-        if (isFavorite(item) &&
-            !projected.any(
-              (candidate) => _isSameFavoriteItem(candidate, item),
-            )) {
-          projected.add(withFavoriteStatus(item));
-        }
+        if (!isFavorite(item) || included.contains(item)) continue;
+        included.add(item);
+        projected.add(withFavoriteStatus(item));
       }
     }
-    return List<T>.unmodifiable(projected);
+    final result = List<T>.unmodifiable(projected);
+    _pendingFavoriteLists[T] = result;
+    return result;
   }
 
   // Favorite projection changes membership only, never playback or provider data.

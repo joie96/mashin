@@ -54,8 +54,7 @@ void main() {
 }
 
 _UiTarget? _presentationTarget(String path) {
-  if (path == 'features/playerbar/playerbar_overlay.dart' ||
-      path == 'features/shared/selection/selection_overlay.dart') {
+  if (path == 'features/shared/selection/selection_overlay.dart') {
     return _UiTarget.mobile;
   }
   final token = _targetToken.firstMatch(path.split('/').last)?.group(1);

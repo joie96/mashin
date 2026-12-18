@@ -64,9 +64,15 @@ class MediaArtworkBackground extends StatelessWidget {
 class MediaImage extends StatefulWidget {
   static const _maximumRetainedBytes = 128 * 1024 * 1024;
   static const _maximumImageSources = 512;
+  static const _maximumArtworkSources = 128;
+  static const _maximumSourceLength = 4096;
+  static final _proxyIdPattern = RegExp(r'^[a-f0-9]{64}$');
   static final _imageSources =
       <(MediaItemImage, String?, int, int, String?), String>{};
+  static final _imageRequests = <String, ImageRequest>{};
+  static final _artworkSources = <(MediaItem, int), String>{};
   static final _retainedImages = <String, _RetainedImage>{};
+  static final _retainedKeysByProxy = <String, Set<String>>{};
   static int _retainedByteCount = 0;
   static Future<MediaItemImage?> Function(MediaItem)? _loadArtwork;
   static Stream<CatalogUpdate>? _artworkUpdates;
@@ -104,13 +110,14 @@ class MediaImage extends StatefulWidget {
     _sourceChangeSubscription = null;
     _clearRetainedImages();
     _imageSources.clear();
+    _imageRequests.clear();
     _loadImage = loader;
     MediaItemImage.cachedImageSource = loader == null
         ? null
         : _createImageSource;
-    ProviderManifestRegistry.cachedIconSource = loader == null
-        ? null
-        : _createImageSource;
+    ProviderManifestRegistry.configureIconSource(
+      loader == null ? null : _createImageSource,
+    );
     _imageChanges.value++;
     final generation = _imageGeneration;
     if (loader != null && invalidations != null) {
@@ -124,12 +131,10 @@ class MediaImage extends StatefulWidget {
     if (loader != null && sourceChanges != null) {
       _sourceChangeSubscription = sourceChanges.listen((proxyId) {
         if (generation == _imageGeneration) {
-          for (final source in _retainedImages.keys.toList()) {
-            if (_retainedImages[source]!.proxyId == proxyId) {
-              _retainedByteCount -= _retainedImages
-                  .remove(source)!
-                  .bytes
-                  .length;
+          final keys = _retainedKeysByProxy.remove(proxyId);
+          if (keys != null) {
+            for (final key in keys) {
+              _removeRetainedImage(key);
             }
           }
           _sourceChanges.value = (_sourceChanges.value.$1 + 1, proxyId);
@@ -151,31 +156,62 @@ class MediaImage extends StatefulWidget {
     String? proxyId,
     Uint8List bytes,
   ) {
-    final previous = _retainedImages.remove(source);
-    if (previous != null) _retainedByteCount -= previous.bytes.length;
-    final retained = previous != null && listEquals(previous.bytes, bytes)
-        ? previous.bytes
-        : bytes;
+    final previous = _retainedImages[source];
+    final hasSameBytes = previous != null && listEquals(previous.bytes, bytes);
+    if (hasSameBytes && previous.proxyId == proxyId) {
+      return _readRetainedImage(source)!;
+    }
+    if (previous != null) _removeRetainedImage(source);
+    final retained = hasSameBytes ? previous.bytes : bytes;
     if (retained.length > _maximumRetainedBytes) {
       return retained;
     }
     while (_retainedImages.isNotEmpty &&
         _retainedByteCount + retained.length > _maximumRetainedBytes) {
-      final evictedKey = _retainedImages.keys.first;
-      _retainedByteCount -= _retainedImages.remove(evictedKey)!.bytes.length;
+      _removeRetainedImage(_retainedImages.keys.first);
     }
     _retainedImages[source] = _RetainedImage(retained, proxyId);
+    if (proxyId != null) {
+      (_retainedKeysByProxy[proxyId] ??= <String>{}).add(source);
+    }
     _retainedByteCount += retained.length;
     return retained;
   }
 
+  // Replacement, byte-budget eviction and source invalidation retire the
+  // same variant. An invalidation detaches the proxy's entire key set first.
+  static void _removeRetainedImage(String key) {
+    final image = _retainedImages.remove(key)!;
+    _retainedByteCount -= image.bytes.length;
+    final proxyId = image.proxyId;
+    if (proxyId == null) return;
+    final keys = _retainedKeysByProxy[proxyId];
+    if (keys == null) return;
+    keys.remove(key);
+    if (keys.isEmpty) _retainedKeysByProxy.remove(proxyId);
+  }
+
   static void _clearRetainedImages() {
     _retainedImages.clear();
+    _retainedKeysByProxy.clear();
     _retainedByteCount = 0;
   }
 
+  // Limit both the number and length of encoded sources. Large inline images
+  // and artwork with extensive metadata remain owned by the requesting view.
+  static void _rememberSource<K, V>(
+    Map<K, V> entries,
+    K key,
+    V value, {
+    int capacity = _maximumImageSources,
+  }) {
+    if (entries.length >= capacity && !entries.containsKey(key)) {
+      entries.remove(entries.keys.first);
+    }
+    entries[key] = value;
+  }
+
   static String _createImageSource(ImageRequest request) {
-    if (request.image.path.isNotEmpty) return _encodeImageSource(request);
     final key = (
       request.image,
       request.ownerUri,
@@ -185,24 +221,42 @@ class MediaImage extends StatefulWidget {
     );
     final existing = _imageSources[key];
     if (existing != null) return existing;
-    if (_imageSources.length >= _maximumImageSources) {
-      _imageSources.remove(_imageSources.keys.first);
+    final payload = request.toJson();
+    final source = Uri(
+      scheme: 'mashin-image',
+      host: 'model',
+      queryParameters: {
+        'session': '$_imageGeneration',
+        'request': jsonEncode(payload),
+      },
+    ).toString();
+    if (source.length <= _maximumSourceLength) {
+      _rememberSource(_imageSources, key, source);
+      // Use the canonical path and trimmed fields from the wire representation.
+      _rememberSource(_imageRequests, source, ImageRequest.fromJson(payload));
     }
-    return _imageSources[key] = _encodeImageSource(request);
+    return source;
   }
 
-  static String _encodeImageSource(ImageRequest request) => Uri(
-    scheme: 'mashin-image',
-    host: 'model',
-    queryParameters: {
-      'session': '$_imageGeneration',
-      'request': jsonEncode(request.toJson()),
-    },
-  ).toString();
+  /// Eviction never invalidates a URI that is still mounted in the same session.
+  static ImageRequest? _imageRequestForSource(String source) {
+    final existing = _imageRequests[source];
+    if (existing != null) return existing;
+    final parameters = Uri.parse(source).queryParameters;
+    if (parameters['session'] != '$_imageGeneration') return null;
+    final request = ImageRequest.fromJson(
+      jsonDecode(parameters['request']!) as Map<String, dynamic>,
+    );
+    if (source.length <= _maximumSourceLength) {
+      _rememberSource(_imageRequests, source, request);
+    }
+    return request;
+  }
 
+  // Presentation identity survives transport changes within a loader session.
   static String _retainedImageKey(String source, ImageRequest request) {
     final proxyId = request.image.proxyId?.trim();
-    if (proxyId != null && RegExp(r'^[a-f0-9]{64}$').hasMatch(proxyId)) {
+    if (proxyId != null && _proxyIdPattern.hasMatch(proxyId)) {
       return jsonEncode([_imageGeneration, 'proxy', proxyId, request.size]);
     }
     final reference = request.image.cachedInline;
@@ -243,26 +297,17 @@ class MediaImage extends StatefulWidget {
 
   static bool _hasSameImageIdentity(String previous, String current) {
     try {
-      final previousUri = Uri.parse(previous);
-      final currentUri = Uri.parse(current);
-      if (previousUri.scheme == 'mashin-artwork' &&
-          currentUri.scheme == 'mashin-artwork') {
+      if (previous.startsWith('mashin-artwork:') &&
+          current.startsWith('mashin-artwork:')) {
         return _retainedArtworkKey(previous) == _retainedArtworkKey(current);
       }
-      if (previousUri.scheme != 'mashin-image' ||
-          currentUri.scheme != 'mashin-image' ||
-          previousUri.queryParameters['session'] !=
-              currentUri.queryParameters['session']) {
+      if (!previous.startsWith('mashin-image:') ||
+          !current.startsWith('mashin-image:')) {
         return false;
       }
-      final previousRequest = ImageRequest.fromJson(
-        jsonDecode(previousUri.queryParameters['request']!)
-            as Map<String, dynamic>,
-      );
-      final currentRequest = ImageRequest.fromJson(
-        jsonDecode(currentUri.queryParameters['request']!)
-            as Map<String, dynamic>,
-      );
+      final previousRequest = _imageRequestForSource(previous);
+      final currentRequest = _imageRequestForSource(current);
+      if (previousRequest == null || currentRequest == null) return false;
       return _retainedImageKey(previous, previousRequest) ==
           _retainedImageKey(current, currentRequest);
     } catch (_) {
@@ -277,6 +322,7 @@ class MediaImage extends StatefulWidget {
     Stream<CatalogReadChange>? catalogReadChanges,
   }) {
     _artworkGeneration++;
+    _artworkSources.clear();
     _loadArtwork = loader;
     _artworkUpdates = catalogUpdates;
     _artworkReadChanges = catalogReadChanges;
@@ -287,6 +333,9 @@ class MediaImage extends StatefulWidget {
   }
 
   static String? _createArtworkSource(MediaItem item, int size) {
+    final key = (item, size);
+    final existing = _artworkSources[key];
+    if (existing != null) return existing;
     if (item.itemId.isEmpty ||
         !item.providerMappings.any(
           (mapping) =>
@@ -295,7 +344,7 @@ class MediaImage extends StatefulWidget {
         )) {
       return null;
     }
-    return Uri(
+    final source = Uri(
       scheme: 'mashin-artwork',
       host: item.mediaType.name,
       pathSegments: [item.provider, item.itemId],
@@ -305,6 +354,15 @@ class MediaImage extends StatefulWidget {
         'item': jsonEncode(createMusicAssistantMediaItemPayload(item)),
       },
     ).toString();
+    if (source.length <= _maximumSourceLength) {
+      _rememberSource(
+        _artworkSources,
+        key,
+        source,
+        capacity: _maximumArtworkSources,
+      );
+    }
+    return source;
   }
 
   const MediaImage({
@@ -315,14 +373,63 @@ class MediaImage extends StatefulWidget {
     this.cacheWidth,
     this.cacheHeight,
     this.isBackground = false,
-  });
+  }) : _embedded = null;
 
+  /// A request created for a previous loader must never enter a new session.
+  MediaImage.embedded({
+    super.key,
+    required ImageRequest request,
+    required this.fit,
+    required this.fallback,
+    this.cacheWidth,
+    this.cacheHeight,
+    this.isBackground = false,
+  }) : assert(request.image.path.startsWith('data:image/')),
+       source = request.image.path,
+       _embedded = (generation: _imageGeneration, request: request);
+
+  final ({int generation, ImageRequest request})? _embedded;
   final String source;
   final BoxFit fit;
   final Widget fallback;
   final int? cacheWidth;
   final int? cacheHeight;
   final bool isBackground;
+
+  // Private playlist collages can contain hundreds of kilobytes. Keep them
+  // on the model until the request reaches the native image loader.
+  static ImageRequest? embeddedPlaylistCover(
+    Playlist? playlist, {
+    int size = 512,
+  }) {
+    final image = playlist?.primaryImage;
+    if (_loadImage == null ||
+        image == null ||
+        !image.path.startsWith('data:image/')) {
+      return null;
+    }
+    return ImageRequest(
+      image: image,
+      ownerUri: playlist?.uri,
+      size: MediaItemImage.mapToAllowedSize(size),
+    );
+  }
+
+  // Metadata and track changes may rebuild a banner with the same model.
+  // Never compare two large inline payloads during a widget update.
+  bool _hasSameSource(MediaImage previous) {
+    final current = _embedded;
+    final old = previous._embedded;
+    if (current == null) return old == null && source == previous.source;
+    if (old == null || old.generation != current.generation) return false;
+    final request = current.request;
+    final other = old.request;
+    return identical(request.image, other.image) &&
+        request.ownerUri == other.ownerUri &&
+        request.size == other.size &&
+        request.position == other.position &&
+        request.providerIconRole == other.providerIconRole;
+  }
 
   @override
   State<MediaImage> createState() => _MediaImageState();
@@ -370,6 +477,8 @@ class MediaPageImagePreload extends StatelessWidget {
                   valueListenable: ProviderManifestRegistry.changes,
                   builder: (context, _, _) {
                     final sources = <String>{};
+                    final embedded =
+                        <(MediaItemImage, String?), ImageRequest>{};
                     for (final start in [
                       pageStart - pageSize,
                       pageStart + pageSize,
@@ -382,11 +491,21 @@ class MediaPageImagePreload extends StatelessWidget {
                           _ => null,
                         };
                         if (mediaItem == null) continue;
-                        final image = item is QueueItem
-                            ? item.imageUriForSize(imageSize)
-                            : mediaItem.imageUriForSize(imageSize);
-                        if (image != null && image.isNotEmpty) {
-                          sources.add(image);
+                        final request = item is Playlist
+                            ? MediaImage.embeddedPlaylistCover(
+                                item,
+                                size: imageSize,
+                              )
+                            : null;
+                        if (request != null) {
+                          embedded[(request.image, request.ownerUri)] = request;
+                        } else {
+                          final image = item is QueueItem
+                              ? item.imageUriForSize(imageSize)
+                              : mediaItem.imageUriForSize(imageSize);
+                          if (image != null && image.isNotEmpty) {
+                            sources.add(image);
+                          }
                         }
                         final providers = {
                           mediaItem.provider,
@@ -408,6 +527,16 @@ class MediaPageImagePreload extends StatelessWidget {
                       dimension: 1,
                       child: Stack(
                         children: [
+                          for (final entry in embedded.entries)
+                            Positioned.fill(
+                              key: ValueKey(entry.key),
+                              child: MediaImage.embedded(
+                                request: entry.value,
+                                fit: BoxFit.contain,
+                                fallback: const SizedBox.shrink(),
+                                isBackground: true,
+                              ),
+                            ),
                           for (final source in sources)
                             Positioned.fill(
                               child: MediaImage(
@@ -449,6 +578,7 @@ class _MediaImageState extends State<MediaImage>
   int _imageLoadGeneration = 0;
   List<ScrollPosition> _scrollPositions = [];
   ScrollPosition? _validationWaitPosition;
+  bool _isTrackingViewport = false;
   bool _isInViewport = true;
   bool _isNearViewport = true;
   bool _isBackgroundImageRead = false;
@@ -504,13 +634,8 @@ class _MediaImageState extends State<MediaImage>
     });
     if (!listEquals(positions, _scrollPositions)) {
       _stopWaitingForScrollEnd();
-      for (final position in _scrollPositions) {
-        position.removeListener(_scheduleViewportCheck);
-      }
+      _setViewportTracking(false);
       _scrollPositions = positions;
-      for (final position in positions) {
-        position.addListener(_scheduleViewportCheck);
-      }
     }
     if (positions.isNotEmpty && _initialLayout == null) {
       _initialLayout = Completer<void>();
@@ -524,14 +649,45 @@ class _MediaImageState extends State<MediaImage>
     }
   }
 
+  // Only offscreen reads awaiting promotion or a retry depend on scroll ticks.
+  // Session and source changes always schedule their own geometry check.
+  void _setViewportTracking(bool shouldTrack) {
+    if (_isTrackingViewport == shouldTrack) return;
+    _isTrackingViewport = shouldTrack;
+    for (final position in _scrollPositions) {
+      if (shouldTrack) {
+        position.addListener(_scheduleViewportCheck);
+      } else {
+        position.removeListener(_scheduleViewportCheck);
+      }
+    }
+  }
+
+  void _updateTrackingAfterRead() {
+    if (!_isVisible || !_requiresImageLoading) {
+      _setViewportTracking(false);
+    } else if (!_isLoadingImage && !_isLoadingArtwork) {
+      _setViewportTracking(true);
+    }
+  }
+
   // Layout, not cache-extent construction, determines the interactive artwork lane.
   void _scheduleViewportCheck() {
     if (!_isVisible || !_requiresImageLoading || _isViewportCheckQueued) return;
+    // Initial layout unblocks pending reads. After that only background
+    // reads eligible for promotion need to track the moving viewport.
+    if (_initialLayout?.isCompleted != false) {
+      if (_isLoadingImage && (!_isBackgroundImageRead || widget.isBackground)) {
+        return;
+      }
+      if (_isLoadingArtwork && _resolvedSource == null) return;
+    }
     _isViewportCheckQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _isViewportCheckQueued = false;
       if (!mounted || !_isVisible) return;
       if (!_requiresImageLoading) {
+        _setViewportTracking(false);
         if (_initialLayout != null && !_initialLayout!.isCompleted) {
           _initialLayout!.complete();
         }
@@ -561,6 +717,9 @@ class _MediaImageState extends State<MediaImage>
         _isInViewport = !visibleBounds.isEmpty;
         _isNearViewport = !prefetchBounds.isEmpty;
       }
+      _setViewportTracking(
+        !_isNearViewport || (!_isInViewport && !widget.isBackground),
+      );
       if (_initialLayout != null && !_initialLayout!.isCompleted) {
         _initialLayout!.complete();
       }
@@ -580,7 +739,7 @@ class _MediaImageState extends State<MediaImage>
   @override
   void didUpdateWidget(covariant MediaImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.source != widget.source) {
+    if (!widget._hasSameSource(oldWidget)) {
       final shouldRetainBytes = MediaImage._hasSameImageIdentity(
         oldWidget.source,
         widget.source,
@@ -594,6 +753,8 @@ class _MediaImageState extends State<MediaImage>
       _hasCompletedLocalImageRead = false;
       _requiresImageRefresh = false;
       if (!shouldRetainBytes) _bytes = null;
+      _resumeImageLoading();
+    } else if (oldWidget.isBackground != widget.isBackground) {
       _resumeImageLoading();
     }
   }
@@ -613,9 +774,6 @@ class _MediaImageState extends State<MediaImage>
 
   @override
   void dispose() {
-    for (final position in _scrollPositions) {
-      position.removeListener(_scheduleViewportCheck);
-    }
     if (_initialLayout != null && !_initialLayout!.isCompleted) {
       _initialLayout!.complete();
     }
@@ -628,6 +786,7 @@ class _MediaImageState extends State<MediaImage>
 
   // Hiding releases read ownership without forgetting completed local delivery.
   void _cancelArtwork() {
+    _setViewportTracking(false);
     _stopWaitingForScrollEnd();
     _loadGeneration++;
     _imageLoadGeneration++;
@@ -689,7 +848,12 @@ class _MediaImageState extends State<MediaImage>
       setState(() => _bytes = retained);
     }
     if (_initialLayout != null) await _initialLayout!.future;
-    if (!mounted || !_isVisible || !_isNearViewport) return;
+    if (!mounted ||
+        !_isVisible ||
+        !_isNearViewport ||
+        source != widget.source) {
+      return;
+    }
     if (_resolvedSource != null) {
       unawaited(_loadImageSource(_resolvedSource!));
       if (_hasLoadedArtwork) return;
@@ -824,7 +988,10 @@ class _MediaImageState extends State<MediaImage>
         if (updates != null) updates.cancel(),
         if (readChanges != null) readChanges.cancel(),
       ]);
-      if (generation == _loadGeneration) _isLoadingArtwork = false;
+      if (generation == _loadGeneration) {
+        _isLoadingArtwork = false;
+        _updateTrackingAfterRead();
+      }
     }
   }
 
@@ -847,12 +1014,14 @@ class _MediaImageState extends State<MediaImage>
         sessionGeneration == MediaImage._imageGeneration;
     try {
       final ImageRequest request;
-      if (source.startsWith('mashin-image:')) {
-        final uri = Uri.parse(source);
-        if (uri.queryParameters['session'] != '$sessionGeneration') return;
-        request = ImageRequest.fromJson(
-          jsonDecode(uri.queryParameters['request']!) as Map<String, dynamic>,
-        );
+      final embedded = widget._embedded;
+      if (embedded != null) {
+        if (embedded.generation != sessionGeneration) return;
+        request = embedded.request;
+      } else if (source.startsWith('mashin-image:')) {
+        final parsed = MediaImage._imageRequestForSource(source);
+        if (parsed == null) return;
+        request = parsed;
       } else if (MediaItemImage.isProxyUrl(source)) {
         final uri = Uri.parse(source);
         request = ImageRequest(
@@ -952,6 +1121,8 @@ class _MediaImageState extends State<MediaImage>
           _hasCompletedLocalImageRead = false;
           _requiresImageRefresh = false;
           _resumeImageLoading();
+        } else {
+          _updateTrackingAfterRead();
         }
       }
     }

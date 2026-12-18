@@ -10,6 +10,7 @@ import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
 import '../shared/context_menu/context_menu_mobile.dart';
+import '../shared/context_menu/playlist_menu_actions.dart';
 import '../shared/selection/selection_controller.dart';
 import '../shared/detail_page_lifecycle.dart';
 import '../core/core_userdata.dart';
@@ -179,18 +180,11 @@ class _PlaylistDetailPageMobileState extends State<PlaylistDetailPageMobile>
           ContextMenuAction.submenu(
             label: 'Zu Wiedergabeliste hinzufügen',
             icon: Icons.playlist_add_outlined,
-            children: playlists
-                .map(
-                  (Playlist playlist) => ContextMenuAction(
-                    label: playlist.name,
-                    icon: Icons.playlist_play_outlined,
-                    onSelected: () => _controller.addTracksToPlaylist(
-                      playlist.itemId,
-                      tracks,
-                    ),
-                  ),
-                )
-                .toList(growable: false),
+            children: PlaylistMenuActions(
+              playlists: playlists,
+              tracks: tracks,
+              addPlaylistTracks: _controller.addTracksToPlaylist,
+            ),
           ),
         );
       }
@@ -354,9 +348,15 @@ class _PlaylistDetailPageMobileState extends State<PlaylistDetailPageMobile>
   Widget build(BuildContext context) {
     final MashinColors colors = context.mashinColors;
     final Playlist? playlist = _controller.playlist;
-    final String? imageUri = playlist?.imageUri;
     final bool isLoadingMetadata = _controller.isLoadingMetadata;
-    final bool hasImage = imageUri != null && imageUri.trim().isNotEmpty;
+    final embedded = MediaImage.embeddedPlaylistCover(playlist);
+    final imageUri = embedded == null ? playlist?.imageUri : null;
+    final hasImage = embedded != null || (imageUri?.trim().isNotEmpty ?? false);
+    final fallback = Icon(
+      Icons.queue_music_outlined,
+      color: colors.textSecondary,
+      size: 72,
+    );
 
     return Container(
       color: colors.bgPrimary,
@@ -379,27 +379,20 @@ class _PlaylistDetailPageMobileState extends State<PlaylistDetailPageMobile>
                         child: Stack(
                           fit: StackFit.expand,
                           children: <Widget>[
-                            isLoadingMetadata
-                                ? Icon(
-                                    Icons.queue_music_outlined,
-                                    color: colors.textSecondary,
-                                    size: 72,
-                                  )
-                                : !hasImage
-                                ? Icon(
-                                    Icons.queue_music_outlined,
-                                    color: colors.textSecondary,
-                                    size: 72,
-                                  )
-                                : MediaImage(
-                                    source: imageUri,
-                                    fit: BoxFit.cover,
-                                    fallback: Icon(
-                                      Icons.queue_music_outlined,
-                                      color: colors.textSecondary,
-                                      size: 72,
-                                    ),
-                                  ),
+                            if (isLoadingMetadata || !hasImage)
+                              fallback
+                            else if (embedded != null)
+                              MediaImage.embedded(
+                                request: embedded,
+                                fit: BoxFit.cover,
+                                fallback: fallback,
+                              )
+                            else
+                              MediaImage(
+                                source: imageUri!,
+                                fit: BoxFit.cover,
+                                fallback: fallback,
+                              ),
                             if (hasImage)
                               Positioned.fill(
                                 child: IgnorePointer(

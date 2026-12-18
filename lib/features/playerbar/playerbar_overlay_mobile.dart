@@ -1,14 +1,16 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' hide RepeatMode;
 
 import '../../app/theme/app_theme.dart';
 import '../core/core_events.dart';
 import '../core/core_models.dart';
-import '../shared/context_menu/context_menu_controller.dart';
 import '../shared/context_menu/context_menu_mobile.dart';
+import '../shared/context_menu/playlist_menu_button.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_image.dart';
+import '../shared/widgets/sliding_overlay.dart';
 import 'playback_seek_slider.dart';
 
 class PlayerBarOverlayMobile extends StatefulWidget {
@@ -16,7 +18,7 @@ class PlayerBarOverlayMobile extends StatefulWidget {
     super.key,
     required this.coreEvents,
     required this.isOpen,
-    required this.openProgress,
+    this.openProgress,
     required this.trackTitle,
     required this.trackSubtitle,
     required this.trackCoverUrl,
@@ -47,7 +49,7 @@ class PlayerBarOverlayMobile extends StatefulWidget {
 
   final MashinCoreBridgeEvents coreEvents;
   final bool isOpen;
-  final double openProgress;
+  final ValueListenable<double>? openProgress;
   final String trackTitle;
   final String trackSubtitle;
   final String? trackCoverUrl;
@@ -81,64 +83,22 @@ class PlayerBarOverlayMobile extends StatefulWidget {
 }
 
 class _PlayerBarOverlayMobileState extends State<PlayerBarOverlayMobile> {
-  static const double _dismissThreshold = 110;
-  static const double _dragResistance = 0.92;
-  static const Duration _animationDuration = Duration(milliseconds: 260);
+  final _isDragging = ValueNotifier(false);
 
-  double _dragOffset = 0;
-  Duration _dragOffsetAnimationDuration = Duration.zero;
-  bool _isDragging = false;
-
-  // The favorite indicator changes independently of playback snapshots.
-  @override
-  void initState() {
-    super.initState();
-    widget.userDataController?.favoritesChanges.addListener(
-      _onFavoritesChanged,
-    );
-  }
-
+  // The drag handle is scoped to the open panel.
   @override
   void didUpdateWidget(covariant PlayerBarOverlayMobile oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.userDataController != widget.userDataController) {
-      oldWidget.userDataController?.favoritesChanges.removeListener(
-        _onFavoritesChanged,
-      );
-      widget.userDataController?.favoritesChanges.addListener(
-        _onFavoritesChanged,
-      );
-    }
-    if (!widget.isOpen && _dragOffset != 0) {
-      _dragOffsetAnimationDuration = Duration.zero;
-    }
-    if (!widget.isOpen && _isDragging) {
-      _isDragging = false;
-    }
+    if (!widget.isOpen) _isDragging.value = false;
   }
 
-  Future<void> _showAddToPlaylistMenu(BuildContext context, Track track) {
-    final UserData? controller = widget.userDataController;
-    if (controller == null || controller.playlists.isEmpty) {
-      return Future<void>.value();
-    }
-
-    return const MobileContextMenuPresenter().showMobileDialog(
-      context: context,
-      title: 'Zu Wiedergabeliste hinzufügen',
-      actions: controller.playlists
-          .map(
-            (Playlist playlist) => ContextMenuAction(
-              label: playlist.name,
-              icon: Icons.playlist_play_outlined,
-              onSelected: () =>
-                  controller.addPlaylistTracks(playlist.itemId, <Track>[track]),
-            ),
-          )
-          .toList(growable: false),
-    );
+  @override
+  void dispose() {
+    _isDragging.dispose();
+    super.dispose();
   }
 
+  // Actions for the track currently displayed by the player.
   void _toggleCurrentTrackFavorite() {
     final Track? track = widget.currentTrack;
     final UserData? controller = widget.userDataController;
@@ -150,83 +110,50 @@ class _PlayerBarOverlayMobileState extends State<PlayerBarOverlayMobile> {
     controller.setFavorite(<Track>[track], !isFavorite);
   }
 
-  @override
-  void dispose() {
-    widget.userDataController?.favoritesChanges.removeListener(
-      _onFavoritesChanged,
-    );
-    super.dispose();
-  }
-
-  void _onFavoritesChanged() {
-    setState(() {});
-  }
-
-  void _handleDragUpdate(DragUpdateDetails details) {
-    if (!widget.isOpen) {
-      return;
-    }
-
-    final double dy = details.delta.dy;
-    if (dy < 0) {
+  // Upward movement opens the queue while downward movement dismisses the player.
+  void _handleDragUpdate(
+    DragUpdateDetails details,
+    ValueChanged<double> dismiss,
+  ) {
+    if (!widget.isOpen) return;
+    final delta = details.delta.dy;
+    dismiss(delta);
+    if (delta < 0) {
       widget.onQueueDragUpdate(
-        -dy * _dragResistance,
+        -delta * 0.92,
         MediaQuery.sizeOf(context).height,
       );
     }
-
-    setState(() {
-      if (dy > 0) {
-        _dragOffsetAnimationDuration = Duration.zero;
-        _dragOffset += dy * _dragResistance;
-        return;
-      }
-
-      if (dy < 0) {
-        _dragOffsetAnimationDuration = Duration.zero;
-        _dragOffset = 0;
-      }
-    });
   }
 
-  void _handleDragStart(DragStartDetails details) {
-    if (widget.isOpen && !_isDragging) {
-      setState(() => _isDragging = true);
-    }
-  }
-
-  void _handleDragEnd(DragEndDetails details) {
-    if (_isDragging) {
-      setState(() => _isDragging = false);
-    }
-    if (!widget.isOpen) {
-      return;
-    }
-
-    final double velocity = details.primaryVelocity ?? 0;
+  void _handleDragEnd(double velocity, ValueChanged<double> finishDismiss) {
+    _isDragging.value = false;
+    if (!widget.isOpen) return;
     widget.onQueueDragEnd(velocity);
-    final bool shouldDismiss =
-        _dragOffset >= _dismissThreshold || velocity > 700;
-
-    if (shouldDismiss) {
-      widget.onClose();
-      return;
-    }
-
-    setState(() {
-      _dragOffsetAnimationDuration = _animationDuration;
-      _dragOffset = 0;
-    });
+    finishDismiss(velocity);
   }
 
-  void _handleDragCancel() {
-    if (_isDragging) {
-      setState(() => _isDragging = false);
-    }
-  }
-
+  // The overlay transform and drag handle update independently of playback controls.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => SlidingOverlay(
+    isOpen: widget.isOpen,
+    openProgress: widget.openProgress,
+    dismissThreshold: 110,
+    hasTopBorder: true,
+    onClose: widget.onClose,
+    onAnimationEnd: widget.onAnimationEnd,
+    buildContent: (update, end) => GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onVerticalDragStart: (_) => _isDragging.value = widget.isOpen,
+      onVerticalDragUpdate: (details) => _handleDragUpdate(details, update),
+      onVerticalDragEnd: (details) =>
+          _handleDragEnd(details.primaryVelocity ?? 0, end),
+      onVerticalDragCancel: () => _handleDragEnd(0, end),
+      child: Builder(builder: _buildControls),
+    ),
+  );
+
+  Widget _buildControls(BuildContext context) {
     final colors = context.mashinColors;
     final bool hasPlaybackSession =
         widget.playbackStateType != PlayState.uninitialized;
@@ -244,382 +171,286 @@ class _PlayerBarOverlayMobileState extends State<PlayerBarOverlayMobile> {
         ? colors.textSecondary
         : colors.accent;
     final Track? track = widget.currentTrack;
-    final bool isFavorite =
-        track != null &&
-        (widget.userDataController?.isFavorite(track) ?? track.favorite);
     final String albumName = track?.album?.name.trim() ?? '';
     final Album? album = track?.album;
     final Artist? artist = track?.artists.firstOrNull;
     final double clampedMaxSeconds = widget.maxSeconds
         .clamp(0, 36000)
         .toDouble();
-    final double effectiveOpenProgress = widget.isOpen
-        ? 1
-        : widget.openProgress.clamp(0, 1).toDouble();
-    final bool isInteractivelyOpening =
-        !widget.isOpen && effectiveOpenProgress > 0;
-
-    return IgnorePointer(
-      ignoring: effectiveOpenProgress == 0,
-      child: Stack(
-        children: <Widget>[
-          Positioned.fill(
-            child: AnimatedOpacity(
-              duration: isInteractivelyOpening
-                  ? Duration.zero
-                  : _animationDuration,
-              curve: Curves.easeOutCubic,
-              opacity: effectiveOpenProgress,
-              child: GestureDetector(
-                onTap: widget.onClose,
-                child: Container(color: Colors.black54),
-              ),
+    return SafeArea(
+      top: true,
+      bottom: true,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+        child: Column(
+          children: <Widget>[
+            ValueListenableBuilder<bool>(
+              valueListenable: _isDragging,
+              builder: (context, isDragging, child) =>
+                  MobileOverlayDragHandle(isDragging: isDragging),
             ),
-          ),
-          Positioned.fill(
-            child: ClipRect(
-              child: AnimatedSlide(
-                duration: isInteractivelyOpening
-                    ? Duration.zero
-                    : _animationDuration,
-                curve: Curves.easeOutCubic,
-                offset: Offset(0, 1 - effectiveOpenProgress),
-                onEnd: () {
-                  if (!widget.isOpen && _dragOffset != 0) {
-                    setState(() {
-                      _dragOffsetAnimationDuration = Duration.zero;
-                      _dragOffset = 0;
-                    });
-                  }
-                  widget.onAnimationEnd();
-                },
-                child: AnimatedSlide(
-                  duration: _dragOffsetAnimationDuration,
-                  curve: Curves.easeOutCubic,
-                  offset: Offset(
-                    0,
-                    MediaQuery.sizeOf(context).height <= 0
-                        ? 0
-                        : _dragOffset / MediaQuery.sizeOf(context).height,
-                  ),
-                  child: GestureDetector(
-                    /// Down closes the expanded player; up promotes the view to the queue.
-                    onVerticalDragStart: _handleDragStart,
-                    onVerticalDragUpdate: _handleDragUpdate,
-                    onVerticalDragEnd: _handleDragEnd,
-                    onVerticalDragCancel: _handleDragCancel,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: colors.bgSecondary,
-                        border: Border(top: BorderSide(color: colors.border)),
-                      ),
-                      child: SafeArea(
-                        top: true,
-                        bottom: true,
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
-                          child: Column(
-                            children: <Widget>[
-                              MobileOverlayDragHandle(isDragging: _isDragging),
-                              const SizedBox(height: 16),
-                              Expanded(
-                                child: Center(
-                                  child: OverflowBox(
-                                    maxWidth: MediaQuery.sizeOf(context).width,
-                                    child: SizedBox(
-                                      width: MediaQuery.sizeOf(context).width,
-                                      child: _SwipeablePlayerArtwork(
-                                        key: ValueKey(
-                                          widget.playbackQueue.queueId,
-                                        ),
-                                        coverUrl: widget.trackCoverUrl,
-                                        queue: widget.playbackQueue,
-                                        onPrevious: widget.onPrevious,
-                                        onNext: widget.onNext,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 18),
-                              Text(
-                                widget.trackTitle,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: colors.textPrimary,
-                                  fontFamily: 'PoppinsRegular',
-                                  fontSize: 24,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              if (albumName.isNotEmpty) ...<Widget>[
-                                _PlayerOverlayLinkText(
-                                  text: albumName,
-                                  color: colors.textTertiary,
-                                  onTap: album == null
-                                      ? null
-                                      : () => widget.onOpenAlbum?.call(album),
-                                ),
-                                const SizedBox(height: 6),
-                              ],
-                              _PlayerOverlayLinkText(
-                                text: widget.trackSubtitle,
-                                color: colors.textSecondary,
-                                onTap: artist == null
-                                    ? null
-                                    : () => widget.onOpenArtist?.call(artist),
-                              ),
-                              const SizedBox(height: 30),
-                              Center(
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 400,
-                                  ),
-                                  child: PlaybackProgressBuilder(
-                                    coreEvents: widget.coreEvents,
-                                    builder: (context, state) {
-                                      final clampedCurrentSeconds =
-                                          ((state.positionMillis ?? 0) / 1000)
-                                              .clamp(
-                                                0,
-                                                clampedMaxSeconds > 0
-                                                    ? clampedMaxSeconds
-                                                    : 1,
-                                              )
-                                              .toDouble();
-                                      return Row(
-                                        children: <Widget>[
-                                          Text(
-                                            _formatSeconds(
-                                              clampedCurrentSeconds,
-                                            ),
-                                            style: TextStyle(
-                                              color: colors.textTertiary,
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 10),
-                                          Expanded(
-                                            child: SliderTheme(
-                                              data: SliderTheme.of(context).copyWith(
-                                                trackHeight: 3,
-                                                thumbShape:
-                                                    const RoundSliderThumbShape(
-                                                      enabledThumbRadius: 7,
-                                                      disabledThumbRadius: 7,
-                                                    ),
-                                                overlayShape:
-                                                    const RoundSliderOverlayShape(
-                                                      overlayRadius: 10,
-                                                    ),
-                                                thumbColor: colors.accent,
-                                                activeTrackColor: colors.accent,
-                                                secondaryActiveTrackColor:
-                                                    colors.accent.withValues(
-                                                      alpha: 0.35,
-                                                    ),
-                                                inactiveTrackColor:
-                                                    colors.bgTertiary,
-                                              ),
-                                              child: PlaybackSeekSlider(
-                                                value: clampedCurrentSeconds,
-                                                bufferedValue:
-                                                    clampedMaxSeconds > 0 &&
-                                                        state.bufferedPositionMillis !=
-                                                            null
-                                                    ? state.bufferedPositionMillis! /
-                                                          1000
-                                                    : null,
-                                                min: 0,
-                                                max: clampedMaxSeconds > 0
-                                                    ? clampedMaxSeconds
-                                                    : 1,
-                                                enabled: hasPlaybackSession,
-                                                onSeek: widget.onSeek,
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 10),
-                                          Text(
-                                            _formatSeconds(clampedMaxSeconds),
-                                            style: TextStyle(
-                                              color: colors.textTertiary,
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                        ],
-                                      );
-                                    },
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 22),
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: <Widget>[
-                                  _MobileOverlayIconButton(
-                                    icon: Icons.shuffle_outlined,
-                                    onTap: hasPlaybackSession
-                                        ? () => unawaited(
-                                            widget.onToggleShuffle(),
-                                          )
-                                        : null,
-                                    color: isShuffleActive
-                                        ? colors.accent
-                                        : colors.textSecondary,
-                                  ),
-                                  const Flexible(child: SizedBox(width: 28)),
-                                  _MobileOverlayIconButton(
-                                    icon: Icons.skip_previous_sharp,
-                                    iconSize: 26,
-                                    onTap: hasPlaybackSession
-                                        ? () => unawaited(widget.onPrevious())
-                                        : null,
-                                    color: colors.textPrimary,
-                                  ),
-                                  const Flexible(child: SizedBox(width: 28)),
-                                  _MobileOverlayIconButton(
-                                    size: 60,
-                                    iconSize: 34,
-                                    icon: isPlaying
-                                        ? Icons.pause_sharp
-                                        : Icons.play_arrow_sharp,
-                                    onTap: isBusy
-                                        ? null
-                                        : () => unawaited(
-                                            widget.onTogglePlayPause(),
-                                          ),
-                                    color: colors.onAccent,
-                                    backgroundColor: colors.accent,
-                                    child: isBusy
-                                        ? SizedBox(
-                                            width: 24,
-                                            height: 24,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                              valueColor:
-                                                  AlwaysStoppedAnimation<Color>(
-                                                    colors.onAccent,
-                                                  ),
-                                            ),
-                                          )
-                                        : null,
-                                  ),
-                                  const Flexible(child: SizedBox(width: 28)),
-                                  _MobileOverlayIconButton(
-                                    icon: Icons.skip_next_sharp,
-                                    iconSize: 26,
-                                    onTap: hasPlaybackSession
-                                        ? () => unawaited(widget.onNext())
-                                        : null,
-                                    color: colors.textPrimary,
-                                  ),
-                                  const Flexible(child: SizedBox(width: 28)),
-                                  _MobileOverlayIconButton(
-                                    icon: repeatIcon,
-                                    onTap: hasPlaybackSession
-                                        ? () => unawaited(
-                                            widget.onToggleRepeatMode(),
-                                          )
-                                        : null,
-                                    color: repeatColor,
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 34),
-                              Wrap(
-                                alignment: WrapAlignment.center,
-                                spacing: 14,
-                                runSpacing: 10,
-                                children: <Widget>[
-                                  Builder(
-                                    builder: (BuildContext menuContext) =>
-                                        _MobileOverlayIconButton(
-                                          icon: Icons.add_outlined,
-                                          onTap:
-                                              track == null ||
-                                                  widget.userDataController ==
-                                                      null ||
-                                                  widget
-                                                      .userDataController!
-                                                      .playlists
-                                                      .isEmpty
-                                              ? null
-                                              : () => unawaited(
-                                                  _showAddToPlaylistMenu(
-                                                    menuContext,
-                                                    track,
-                                                  ),
-                                                ),
-                                          color: colors.textSecondary,
-                                        ),
-                                  ),
-                                  _MobileOverlayIconButton(
-                                    icon: isFavorite
-                                        ? Icons.favorite_outlined
-                                        : Icons.favorite_border_outlined,
-                                    onTap:
-                                        track == null ||
-                                            widget.userDataController == null
-                                        ? null
-                                        : _toggleCurrentTrackFavorite,
-                                    color: isFavorite
-                                        ? colors.accent
-                                        : colors.textSecondary,
-                                  ),
-                                  _MobileOverlayIconButton(
-                                    icon: Icons.queue_music_outlined,
-                                    onTap: widget.onOpenQueue,
-                                    color: colors.textSecondary,
-                                  ),
-                                  _MobileOverlayIconButton(
-                                    icon: Icons.cell_tower_outlined,
-                                    onTap: hasPlaybackSession
-                                        ? () => unawaited(
-                                            widget.onToggleDontStopTheMusic(),
-                                          )
-                                        : null,
-                                    color: widget.dontStopTheMusicEnabled
-                                        ? colors.accent
-                                        : colors.textSecondary,
-                                  ),
-                                  if (widget.onOpenPlaybackDevices != null)
-                                    Builder(
-                                      builder: (buttonContext) => Tooltip(
-                                        message: 'Wiedergabegerät wechseln',
-                                        child: _MobileOverlayIconButton(
-                                          icon: Icons.devices_outlined,
-                                          onTap: () => widget.onOpenPlaybackDevices!(buttonContext),
-                                          color: colors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                  Builder(
-                                    builder: (BuildContext menuContext) =>
-                                        _MobileOverlayIconButton(
-                                          icon: Icons.tune_outlined,
-                                          onTap: () => widget
-                                              .onOpenAudioOptions(menuContext),
-                                          color: colors.textSecondary,
-                                        ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
+            const SizedBox(height: 16),
+            Expanded(
+              child: Center(
+                child: OverflowBox(
+                  maxWidth: MediaQuery.sizeOf(context).width,
+                  child: SizedBox(
+                    width: MediaQuery.sizeOf(context).width,
+                    child: _SwipeablePlayerArtwork(
+                      key: ValueKey(widget.playbackQueue.queueId),
+                      coverUrl: widget.trackCoverUrl,
+                      queue: widget.playbackQueue,
+                      onPrevious: widget.onPrevious,
+                      onNext: widget.onNext,
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+            const SizedBox(height: 18),
+            Text(
+              widget.trackTitle,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: colors.textPrimary,
+                fontFamily: 'PoppinsRegular',
+                fontSize: 24,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 6),
+            if (albumName.isNotEmpty) ...<Widget>[
+              _PlayerOverlayLinkText(
+                text: albumName,
+                color: colors.textTertiary,
+                onTap: album == null
+                    ? null
+                    : () => widget.onOpenAlbum?.call(album),
+              ),
+              const SizedBox(height: 6),
+            ],
+            _PlayerOverlayLinkText(
+              text: widget.trackSubtitle,
+              color: colors.textSecondary,
+              onTap: artist == null
+                  ? null
+                  : () => widget.onOpenArtist?.call(artist),
+            ),
+            const SizedBox(height: 30),
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 400),
+                child: PlaybackProgressBuilder(
+                  coreEvents: widget.coreEvents,
+                  builder: (context, state) {
+                    final clampedCurrentSeconds =
+                        ((state.positionMillis ?? 0) / 1000)
+                            .clamp(
+                              0,
+                              clampedMaxSeconds > 0 ? clampedMaxSeconds : 1,
+                            )
+                            .toDouble();
+                    return Row(
+                      children: <Widget>[
+                        Text(
+                          _formatSeconds(clampedCurrentSeconds),
+                          style: TextStyle(
+                            color: colors.textTertiary,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: SliderTheme(
+                            data: SliderTheme.of(context).copyWith(
+                              trackHeight: 3,
+                              thumbShape: const RoundSliderThumbShape(
+                                enabledThumbRadius: 7,
+                                disabledThumbRadius: 7,
+                              ),
+                              overlayShape: const RoundSliderOverlayShape(
+                                overlayRadius: 10,
+                              ),
+                              thumbColor: colors.accent,
+                              activeTrackColor: colors.accent,
+                              secondaryActiveTrackColor: colors.accent
+                                  .withValues(alpha: 0.35),
+                              inactiveTrackColor: colors.bgTertiary,
+                            ),
+                            child: PlaybackSeekSlider(
+                              value: clampedCurrentSeconds,
+                              bufferedValue:
+                                  clampedMaxSeconds > 0 &&
+                                      state.bufferedPositionMillis != null
+                                  ? state.bufferedPositionMillis! / 1000
+                                  : null,
+                              min: 0,
+                              max: clampedMaxSeconds > 0
+                                  ? clampedMaxSeconds
+                                  : 1,
+                              enabled: hasPlaybackSession,
+                              onSeek: widget.onSeek,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          _formatSeconds(clampedMaxSeconds),
+                          style: TextStyle(
+                            color: colors.textTertiary,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 22),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                _MobileOverlayIconButton(
+                  icon: Icons.shuffle_outlined,
+                  onTap: hasPlaybackSession
+                      ? () => unawaited(widget.onToggleShuffle())
+                      : null,
+                  color: isShuffleActive ? colors.accent : colors.textSecondary,
+                ),
+                const Flexible(child: SizedBox(width: 28)),
+                _MobileOverlayIconButton(
+                  icon: Icons.skip_previous_sharp,
+                  iconSize: 26,
+                  onTap: hasPlaybackSession
+                      ? () => unawaited(widget.onPrevious())
+                      : null,
+                  color: colors.textPrimary,
+                ),
+                const Flexible(child: SizedBox(width: 28)),
+                _MobileOverlayIconButton(
+                  size: 60,
+                  iconSize: 34,
+                  icon: isPlaying ? Icons.pause_sharp : Icons.play_arrow_sharp,
+                  onTap: isBusy
+                      ? null
+                      : () => unawaited(widget.onTogglePlayPause()),
+                  color: colors.onAccent,
+                  backgroundColor: colors.accent,
+                  child: isBusy
+                      ? SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              colors.onAccent,
+                            ),
+                          ),
+                        )
+                      : null,
+                ),
+                const Flexible(child: SizedBox(width: 28)),
+                _MobileOverlayIconButton(
+                  icon: Icons.skip_next_sharp,
+                  iconSize: 26,
+                  onTap: hasPlaybackSession
+                      ? () => unawaited(widget.onNext())
+                      : null,
+                  color: colors.textPrimary,
+                ),
+                const Flexible(child: SizedBox(width: 28)),
+                _MobileOverlayIconButton(
+                  icon: repeatIcon,
+                  onTap: hasPlaybackSession
+                      ? () => unawaited(widget.onToggleRepeatMode())
+                      : null,
+                  color: repeatColor,
+                ),
+              ],
+            ),
+            const SizedBox(height: 34),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 14,
+              runSpacing: 10,
+              children: <Widget>[
+                PlaylistMenuButton(
+                  track: track,
+                  userDataController: widget.userDataController,
+                  showMenu: ({required context, required actions}) =>
+                      const MobileContextMenuPresenter().showMobileDialog(
+                        context: context,
+                        title: 'Zu Wiedergabeliste hinzufügen',
+                        actions: actions,
+                      ),
+                  builder: (onPressed) => _MobileOverlayIconButton(
+                    icon: Icons.add_outlined,
+                    onTap: onPressed,
+                    color: colors.textSecondary,
+                  ),
+                ),
+                ListenableBuilder(
+                  listenable: Listenable.merge([
+                    widget.userDataController?.favoritesChanges,
+                  ]),
+                  builder: (context, _) {
+                    final isFavorite =
+                        track != null &&
+                        (widget.userDataController?.isFavorite(track) ??
+                            track.favorite);
+                    return _MobileOverlayIconButton(
+                      icon: isFavorite
+                          ? Icons.favorite_outlined
+                          : Icons.favorite_border_outlined,
+                      onTap: track == null || widget.userDataController == null
+                          ? null
+                          : _toggleCurrentTrackFavorite,
+                      color: isFavorite ? colors.accent : colors.textSecondary,
+                    );
+                  },
+                ),
+                _MobileOverlayIconButton(
+                  icon: Icons.queue_music_outlined,
+                  onTap: widget.onOpenQueue,
+                  color: colors.textSecondary,
+                ),
+                _MobileOverlayIconButton(
+                  icon: Icons.cell_tower_outlined,
+                  onTap: hasPlaybackSession
+                      ? () => unawaited(widget.onToggleDontStopTheMusic())
+                      : null,
+                  color: widget.dontStopTheMusicEnabled
+                      ? colors.accent
+                      : colors.textSecondary,
+                ),
+                if (widget.onOpenPlaybackDevices != null)
+                  Builder(
+                    builder: (buttonContext) => Tooltip(
+                      message: 'Wiedergabegerät wechseln',
+                      child: _MobileOverlayIconButton(
+                        icon: Icons.devices_outlined,
+                        onTap: () =>
+                            widget.onOpenPlaybackDevices!(buttonContext),
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ),
+                Builder(
+                  builder: (BuildContext menuContext) =>
+                      _MobileOverlayIconButton(
+                        icon: Icons.tune_outlined,
+                        onTap: () => widget.onOpenAudioOptions(menuContext),
+                        color: colors.textSecondary,
+                      ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

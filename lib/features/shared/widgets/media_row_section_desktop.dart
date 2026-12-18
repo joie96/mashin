@@ -1,3 +1,5 @@
+import 'desktop_media_pager.dart';
+import 'desktop_media_sections.dart';
 import 'media_item_provider_icon.dart';
 import 'media_formatting.dart';
 import 'media_provider_icon.dart';
@@ -16,6 +18,7 @@ import '../../core/core_events.dart';
 import '../selection/selection_controller.dart';
 import 'desktop_item_action.dart';
 import 'media_link_text.dart';
+import 'media_artwork.dart';
 import 'media_image.dart';
 import 'media_table_section_desktop.dart';
 
@@ -87,17 +90,7 @@ class MediaRowSectionDesktop<T> extends StatefulWidget {
 }
 
 class _MediaRowSectionDesktopState<T> extends State<MediaRowSectionDesktop<T>> {
-  static const Duration _pageOutDuration = Duration(milliseconds: 220);
-  static const Duration _pageInDuration = Duration(milliseconds: 220);
-  static const Curve _pageTransitionCurve = Curves.easeInOutCubic;
-  static const double _chunkTranslatePx = 50;
-
   int _pageStartIndex = 0;
-  int _navigationDirection = 1;
-  int? _incomingStartIndex;
-  bool _isAnimatingOut = false;
-  bool _isAnimatingIn = false;
-  int _transitionRunId = 0;
   bool _isExpanded = false;
   int _expandedItemCount = 0;
   int _expandLoadRunId = 0;
@@ -221,42 +214,7 @@ class _MediaRowSectionDesktopState<T> extends State<MediaRowSectionDesktop<T>> {
   bool get _isAllSelected =>
       widget.items.isNotEmpty && _selectedIndexes.length == widget.items.length;
 
-  MediaItem? _resolvePlayableMediaItem(Object? rawItem) {
-    if (rawItem is QueueItem) {
-      return rawItem.mediaItem;
-    }
-    if (rawItem is MediaItem) {
-      return rawItem;
-    }
-    return null;
-  }
-
-  bool _isValidPlayable(MediaItem item) {
-    return item.canPlay &&
-        item.itemId.trim().isNotEmpty &&
-        item.provider.trim().isNotEmpty;
-  }
-
   bool get _isTrackSection => T == Track;
-
-  List<MediaItem> _playableItemsFromIndex(int startIndex) {
-    if (widget.items.isEmpty ||
-        startIndex < 0 ||
-        startIndex >= widget.items.length) {
-      return const <MediaItem>[];
-    }
-
-    final List<MediaItem> playItems = <MediaItem>[];
-    for (final item in playbackOrderFrom(widget.items, startIndex)) {
-      final MediaItem? resolved = _resolvePlayableMediaItem(item);
-      if (resolved == null || !_isValidPlayable(resolved)) {
-        continue;
-      }
-      playItems.add(resolved);
-    }
-
-    return playItems;
-  }
 
   void _emitSelectionChanged() {
     if (widget.onSelectionChanged == null) {
@@ -489,63 +447,15 @@ class _MediaRowSectionDesktopState<T> extends State<MediaRowSectionDesktop<T>> {
     }
     final int pageCount = (widget.items.length / visibleCount).ceil();
     final int maxStart = math.max(0, (pageCount - 1) * visibleCount);
-    return _pageStartIndex.clamp(0, maxStart);
+    return (_pageStartIndex ~/ visibleCount * visibleCount).clamp(0, maxStart);
   }
 
-  bool get _isTransitionRunning => _isAnimatingOut || _isAnimatingIn;
-
-  void _finishRunningTransitionImmediately() {
-    if (!_isTransitionRunning) {
+  // Commit the target immediately so rapid clicks use the latest page.
+  void _goToPage(int startIndex) {
+    if (_isExpanded || startIndex < 0 || startIndex >= widget.items.length) {
       return;
     }
-
-    _transitionRunId++;
-    if (_incomingStartIndex != null) {
-      _pageStartIndex = _incomingStartIndex!;
-    }
-
-    _incomingStartIndex = null;
-    _isAnimatingOut = false;
-    _isAnimatingIn = false;
-  }
-
-  Future<void> _startPageTransition({
-    required int targetStartIndex,
-    required int direction,
-  }) async {
-    if (_isTransitionRunning || targetStartIndex == _pageStartIndex) {
-      return;
-    }
-
-    final int runId = ++_transitionRunId;
-
-    setState(() {
-      _navigationDirection = direction;
-      _incomingStartIndex = targetStartIndex;
-      _isAnimatingOut = true;
-      _isAnimatingIn = false;
-    });
-
-    await Future<void>.delayed(_pageOutDuration);
-    if (!mounted || runId != _transitionRunId) {
-      return;
-    }
-
-    setState(() {
-      _pageStartIndex = targetStartIndex;
-      _isAnimatingOut = false;
-      _isAnimatingIn = true;
-    });
-
-    await Future<void>.delayed(_pageInDuration);
-    if (!mounted || runId != _transitionRunId) {
-      return;
-    }
-
-    setState(() {
-      _incomingStartIndex = null;
-      _isAnimatingIn = false;
-    });
+    setState(() => _pageStartIndex = startIndex);
   }
 
   List<T> _sliceItems({required int startIndex, required int visibleCount}) {
@@ -557,42 +467,14 @@ class _MediaRowSectionDesktopState<T> extends State<MediaRowSectionDesktop<T>> {
     return widget.items.sublist(safeStart, end);
   }
 
-  void _goToPreviousPage(int visibleCount) {
-    if (_isTransitionRunning) {
-      setState(_finishRunningTransitionImmediately);
-    }
-
-    if (_pageStartIndex <= 0) {
-      return;
-    }
-
-    final int target = math.max(0, _pageStartIndex - visibleCount);
-    _startPageTransition(targetStartIndex: target, direction: -1);
-  }
-
-  void _goToNextPage(int visibleCount, int pageCount) {
-    if (_isTransitionRunning) {
-      setState(_finishRunningTransitionImmediately);
-    }
-
-    final int maxStart = math.max(0, (pageCount - 1) * visibleCount);
-    if (_pageStartIndex >= maxStart) {
-      return;
-    }
-    final int target = math.min(maxStart, _pageStartIndex + visibleCount);
-    _startPageTransition(targetStartIndex: target, direction: 1);
-  }
-
   // Playback actions
   void _onPlayTap(int absoluteIndex) {
     if (absoluteIndex < 0 || absoluteIndex >= widget.items.length) {
       return;
     }
 
-    final MediaItem? item = _resolvePlayableMediaItem(
-      widget.items[absoluteIndex],
-    );
-    if (item == null || !_isValidPlayable(item)) {
+    final MediaItem? item = mediaItemForPlayback(widget.items[absoluteIndex]);
+    if (item == null || !canStartPlayback(item)) {
       return;
     }
 
@@ -603,7 +485,10 @@ class _MediaRowSectionDesktopState<T> extends State<MediaRowSectionDesktop<T>> {
         } else {
           await widget.coreBridge.queuePlayMedia(
             item is Track
-                ? _playableItemsFromIndex(absoluteIndex)
+                ? playableItemsFrom<MediaItem>(
+                    widget.items,
+                    startIndex: absoluteIndex,
+                  )
                 : <MediaItem>[item],
           );
         }
@@ -614,7 +499,10 @@ class _MediaRowSectionDesktopState<T> extends State<MediaRowSectionDesktop<T>> {
   }
 
   void _onPlayAllTap() {
-    final List<MediaItem> playItems = _playableItemsFromIndex(0);
+    final playItems = playableItemsFrom<MediaItem>(
+      widget.items,
+      shouldStopAfterFirst: !_isTrackSection || widget.startsTrackRadio,
+    );
     if (playItems.isEmpty) {
       return;
     }
@@ -622,11 +510,9 @@ class _MediaRowSectionDesktopState<T> extends State<MediaRowSectionDesktop<T>> {
     unawaited(() async {
       try {
         if (widget.startsTrackRadio && _isTrackSection) {
-          await widget.coreBridge.startRadio(<MediaItem>[playItems.first]);
+          await widget.coreBridge.startRadio(playItems);
         } else {
-          await widget.coreBridge.queuePlayMedia(
-            _isTrackSection ? playItems : <MediaItem>[playItems.first],
-          );
+          await widget.coreBridge.queuePlayMedia(playItems);
         }
       } catch (_) {
         // Ignore failures to keep header interactions responsive.
@@ -635,7 +521,7 @@ class _MediaRowSectionDesktopState<T> extends State<MediaRowSectionDesktop<T>> {
   }
 
   void _onShuffleAllTap() {
-    final List<MediaItem> playItems = _playableItemsFromIndex(0);
+    final playItems = playableItemsFrom<MediaItem>(widget.items);
     if (playItems.isEmpty) {
       return;
     }
@@ -893,7 +779,6 @@ class _MediaRowSectionDesktopState<T> extends State<MediaRowSectionDesktop<T>> {
 
     setState(() {
       _isExpanded = true;
-      _finishRunningTransitionImmediately();
       // Keep the currently visible page content static; only the appended
       // items animate in from above, row by row.
       _expandedItemCount = math.min(
@@ -981,14 +866,16 @@ class _MediaRowSectionDesktopState<T> extends State<MediaRowSectionDesktop<T>> {
       children: <Widget>[
         IconButton(
           tooltip: 'Vorherige Seite',
-          onPressed: canGoBack ? () => _goToPreviousPage(visibleCount) : null,
+          onPressed: canGoBack
+              ? () => _goToPage(clampedStart - visibleCount)
+              : null,
           icon: const Icon(Icons.chevron_left_outlined),
           visualDensity: VisualDensity.compact,
         ),
         IconButton(
           tooltip: 'Nächste Seite',
           onPressed: canGoNext
-              ? () => _goToNextPage(visibleCount, pageCount)
+              ? () => _goToPage(clampedStart + visibleCount)
               : null,
           icon: const Icon(Icons.chevron_right_outlined),
           visualDensity: VisualDensity.compact,
@@ -1064,35 +951,16 @@ class _MediaRowSectionDesktopState<T> extends State<MediaRowSectionDesktop<T>> {
               )
             : SizedBox(
                 height: sectionHeight,
-                child: ClipRect(
-                  child: TweenAnimationBuilder<double>(
-                    tween: Tween<double>(
-                      begin: 0,
-                      end: _isAnimatingOut ? 1 : 0,
-                    ),
-                    duration: _isAnimatingOut
-                        ? _pageOutDuration
-                        : _pageInDuration,
-                    curve: _pageTransitionCurve,
-                    builder: (context, value, child) => Opacity(
-                      opacity: 1 - value,
-                      child: Transform.translate(
-                        offset: Offset(
-                          _navigationDirection *
-                              (_isAnimatingIn ? 1 : -1) *
-                              _chunkTranslatePx *
-                              value,
-                          0,
-                        ),
-                        child: child,
-                      ),
-                    ),
-                    child: _buildSlideList(
-                      startIndex: _pageStartIndex,
-                      visibleCount: visibleCount,
-                      resolvedItemWidth: resolvedItemWidth,
-                      resolvedCoverSize: resolvedCoverSize,
-                    ),
+                child: DesktopMediaPager(
+                  transition: DesktopPageTransition.slideAndFade,
+                  key: ValueKey(visibleCount),
+                  pageIndex: _pageStartIndex ~/ visibleCount,
+                  pageCount: pageCount,
+                  pageBuilder: (pageIndex) => _buildSlideList(
+                    startIndex: pageIndex * visibleCount,
+                    visibleCount: visibleCount,
+                    resolvedItemWidth: resolvedItemWidth,
+                    resolvedCoverSize: resolvedCoverSize,
                   ),
                 ),
               );
@@ -1164,14 +1032,19 @@ class _MediaRowSectionDesktopState<T> extends State<MediaRowSectionDesktop<T>> {
                 ],
               ),
             if (showHeaderRow) const SizedBox(height: 10),
-            MediaPageImagePreload(
-              items: widget.items,
-              pageStart: _pageStartIndex,
-              pageSize: visibleCount,
-              imageSize: 256,
-              isEnabled: !widget.shouldShowLoadingPlaceholder && !_isExpanded,
-              child: bodyContent,
-            ),
+            if (DesktopMediaSection.isContentDeferred(context) &&
+                (widget.shouldShowLoadingPlaceholder ||
+                    widget.items.isNotEmpty))
+              SizedBox(height: sectionHeight)
+            else
+              MediaPageImagePreload(
+                items: widget.items,
+                pageStart: _pageStartIndex,
+                pageSize: visibleCount,
+                imageSize: 256,
+                isEnabled: !widget.shouldShowLoadingPlaceholder && !_isExpanded,
+                child: bodyContent,
+              ),
             // Always reserve the toggle's space so sections without one
             // line up visually with sections that have it.
             Padding(
@@ -1406,7 +1279,6 @@ Widget _buildDesktopMediaRowAlbum({
         ? null
         : (MediaItem media) => onAlbumTap(media as Album),
     tertiaryText: _albumTertiary(item),
-    coverUrl: item.imageUriForSize(256) ?? '',
     providerLabel: _providerLabelFromId(item.provider),
     providerId: item.provider,
     onPlayTap: onPlayTap,
@@ -1447,7 +1319,6 @@ Widget _buildDesktopMediaRowPlaylist({
         : (MediaItem media) => onPlaylistTap(media as Playlist),
     secondaryText: showDetails ? _playlistSubtitle(item) : null,
     tertiaryText: null,
-    coverUrl: item.imageUriForSize(256) ?? '',
     providerLabel: _providerLabelFromId(item.provider),
     providerId: item.provider,
     onPlayTap: onPlayTap,
@@ -1487,7 +1358,6 @@ Widget _buildDesktopMediaRowArtist({
         : (MediaItem media) => onArtistTap(media as Artist),
     secondaryText: null,
     tertiaryText: null,
-    coverUrl: item.imageUriForSize(256) ?? '',
     isCircularCover: true,
     providerLabel: _providerLabelFromId(item.provider),
     providerId: item.provider,
@@ -1532,7 +1402,6 @@ Widget _buildDesktopMediaRowTrack({
       tertiaryText: _trackTertiary(item),
       tertiaryAlbum: item.album,
       onAlbumTap: onAlbumTap,
-      coverUrl: item.imageUriForSize(256) ?? '',
       providerLabel: _providerLabelFromId(item.provider),
       providerId: item.provider,
       onPlayTap: item.canPlay ? onPlayTap : null,
@@ -1569,7 +1438,6 @@ Widget _buildDesktopMediaRowUnknown({
     title: 'Unknown Item',
     secondaryText: '-',
     tertiaryText: '-',
-    coverUrl: '',
     providerLabel: '-',
     providerId: null,
     onPlayTap: onPlayTap,
@@ -1590,7 +1458,6 @@ Widget _buildDesktopMediaRowItemBase({
   required String title,
   required String? secondaryText,
   required String? tertiaryText,
-  required String? coverUrl,
   required String providerLabel,
   required String? providerId,
   required VoidCallback? onPlayTap,
@@ -1635,7 +1502,6 @@ Widget _buildDesktopMediaRowItemBase({
           coverBuilder: (bool isHovered) => _DesktopMediaCover(
             coverSize: insetCoverSize,
             icon: icon,
-            coverUrl: coverUrl,
             providerLabel: providerLabel,
             providerId: providerId,
             providerItem: playbackItem ?? titleLinkItem,
@@ -1807,7 +1673,6 @@ class _DesktopRowItemFrameState extends State<_DesktopRowItemFrame> {
 class _DesktopMediaCover extends StatefulWidget {
   final double coverSize;
   final IconData icon;
-  final String? coverUrl;
   final String providerLabel;
   final String? providerId;
   final MediaItem? providerItem;
@@ -1825,7 +1690,6 @@ class _DesktopMediaCover extends StatefulWidget {
   const _DesktopMediaCover({
     required this.coverSize,
     required this.icon,
-    required this.coverUrl,
     required this.providerLabel,
     required this.providerId,
     this.providerItem,
@@ -1870,36 +1734,27 @@ class _DesktopMediaCoverState extends State<_DesktopMediaCover> {
   @override
   Widget build(BuildContext context) {
     final colors = context.mashinColors;
-    final bool hasCover =
-        widget.coverUrl != null && widget.coverUrl!.trim().isNotEmpty;
     final bool showHoverPlay =
         widget.showPlayOverlay && widget.onPlayTap != null;
     final bool isCoverHovered = _isCoverHovered;
     const bool showSelectControl = true;
     final bool showSelectControlVisible = widget.isHovered || widget.isSelected;
     const bool showOverlayActions = true;
-    final coverContent = hasCover
-        ? MediaImage(
-            source: widget.coverUrl!,
-            fit: BoxFit.cover,
-            fallback: Icon(widget.icon, color: colors.textSecondary, size: 34),
-          )
-        : Icon(widget.icon, color: colors.textSecondary, size: 34);
-
+    final coverContent = MediaArtwork(
+      item: widget.providerItem,
+      fallbackIcon: widget.icon,
+      fallbackIconSize: 34,
+      size: widget.coverSize,
+      radius: 0,
+      imageSize: 256,
+    );
     final Widget clippedContent = SizedBox(
       width: widget.coverSize,
       height: widget.coverSize,
       child: Stack(
         fit: StackFit.expand,
         children: <Widget>[
-          widget.isCircularCover
-              ? ClipOval(
-                  child: Container(
-                    color: colors.bgTertiary,
-                    child: coverContent,
-                  ),
-                )
-              : Container(color: colors.bgTertiary, child: coverContent),
+          widget.isCircularCover ? ClipOval(child: coverContent) : coverContent,
           if (showHoverPlay || showOverlayActions)
             Positioned.fill(
               child: IgnorePointer(

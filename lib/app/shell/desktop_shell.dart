@@ -5,15 +5,17 @@ import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import '../../features/shared/selection/selection_controller.dart';
 import '../../features/shared/context_menu/context_menu_controller.dart';
 import '../../features/shared/context_menu/context_menu_desktop.dart';
+import '../../features/shared/context_menu/playlist_menu_button.dart';
 import '../../features/shared/widgets/media_link_text.dart';
 import '../../features/core/core_events.dart';
 import '../../features/shared/widgets/overlay_lifecycle.dart';
 import '../../features/core/core_models.dart';
 import '../../features/playerbar/playback_seek_slider.dart';
-import '../../features/queue/queue_overlay.dart';
+import '../../features/shared/widgets/sliding_overlay.dart';
 import '../../features/queue/queue_overlay_desktop.dart';
 import '../../features/playlist/playlist_name_dialog.dart';
 import '../../features/core/core_userdata.dart';
+import '../../features/shared/widgets/media_artwork.dart';
 import '../../features/shared/widgets/media_image.dart';
 import 'package:go_router/go_router.dart';
 
@@ -88,7 +90,20 @@ class _DesktopShellState extends SessionShellState<DesktopShell> {
   bool get _isLoadingSidebarPlaylists =>
       userDataController?.isLoadingPlaylists ?? false;
 
+  // Inventory changes update the sidebar independently of playback and navigation.
   Widget _buildDesktopSidebar(BuildContext context, {required bool isDrawer}) {
+    final controller = userDataController;
+    if (controller == null) {
+      return _buildSidebarContent(context, isDrawer: isDrawer);
+    }
+    return ListenableBuilder(
+      listenable: controller.playlistsChanges,
+      builder: (context, _) =>
+          _buildSidebarContent(context, isDrawer: isDrawer),
+    );
+  }
+
+  Widget _buildSidebarContent(BuildContext context, {required bool isDrawer}) {
     final colors = context.mashinColors;
     final currentSection = AppRoutes.sectionForLocation(
       GoRouterState.of(context).uri.path,
@@ -241,7 +256,6 @@ class _DesktopShellState extends SessionShellState<DesktopShell> {
                           onLogout: _logout,
                           themePreference: widget.session.themePreference,
                           searchController: _desktopSearchController,
-                          onSearchChanged: _onDesktopSearchChanged,
                           onSearchSubmitted: _submitDesktopSearch,
                           onClearSearch: _clearDesktopSearch,
                         ),
@@ -307,7 +321,7 @@ class _DesktopShellState extends SessionShellState<DesktopShell> {
           isActive: isQueueOverlayOpen,
           builder: (context, hasEntered, onAnimationEnd) => QueueUiScope(
             mediaSessionChanges: coreEvents.queueChanges,
-            builder: (BuildContext context) => QueueOverlay(
+            builder: (BuildContext context) => SlidingOverlay(
               isOpen: hasEntered && isQueueOverlayOpen,
               bottomInset: _DesktopPlayerBar.barHeight,
               maxWidth: 1400,
@@ -342,7 +356,7 @@ class _DesktopShellState extends SessionShellState<DesktopShell> {
 
   Future<void> _openArtistFromQueue(Artist artist) async {
     _closeQueueOverlay();
-    await Future<void>.delayed(QueueOverlay.animationDuration);
+    await Future<void>.delayed(SlidingOverlay.animationDuration);
     if (!mounted) {
       return;
     }
@@ -351,7 +365,7 @@ class _DesktopShellState extends SessionShellState<DesktopShell> {
 
   Future<void> _openAlbumFromQueue(Album album) async {
     _closeQueueOverlay();
-    await Future<void>.delayed(QueueOverlay.animationDuration);
+    await Future<void>.delayed(SlidingOverlay.animationDuration);
     if (!mounted) {
       return;
     }
@@ -362,13 +376,7 @@ class _DesktopShellState extends SessionShellState<DesktopShell> {
     context.push(AppRoutes.playlist(playlist));
   }
 
-  /// Desktop search and playlist actions
-
-  void _onDesktopSearchChanged(String value) {
-    // Rebuild keeps clear button visibility in sync while typing.
-    setState(() {});
-  }
-
+  // Only submitted searches and explicit resets change the route.
   void _submitDesktopSearch(String value) {
     final trimmed = value.trim();
     context.go(
@@ -384,6 +392,7 @@ class _DesktopShellState extends SessionShellState<DesktopShell> {
     context.go(AppRoutes.search);
   }
 
+  // Playlist management.
   Future<void> _createPlaylist() async {
     final UserData? controller = userDataController;
     if (controller == null || !mounted) {
@@ -561,7 +570,6 @@ class _DesktopTopBar extends StatelessWidget {
   final Future<void> Function() onLogout;
   final ThemePreference themePreference;
   final TextEditingController searchController;
-  final ValueChanged<String> onSearchChanged;
   final ValueChanged<String> onSearchSubmitted;
   final VoidCallback onClearSearch;
 
@@ -573,7 +581,6 @@ class _DesktopTopBar extends StatelessWidget {
     required this.onLogout,
     required this.themePreference,
     required this.searchController,
-    required this.onSearchChanged,
     required this.onSearchSubmitted,
     required this.onClearSearch,
   });
@@ -638,8 +645,13 @@ class _DesktopTopBar extends StatelessWidget {
                   suffixIcon: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      if (searchController.text.trim().isNotEmpty)
-                        IconButton(
+                      ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: searchController,
+                        builder: (context, value, button) =>
+                            value.text.trim().isEmpty
+                            ? const SizedBox.shrink()
+                            : button!,
+                        child: IconButton(
                           tooltip: 'Leeren',
                           onPressed: onClearSearch,
                           padding: EdgeInsets.zero,
@@ -649,6 +661,7 @@ class _DesktopTopBar extends StatelessWidget {
                           ),
                           icon: const Icon(Icons.close_outlined, size: 16),
                         ),
+                      ),
                       IconButton(
                         tooltip: 'Suchen',
                         onPressed: () =>
@@ -674,7 +687,6 @@ class _DesktopTopBar extends StatelessWidget {
                     borderSide: BorderSide.none,
                   ),
                 ),
-                onChanged: onSearchChanged,
                 onSubmitted: onSearchSubmitted,
               ),
             ),
@@ -945,7 +957,6 @@ class _DesktopSidebarPlaylistItemState
     final String title = playlist.name.trim().isEmpty
         ? 'Unknown Playlist'
         : playlist.name.trim();
-    final String? coverUrl = playlist.imageUriForSize(40)?.trim();
     if (!identical(_durationTracks, tracks)) {
       _durationTracks = tracks;
       _totalSeconds = tracks.fold<int>(0, (sum, track) => sum + track.duration);
@@ -990,19 +1001,16 @@ class _DesktopSidebarPlaylistItemState
                     child: Stack(
                       fit: StackFit.expand,
                       children: <Widget>[
-                        coverUrl == null || coverUrl.isEmpty
-                            ? ColoredBox(color: colors.bgTertiary)
-                            : MediaImage(
-                                source: coverUrl,
-                                fit: BoxFit.cover,
-                                cacheWidth:
-                                    (40 *
-                                            MediaQuery.devicePixelRatioOf(
-                                              context,
-                                            ))
-                                        .ceil(),
-                                fallback: ColoredBox(color: colors.bgTertiary),
-                              ),
+                        MediaArtwork(
+                          item: playlist,
+                          size: 40,
+                          radius: 0,
+                          imageSize: 40,
+                          cacheWidth:
+                              (40 * MediaQuery.devicePixelRatioOf(context))
+                                  .ceil(),
+                          fallbackIcon: null,
+                        ),
                         if (tracks.isNotEmpty)
                           Positioned.fill(
                             child: IgnorePointer(
@@ -1402,26 +1410,6 @@ class DesktopCurrentTrackInfo extends StatelessWidget {
   final UserData? userDataController;
   final ValueChanged<Artist>? onOpenArtist;
 
-  Future<void> _showAddToPlaylistMenu(BuildContext context, Track track) {
-    final UserData? controller = userDataController;
-    if (controller == null) {
-      return Future<void>.value();
-    }
-    return const DesktopContextMenuPresenter().showContextMenu(
-      context: context,
-      actions: controller.playlists
-          .map(
-            (Playlist playlist) => ContextMenuAction(
-              label: playlist.name,
-              icon: Icons.playlist_play_outlined,
-              onSelected: () =>
-                  controller.addPlaylistTracks(playlist.itemId, <Track>[track]),
-            ),
-          )
-          .toList(growable: false),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final colors = context.mashinColors;
@@ -1504,19 +1492,15 @@ class DesktopCurrentTrackInfo extends StatelessWidget {
               );
             },
           ),
-          Builder(
-            builder: (BuildContext buttonContext) {
-              final Track? track = currentTrack;
-              final bool hasPlaylists =
-                  userDataController?.playlists.isNotEmpty ?? false;
-              return _PlayerBarIconButton(
-                icon: Icons.add_outlined,
-                onTap: track == null || !hasPlaylists
-                    ? null
-                    : () => _showAddToPlaylistMenu(buttonContext, track),
-                color: colors.textSecondary,
-              );
-            },
+          PlaylistMenuButton(
+            track: currentTrack,
+            userDataController: userDataController,
+            showMenu: const DesktopContextMenuPresenter().showContextMenu,
+            builder: (onPressed) => _PlayerBarIconButton(
+              icon: Icons.add_outlined,
+              onTap: onPressed,
+              color: colors.textSecondary,
+            ),
           ),
         ],
       ),

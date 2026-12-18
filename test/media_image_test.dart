@@ -67,6 +67,61 @@ void main() {
     expect(image.getProxyPath(size: 256, ownerUri: 'first'), isNot(source));
   });
 
+  testWidgets(
+    'remounts share compact image metadata but validate bytes separately',
+    (tester) async {
+      final reads = <ImageRequest>[];
+      Future<ImageReadSnapshot> load(ImageRequest request, bool refresh) async {
+        reads.add(request);
+        return const ImageReadSnapshot();
+      }
+
+      const image = MediaItemImage(
+        type: 'thumb',
+        path: '  cover.png ',
+        provider: 'library',
+        remotelyAccessible: false,
+      );
+      Future<void> mount(String source) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: MediaImage(
+              source: source,
+              fit: BoxFit.cover,
+              fallback: const SizedBox(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox());
+      }
+
+      MediaImage.configureImageLoader(load);
+      final source = image.getProxyPath(size: 80)!;
+      expect(image.getProxyPath(size: 80), same(source));
+      await mount(source);
+      await mount(source);
+      expect(reads, hasLength(2));
+      expect(reads.first.image.path, 'cover.png');
+      expect(reads.last.image, same(reads.first.image));
+
+      // An evicted source must still be readable from its serialized request.
+      for (var index = 0; index < 600; index++) {
+        image.getProxyPath(size: 80, ownerUri: 'item-$index');
+      }
+      await mount(source);
+      expect(reads, hasLength(3));
+      expect(reads.last.toJson(), reads.first.toJson());
+      expect(reads.last.image, isNot(same(reads.first.image)));
+
+      MediaImage.configureImageLoader(load);
+      await mount(source);
+      expect(reads, hasLength(3));
+      await mount(image.getProxyPath(size: 80)!);
+      expect(reads, hasLength(4));
+    },
+  );
+
   for (final hasDarkBytes in [true, false]) {
     testWidgets(
       'playlist artwork follows the theme, dark available=$hasDarkBytes',
@@ -324,10 +379,17 @@ void main() {
       final reads = <String, int>{};
       MediaImage.configureImageLoader((request, refresh) async {
         final proxyId = request.image.proxyId;
-        if (proxyId != null)
+        if (proxyId != null) {
           reads.update(proxyId, (value) => value + 1, ifAbsent: () => 1);
+        }
         return ImageReadSnapshot(bytes: bytes);
       });
+      final encodeSource = MediaItemImage.cachedImageSource!;
+      final prepared = <String?>[];
+      MediaItemImage.cachedImageSource = (request) {
+        prepared.add(request.image.proxyId);
+        return encodeSource(request);
+      };
       final bridge = _UnusedCoreBridge();
       final events = MashinCoreBridgeEvents(coreBridge: bridge);
       final scroll = ScrollController();
@@ -392,12 +454,14 @@ void main() {
       await tester.pump(const Duration(milliseconds: 250));
       expect(coverImages, findsOneWidget);
       expect(tester.state(coverImages), same(firstState));
+      expect(prepared, ['a' * 64]);
       expect(reads['a' * 64], firstReads);
       expect(reads['b' * 64], isNull);
       shouldDefer = false;
       await gesture.up();
       await tester.pumpAndSettle();
       expect(coverImages, findsNWidgets(2));
+      expect(prepared, ['a' * 64, 'b' * 64]);
       expect(tester.stateList(coverImages).first, same(firstState));
       expect(reads['a' * 64], firstReads);
       expect(reads['b' * 64], 1);
@@ -405,6 +469,122 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('settled covers release scroll listeners and still revalidate', (
+    tester,
+  ) async {
+    final controller = _ListenerCountingScrollController();
+    final changes = StreamController<String>.broadcast(sync: true);
+    final reads = <Completer<ImageReadSnapshot>>[];
+    addTearDown(controller.dispose);
+    addTearDown(changes.close);
+    MediaImage.configureImageLoader((request, refresh) {
+      final read = Completer<ImageReadSnapshot>();
+      reads.add(read);
+      return read.future;
+    }, sourceChanges: changes.stream);
+    final proxyId = 'c' * 64;
+    final source = MediaItemImage(
+      type: 'thumb',
+      path: '',
+      provider: 'builtin',
+      remotelyAccessible: false,
+      proxyId: proxyId,
+    ).getProxyPath()!;
+    Future<void> mount(Widget child) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ListView(
+            controller: controller,
+            itemExtent: 80,
+            children: [
+              child,
+              for (var index = 0; index < 12; index++) const SizedBox.shrink(),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await mount(const SizedBox.shrink());
+    final baseline = controller.listenerCount;
+    await mount(
+      MediaImage(
+        source: source,
+        fit: BoxFit.cover,
+        fallback: const SizedBox.shrink(),
+      ),
+    );
+    expect(reads, hasLength(1));
+    reads.single.complete(const ImageReadSnapshot());
+    await tester.pumpAndSettle();
+    expect(controller.listenerCount, baseline);
+    changes.add(proxyId);
+    await tester.pumpAndSettle();
+    expect(reads, hasLength(2));
+    reads.last.completeError(StateError('Temporary image failure'));
+    await tester.pumpAndSettle();
+    expect(controller.listenerCount, greaterThan(baseline));
+    controller.jumpTo(10);
+    await tester.pumpAndSettle();
+    expect(reads, hasLength(3));
+    reads.last.complete(const ImageReadSnapshot());
+    await tester.pumpAndSettle();
+    expect(controller.listenerCount, baseline);
+    await mount(const SizedBox.shrink());
+    changes.add(proxyId);
+    await tester.pumpAndSettle();
+    expect(reads, hasLength(3));
+  });
+
+  testWidgets('a mounted preload promotes without waiting for a scroll', (
+    tester,
+  ) async {
+    final priorities = <bool>[];
+    var cancellations = 0;
+    MediaImage.configureImageLoader((request, refresh) {
+      priorities.add(request.isBackground);
+      if (!request.isBackground) {
+        return Future.value(const ImageReadSnapshot());
+      }
+      return CoreQueryScope.current!.execute(
+        () => Completer<ImageReadSnapshot>().future,
+        onCancel: () => cancellations++,
+      );
+    });
+    final source = MediaItemImage(
+      type: 'thumb',
+      path: '',
+      provider: 'builtin',
+      remotelyAccessible: false,
+      proxyId: 'd' * 64,
+    ).getProxyPath()!;
+    Future<void> mount({required bool isBackground}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ListView(
+            itemExtent: 80,
+            children: [
+              MediaImage(
+                source: source,
+                fit: BoxFit.cover,
+                fallback: const SizedBox.shrink(),
+                isBackground: isBackground,
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await mount(isBackground: true);
+    expect(priorities, [true]);
+    await mount(isBackground: false);
+    expect(priorities, [true, false]);
+    expect(cancellations, 1);
+  });
 
   testWidgets('warm image defers native validation until scroll end', (
     tester,
@@ -531,15 +711,18 @@ void main() {
 
   for (final sourceKind in [
     'proxy',
+    'pending-refresh',
+    'pending-metadata',
     'artwork',
     'pending-artwork',
     'empty-artwork',
     'provider-icon',
   ]) {
-    testWidgets('settled $sourceKind skips scroll geometry', (tester) async {
+    testWidgets('$sourceKind skips redundant scroll geometry', (tester) async {
       final bytes = (await tester.runAsync(() => bitmap(Colors.red)))!;
       final controller = ScrollController();
       final metadata = Completer<MediaItemImage?>();
+      final refresh = Completer<ImageReadSnapshot>();
       final updates = StreamController<CatalogUpdate>.broadcast(sync: true);
       addTearDown(controller.dispose);
       addTearDown(updates.close);
@@ -555,18 +738,25 @@ void main() {
       );
       MediaImage.configureArtworkLoader((_) async {
         artworkReads++;
-        if (sourceKind == 'pending-artwork') return metadata.future;
+        if (sourceKind == 'pending-artwork' ||
+            sourceKind == 'pending-metadata') {
+          return metadata.future;
+        }
         return sourceKind == 'empty-artwork' ? null : proxy;
       }, catalogUpdates: updates.stream);
-      MediaImage.configureImageLoader((_, _) async {
+      MediaImage.configureImageLoader((_, isRefresh) async {
+        if (isRefresh) return refresh.future;
         imageReads++;
-        return ImageReadSnapshot(bytes: bytes);
+        return ImageReadSnapshot(
+          bytes: bytes,
+          hasRefresh: sourceKind == 'pending-refresh',
+        );
       });
       ProviderManifestRegistry.registerOne(
         const ProviderManifest(domain: 'source', iconSvg: '<svg/>', raw: {}),
       );
       final source = switch (sourceKind) {
-        'proxy' => proxy.getProxyPath()!,
+        'proxy' || 'pending-refresh' => proxy.getProxyPath()!,
         'provider-icon' => ProviderManifestRegistry.iconSourceForProvider(
           'source',
         )!,
@@ -648,6 +838,15 @@ void main() {
         expect(geometryChecks, initialChecks);
         expect(imageReads, initialImageReads);
         expect(artworkReads, initialArtworkReads);
+      }
+      if (sourceKind == 'pending-metadata') {
+        expect(imageReads, 0);
+        metadata.complete(proxy);
+        await tester.pumpAndSettle();
+      }
+      if (sourceKind == 'pending-refresh') {
+        refresh.complete(ImageReadSnapshot(bytes: bytes));
+        await tester.pumpAndSettle();
       }
       expect(imageReads, sourceKind == 'empty-artwork' ? 0 : 1);
       if (sourceKind == 'pending-artwork') {
@@ -856,6 +1055,65 @@ void main() {
     expect(provider.width, 80);
     expect(provider.height, 80);
     expect(tester.takeException(), isNull);
+  });
+
+  // Embedded playlist covers must reach the native loader without being
+  // serialized into a second URI during row layout.
+  testWidgets('mobile playlist thumbnails reuse the embedded image model', (
+    tester,
+  ) async {
+    final requests = <ImageRequest>[];
+    final path = 'data:image/jpeg;base64,${'A' * 131072}';
+    final image = MediaItemImage(
+      type: 'thumb',
+      path: path,
+      provider: 'builtin',
+      remotelyAccessible: false,
+      proxyId: 'a' * 64,
+    );
+    Future<ImageReadSnapshot> read(ImageRequest request, bool refresh) async {
+      requests.add(request);
+      return const ImageReadSnapshot();
+    }
+
+    Future<void> mount(String id, int size) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: MediaArtwork(
+            item: Playlist(
+              itemId: id,
+              provider: 'library',
+              uri: 'library://playlist/$id',
+              name: 'Mix',
+              isEditable: true,
+              metadata: MediaItemMetadata(genres: const [], images: [image]),
+            ),
+            imageSize: size,
+            fallbackIcon: Icons.music_note,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    MediaImage.configureImageLoader(read);
+    await mount('first', 80);
+    final cover = tester.widget<MediaImage>(find.byType(MediaImage));
+    expect(identical(cover.source, path), isTrue);
+    expect(requests.single.image, same(image));
+    expect(requests.single.ownerUri, 'library://playlist/first');
+    expect(requests.single.size, 80);
+    await mount('second', 120);
+    expect(requests, hasLength(2));
+    expect(requests.last.image, same(image));
+    expect(requests.last.ownerUri, 'library://playlist/second');
+    expect(requests.last.size, 160);
+    MediaImage.configureImageLoader(read);
+    await tester.pumpAndSettle();
+    expect(requests, hasLength(3));
+    expect(requests.last.ownerUri, 'library://playlist/second');
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('persisted inline references retain their native model slot', (
@@ -1088,6 +1346,62 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'a source change retires all its retained sizes and preserves other covers',
+    (tester) async {
+      final bytes = (await tester.runAsync(() => bitmap(Colors.green)))!;
+      final pending = Completer<ImageReadSnapshot>();
+      final changes = StreamController<String>.broadcast(sync: true);
+      addTearDown(changes.close);
+      var isBlocked = false;
+      MediaImage.configureImageLoader(
+        (_, _) async =>
+            isBlocked ? pending.future : ImageReadSnapshot(bytes: bytes),
+        sourceChanges: changes.stream,
+      );
+      final changed = 'a' * 64;
+      final other = 'b' * 64;
+      Widget covers() => MaterialApp(
+        home: Row(
+          children: [
+            for (final (proxyId, size) in [
+              (changed, 80),
+              (changed, 256),
+              (other, 80),
+            ])
+              Expanded(
+                child: MediaImage(
+                  source: MediaItemImage(
+                    type: 'thumb',
+                    path: '',
+                    provider: 'library',
+                    remotelyAccessible: false,
+                    proxyId: proxyId,
+                  ).getProxyPath(size: size)!,
+                  fit: BoxFit.cover,
+                  fallback: Text('Missing $size'),
+                ),
+              ),
+          ],
+        ),
+      );
+      await tester.pumpWidget(covers());
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsNWidgets(3));
+      await tester.pumpWidget(const SizedBox());
+      isBlocked = true;
+      changes.add(changed);
+      changes.add(changed);
+      await tester.pumpWidget(covers());
+      expect(find.text('Missing 80'), findsOneWidget);
+      expect(find.text('Missing 256'), findsOneWidget);
+      expect(find.byType(Image), findsOneWidget);
+      pending.complete(ImageReadSnapshot(bytes: bytes));
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsNWidgets(3));
+    },
+  );
 
   testWidgets(
     'source invalidation discards retained bytes even without a visible subscriber',
@@ -1443,6 +1757,17 @@ void main() {
         'item_id': 'other',
       },
     ],
+  });
+
+  test('missing artwork sources follow the item, size and session', () {
+    MediaImage.configureArtworkLoader((_) async => null);
+    final item = artist();
+    final source = item.imageUriForSize(80)!;
+    expect(item.imageUriForSize(80), same(source));
+    expect(item.imageUriForSize(256), isNot(source));
+    expect(artist().imageUriForSize(80), isNot(same(source)));
+    MediaImage.configureArtworkLoader((_) async => null);
+    expect(item.imageUriForSize(80), isNot(source));
   });
 
   testWidgets('resolved artwork survives remount while metadata is pending', (
@@ -2245,6 +2570,20 @@ void main() {
     },
   );
 
+  test('embedded base64 covers cross the native boundary unchanged', () {
+    final path = 'data:image/jpeg;charset=binary;base64,${'A' * 131072}';
+    final request = ImageRequest(
+      image: MediaItemImage(
+        type: 'thumb',
+        provider: 'builtin',
+        path: path,
+        remotelyAccessible: false,
+      ),
+    );
+    final wire = request.toJson()['image'] as Map<String, Object?>;
+    expect(identical(wire['path'], path), isTrue);
+  });
+
   test(
     'percent-encoded inline content crosses the native boundary as base64',
     () {
@@ -2271,6 +2610,47 @@ void main() {
       );
     },
   );
+
+  testWidgets('adjacent playlist covers retain their embedded source', (
+    tester,
+  ) async {
+    final requests = <ImageRequest>[];
+    MediaImage.configureImageLoader((request, _) async {
+      requests.add(request);
+      return const ImageReadSnapshot();
+    });
+    final image = MediaItemImage(
+      type: 'thumb',
+      path: 'data:image/jpeg;base64,${'A' * 131072}',
+      provider: 'builtin',
+      remotelyAccessible: false,
+    );
+    final playlist = Playlist(
+      itemId: '44',
+      provider: 'library',
+      name: 'Mix',
+      uri: 'library://playlist/44',
+      isEditable: true,
+      metadata: MediaItemMetadata(genres: const [], images: [image]),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaPageImagePreload(
+          items: [playlist, playlist, playlist],
+          pageStart: 1,
+          pageSize: 1,
+          imageSize: 256,
+          child: const SizedBox.square(dimension: 80),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final request = requests.single;
+    expect(request.image, same(image));
+    expect(request.ownerUri, playlist.uri);
+    expect(request.isBackground, isTrue);
+    expect(request.size, 256);
+  });
 
   testWidgets(
     'neighbor pages preload only adjacent images and cancel refreshes',
@@ -2378,6 +2758,129 @@ void main() {
     },
   );
 
+  for (final section in ['list', 'row', 'table']) {
+    testWidgets('desktop $section fades with prepared adjacent artwork', (
+      tester,
+    ) async {
+      final bytes = (await tester.runAsync(() => bitmap(Colors.green)))!;
+      final requests = <ImageRequest>[];
+      MediaImage.configureImageLoader((request, _) async {
+        requests.add(request);
+        return ImageReadSnapshot(bytes: bytes);
+      });
+      final bridge = _UnusedCoreBridge();
+      final events = MashinCoreBridgeEvents(coreBridge: bridge);
+      addTearDown(events.dispose);
+      final pageSize = switch (section) {
+        'list' => 6,
+        'row' => 5,
+        _ => 3,
+      };
+      String proxy(int index) => index.toRadixString(16).padLeft(64, '0');
+      final tracks = List.generate(
+        pageSize * 2 + 1,
+        (index) => Track(
+          itemId: '$index',
+          provider: 'library',
+          name: 'Song $index',
+          duration: 123,
+          artists: const [],
+          image: MediaItemImage(
+            type: 'thumb',
+            path: '',
+            provider: 'builtin',
+            remotelyAccessible: false,
+            proxyId: proxy(index),
+          ),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: switch (section) {
+              'list' => MediaListSectionDesktop<Track>(
+                title: 'Songs',
+                items: tracks,
+                isLoading: false,
+                emptyText: '',
+              ),
+              'row' => MediaRowSectionDesktop<Track>(
+                title: 'Songs',
+                items: tracks,
+                isLoading: false,
+                emptyText: '',
+                coreBridge: bridge,
+              ),
+              _ => MediaTableSectionDesktop<Track>(
+                title: 'Songs',
+                items: tracks,
+                isLoading: false,
+                emptyText: '',
+                maxItemsPerPage: pageSize,
+                coreBridge: bridge,
+                coreEvents: events,
+              ),
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final pendingPage = requests.where((request) => request.isBackground);
+      expect(pendingPage.map((request) => request.image.proxyId).toSet(), {
+        for (var index = pageSize; index < pageSize * 2; index++) proxy(index),
+      });
+      expect(
+        pendingPage.every(
+          (request) =>
+              request.size ==
+              MediaItemImage.mapToAllowedSize(section == 'row' ? 256 : 80),
+        ),
+        isTrue,
+      );
+      final first = find.text('Song 0');
+      final next = find.text('Song $pageSize');
+      final origin = tester.getTopLeft(first);
+      final title = tester.getTopLeft(find.text('Songs'));
+      await tester.tap(find.byIcon(Icons.chevron_right_outlined));
+      await tester.pump();
+      final isTable = section == 'table';
+      final phase = Duration(milliseconds: isTable ? 140 : 220);
+      final half = (isTable ? Curves.easeOut : Curves.easeInOutCubic).transform(
+        0.5,
+      );
+      double opacity(Finder page) => tester
+          .widgetList<Opacity>(
+            find.ancestor(of: page, matching: find.byType(Opacity)),
+          )
+          .singleWhere((widget) => widget.opacity < 1)
+          .opacity;
+
+      await tester.pump(phase ~/ 2);
+      expect(next, findsNothing);
+      expect(opacity(first), closeTo(1 - half, 0.001));
+      expect(
+        tester.getTopLeft(first).dx,
+        closeTo(origin.dx - (isTable ? 0 : 50 * half), 0.01),
+      );
+      await tester.pump(phase);
+      expect(first, findsNothing);
+      expect(opacity(next), closeTo(half, 0.001));
+      expect(
+        tester.getTopLeft(next).dx,
+        closeTo(origin.dx + (isTable ? 0 : 50 * (1 - half)), 0.01),
+      );
+      expect(tester.getTopLeft(find.text('Songs')), title);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(next), origin);
+      expect(first, findsNothing);
+      await tester.tap(find.byIcon(Icons.chevron_left_outlined));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(first), origin);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets('desktop row preserves icon state around the page animation', (
     tester,
   ) async {
@@ -2420,18 +2923,60 @@ void main() {
     final firstIconState = tester.state(find.byType(MediaProviderIcon));
     await tester.tap(find.byIcon(Icons.chevron_right_outlined));
     await tester.pump();
-    expect(tester.state(find.byType(MediaProviderIcon)), same(firstIconState));
-    await tester.pump(const Duration(milliseconds: 220));
-    final nextIconState = tester.state(find.byType(MediaProviderIcon));
+    final icons = find.byType(MediaProviderIcon);
+    expect(tester.state(icons), same(firstIconState));
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(tester.state(icons), same(firstIconState));
+    await tester.pump(const Duration(milliseconds: 110));
+    final nextIconState = tester.state(icons);
     expect(nextIconState, isNot(same(firstIconState)));
     expect(find.byIcon(Icons.radio_button_checked_outlined), findsNothing);
-    await tester.pump(const Duration(milliseconds: 220));
     await tester.pumpAndSettle();
     expect(tester.state(find.byType(MediaProviderIcon)), same(nextIconState));
     expect(find.byIcon(Icons.radio_button_checked_outlined), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  test(
+    'provider icon sources are shared only within a manifest and loader session',
+    () async {
+      MediaImage.configureImageLoader(
+        (_, _) async => const ImageReadSnapshot(),
+      );
+      ProviderManifestRegistry.registerOne(
+        const ProviderManifest(domain: 'source', iconSvg: '<svg/>', raw: {}),
+      );
+      final first = ProviderManifestRegistry.iconSourceForProvider(
+        'source--one',
+      );
+      expect(first, isNotNull);
+      expect(
+        ProviderManifestRegistry.iconSourceForProvider('source--two'),
+        same(first),
+      );
+      expect(
+        await ProviderManifestRegistry.getProviderIconData('source'),
+        same(first),
+      );
+      ProviderManifestRegistry.registerOne(
+        const ProviderManifest(
+          domain: 'source',
+          iconSvg: '<svg>new</svg>',
+          raw: {},
+        ),
+      );
+      final updated = ProviderManifestRegistry.iconSourceForProvider('source');
+      expect(updated, isNot(first));
+      MediaImage.configureImageLoader(
+        (_, _) async => const ImageReadSnapshot(),
+      );
+      expect(
+        ProviderManifestRegistry.iconSourceForProvider('source'),
+        isNot(updated),
+      );
+    },
+  );
 
   testWidgets('provider icons use the native loader with their manifest slot', (
     tester,
@@ -2663,6 +3208,45 @@ class _ViewportTransformProbeRenderBox extends RenderProxyBox {
   void applyPaintTransform(RenderObject child, Matrix4 transform) {
     onTransform();
     super.applyPaintTransform(child, transform);
+  }
+}
+
+class _ListenerCountingScrollController extends ScrollController {
+  int get listenerCount =>
+      (position as _ListenerCountingScrollPosition).listeners.length;
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) => _ListenerCountingScrollPosition(
+    physics: physics,
+    context: context,
+    oldPosition: oldPosition,
+  );
+}
+
+class _ListenerCountingScrollPosition extends ScrollPositionWithSingleContext {
+  _ListenerCountingScrollPosition({
+    required super.physics,
+    required super.context,
+    super.oldPosition,
+  });
+
+  final listeners = <VoidCallback>{};
+
+  // Compare active listeners to the same viewport without a cover.
+  @override
+  void addListener(VoidCallback listener) {
+    super.addListener(listener);
+    listeners.add(listener);
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    listeners.remove(listener);
+    super.removeListener(listener);
   }
 }
 

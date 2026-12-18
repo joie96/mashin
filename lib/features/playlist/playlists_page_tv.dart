@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 import '../shared/widgets/page_load_status.dart';
 
 import '../../app/session/app_session_controller.dart';
+import '../../app/theme/app_theme.dart';
 import '../core/core_models.dart';
 import '../shared/context_menu/context_menu_controller.dart';
-import '../shared/widgets/media_row_section_tv.dart';
 import '../shared/widgets/media_section_tv.dart';
 import '../shared/widgets/session_media_tile_tv.dart';
-import '../shared/widgets/tv_action_button_style.dart';
+import 'playlist_grid_tv.dart';
 import 'playlist_name_dialog.dart';
 import 'playlists_controller.dart';
 
@@ -74,6 +74,8 @@ class _PlaylistsPageTvState extends State<PlaylistsPageTv> {
         );
         return TvPage(
           title: 'Playlists',
+          isContentReadOnly:
+              controller.isLoading && controller.playlists.isEmpty,
           loadStatus: PageLoadStatus(
             isTv: true,
             isLoading: controller.isLoading,
@@ -83,12 +85,9 @@ class _PlaylistsPageTvState extends State<PlaylistsPageTv> {
               ? 'Playlists konnten nicht geladen werden'
               : null,
           sections: [
-            MediaRowSectionTv(
-              title: 'Deine Playlists',
-              items: controller.playlists.map(tile).toList(),
-              maxDetailLines: 0,
-              wrapsTiles: true,
-              trailingTile: Padding(
+            PlaylistGridTv(
+              items: TvShelfTiles(controller.playlists, tile),
+              createTile: Padding(
                 padding: const EdgeInsets.all(8),
                 child: OutlinedButton(
                   style: tvActionButtonStyle(context).copyWith(

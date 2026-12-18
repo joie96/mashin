@@ -14,6 +14,7 @@ import '../shared/item_provider_selection.dart';
 import 'android_bridge.dart';
 import 'core_models.dart';
 import 'core_query_scope.dart';
+import 'image_read_observations.dart';
 
 enum CoreLoginFailure implements Exception {
   invalidCredentials('login_invalid_credentials'),
@@ -198,63 +199,56 @@ class _NativeCoreEventDecoder {
   }
 }
 
-/// Resolves the selected source for actions without changing the original item.
-Future<Map<String, dynamic>> createSelectedProviderMediaItemPayload(
+// A command override is local to that action. It must not change the provider
+// selected on the original object or reorder its shared mappings.
+({ProviderMapping? selected, List<ProviderMapping>? mappings}) _resolveProvider(
+  MediaItem item,
+  String? providerInstance,
+) {
+  final requested = providerInstance?.trim();
+  if (requested == null || requested.isEmpty || requested == 'library') {
+    if (item.providerMappings.isEmpty) return (selected: null, mappings: null);
+    final selection = ItemProviderSelection.forItem(item)..initialize();
+    return (
+      selected: selection.selected,
+      mappings: selection.selected == null ? null : selection.mappings,
+    );
+  }
+  var hasMapping = false;
+  for (final mapping in item.providerMappings) {
+    if (mapping.providerInstance != requested) continue;
+    hasMapping = true;
+    if (!mapping.available || mapping.itemId.isEmpty) continue;
+    return (
+      selected: mapping,
+      mappings: [
+        mapping,
+        for (final other in item.providerMappings)
+          if (other != mapping) other,
+      ],
+    );
+  }
+  if (item.provider != requested || hasMapping) {
+    throw StateError('Media item has no available mapping for $requested');
+  }
+  return (selected: null, mappings: null);
+}
+
+Map<String, dynamic> createSelectedProviderMediaItemPayload(
   MediaItem item, {
   String? providerInstance,
-}) async {
-  final requestedProvider = providerInstance?.trim();
-  final hasProviderOverride =
-      requestedProvider != null &&
-      requestedProvider.isNotEmpty &&
-      requestedProvider != 'library';
-  final selection = ItemProviderSelection.forItem(item);
-  if (!hasProviderOverride) await selection.initialize();
-  final payload = createMusicAssistantMediaItemPayload(item);
-  final selected = hasProviderOverride
-      ? item.providerMappings
-            .where(
-              (mapping) =>
-                  mapping.available &&
-                  mapping.itemId.isNotEmpty &&
-                  mapping.providerInstance == requestedProvider,
-            )
-            .firstOrNull
-      : selection.selected;
-  if (selected == null) {
-    if (hasProviderOverride &&
-        (item.provider != requestedProvider ||
-            item.providerMappings.any(
-              (mapping) => mapping.providerInstance == requestedProvider,
-            ))) {
-      throw StateError(
-        'Media item has no available mapping for $requestedProvider',
-      );
-    }
-    return payload;
-  }
+}) {
+  final provider = _resolveProvider(item, providerInstance);
+  final payload = createMusicAssistantMediaItemPayload(
+    item,
+    providerMappings: provider.mappings,
+  );
+  final selected = provider.selected;
+  if (selected == null) return payload;
   payload['item_id'] = selected.itemId;
   payload['provider'] = selected.providerInstance;
   payload['uri'] =
       '${selected.providerInstance}://${mediaTypeToJson(item.mediaType)}/${selected.itemId}';
-  final serializedMappings = <(String, String), Map<String, dynamic>>{
-    for (final serialized
-        in (payload['provider_mappings'] as List).cast<Map<String, dynamic>>())
-      (
-        serialized['provider_instance'] as String,
-        serialized['item_id'] as String,
-      ): serialized,
-  };
-  final mappings = hasProviderOverride
-      ? <ProviderMapping>[
-          selected,
-          ...item.providerMappings.where((mapping) => mapping != selected),
-        ]
-      : selection.mappings;
-  payload['provider_mappings'] = <Map<String, dynamic>>[
-    for (final mapping in mappings)
-      serializedMappings[(mapping.providerInstance, mapping.itemId)]!,
-  ];
   return payload;
 }
 
@@ -273,17 +267,19 @@ resolveQueuePlayMedia(
   int? resolvedStartItem;
   for (final (index, item) in mediaItems.indexed) {
     final offset = payloads.length;
-    final payload = await createSelectedProviderMediaItemPayload(
-      item,
-      providerInstance: providerInstance,
-    );
     if (item is! Album && item is! Artist && item is! Playlist) {
-      payloads.add(payload);
+      payloads.add(
+        createSelectedProviderMediaItemPayload(
+          item,
+          providerInstance: providerInstance,
+        ),
+      );
       if (index == startItem) resolvedStartItem = offset;
       continue;
     }
-    final itemId = payload['item_id'] as String;
-    final provider = payload['provider'] as String;
+    final selected = _resolveProvider(item, providerInstance).selected;
+    final itemId = selected?.itemId ?? item.itemId;
+    final provider = selected?.providerInstance ?? item.provider;
     final tracks = item is Album
         ? await coreBridge.getAlbumTracks(itemId, provider)
         : item is Artist
@@ -296,7 +292,7 @@ resolveQueuePlayMedia(
     for (final track in tracks) {
       if (!track.canPlay) continue;
       payloads.add(
-        await createSelectedProviderMediaItemPayload(
+        createSelectedProviderMediaItemPayload(
           track,
           providerInstance: item is Playlist ? null : provider,
         ),
@@ -372,7 +368,7 @@ class CatalogQueryDelivery<T> {
   final Map<String, Object?> arguments;
   final T Function(Object?) decoder;
   final T Function(CatalogUpdate)? decodeUpdate;
-  final _display = Completer<T>();
+  late final _display = Completer<T>();
   Object? _latest;
   bool _hasUpdate = false;
   Map<String, dynamic>? _latestEvent;
@@ -402,7 +398,7 @@ class CatalogQueryDelivery<T> {
               (arguments['limit'] as int) >= 1 &&
               (arguments['limit'] as int) <= 100));
 
-  String get _wireKind => switch (kind) {
+  late final String _wireKind = switch (kind) {
     'recentlyPlayedTracks' => 'RecentlyPlayed',
     'searchMedia' => 'Search',
     _ => '${kind[0].toUpperCase()}${kind.substring(1)}',
@@ -427,6 +423,10 @@ class CatalogQueryDelivery<T> {
 
   // Query identity includes options that can change the returned inventory.
   void onEvent(Map<String, dynamic> event) {
+    if (event['type'] != 'catalog_updated' &&
+        event['type'] != 'catalog_read_changed') {
+      return;
+    }
     if (!canCompleteFromCatalog) return;
     final query = event['query'];
     final identity = query is Map
@@ -464,14 +464,9 @@ class CatalogQueryDelivery<T> {
     }
   }
 
-  Future<T> resolve(Future<T> terminal) =>
-      Future.any([terminal, _display.future]);
-}
-
-class _PendingImageRead {
-  final local = Completer<ImageReadSnapshot>();
-  late final Future<ImageReadSnapshot> completed;
-  void Function()? unregister;
+  Future<T> resolve(Future<T> terminal) => canCompleteFromCatalog
+      ? Future.any([terminal, _display.future])
+      : terminal;
 }
 
 final _catalogEventStreams = Expando<_CatalogEventStreams>();
@@ -724,8 +719,8 @@ class MashinCoreBridge implements MashinCoreBridgeApi {
   final Map<int, Completer<Object?>> _pendingMusicAssistantQueries =
       <int, Completer<Object?>>{};
   static int _nextMusicAssistantQueryId = 0;
-  static int _nextImageObservationId = 0;
-  final _imageObservations = <(CoreQueryScope, String), _PendingImageRead>{};
+  static final _androidCommands = AndroidCoreCommand.values.asNameMap();
+  final _imageObservations = ImageReadObservations();
   bool _disposed = false;
   late final _nativeEventDelivery = NativeCoreEventDelivery(
     onEvent: _processNativeEvent,
@@ -906,78 +901,31 @@ class MashinCoreBridge implements MashinCoreBridgeApi {
     bool refresh = false,
   }) async {
     final scope = CoreQueryScope.current;
+    final payload = request.toJson();
     if (scope == null) {
       return _startMusicAssistantQuery<ImageReadSnapshot>(
         'readImage',
-        {'request': request.toJson(), 'refresh': refresh},
+        {'request': payload, 'refresh': refresh},
         (decoded) =>
             ImageReadSnapshot.fromJson(decoded as Map<String, dynamic>),
       );
     }
-    final key = (scope, jsonEncode(request.toJson()));
-    var observation = _imageObservations[key];
-    if (observation == null) {
-      final pending = _PendingImageRead();
-      // Refresh-only subscribers await completion, not the local delivery future.
-      pending.local.future.ignore();
-      observation = pending;
-      _imageObservations[key] = pending;
-      final observationId = ++_nextImageObservationId;
-      final subscription = events.listen((event) {
-        if (event['type'] == 'image_read_updated' &&
-            event['observation_id'] == observationId &&
-            !pending.local.isCompleted) {
-          pending.local.complete(
-            ImageReadSnapshot.fromJson(
-              event['snapshot'] as Map<String, dynamic>,
-            ),
-          );
-        }
-      });
-      pending.unregister = scope.registerCancellation(() {
-        _imageObservations.remove(key);
-        if (!pending.local.isCompleted) {
-          pending.local.completeError(const CoreQueryCanceled());
-        }
-      });
-      pending.completed = _submitOperation<ImageReadSnapshot>(
+    return _imageObservations.read(
+      scope: scope,
+      requestKey: jsonEncode(payload),
+      refresh: refresh,
+      start: (observationId) => _submitOperation<ImageReadSnapshot>(
         'observeImage',
         {
-          'request': request.toJson(),
+          'request': payload,
           'observationId': observationId,
           'isBackground': request.isBackground,
         },
         (decoded) =>
             ImageReadSnapshot.fromJson(decoded as Map<String, dynamic>),
         queryScope: scope,
-      ).whenComplete(subscription.cancel);
-      unawaited(
-        pending.completed.then<void>(
-          (value) {
-            if (!pending.local.isCompleted) pending.local.complete(value);
-          },
-          onError: (Object error, StackTrace stack) {
-            if (!pending.local.isCompleted) {
-              pending.local.completeError(error, stack);
-            }
-          },
-        ),
-      );
-    }
-    try {
-      final snapshot = await (refresh
-          ? observation.completed
-          : observation.local.future);
-      if (refresh || !snapshot.hasRefresh) {
-        _imageObservations.remove(key);
-        observation.unregister?.call();
-      }
-      return snapshot;
-    } catch (_) {
-      _imageObservations.remove(key);
-      observation.unregister?.call();
-      rethrow;
-    }
+      ),
+    );
   }
 
   @override
@@ -1175,7 +1123,9 @@ class MashinCoreBridge implements MashinCoreBridgeApi {
         _ => update.tracks as T,
       },
     );
-    final subscription = events.listen(delivery.onEvent);
+    final subscription = delivery.canCompleteFromCatalog
+        ? events.listen(delivery.onEvent)
+        : null;
     try {
       return await delivery.resolve(
         _submitOperation<T>(
@@ -1187,7 +1137,7 @@ class MashinCoreBridge implements MashinCoreBridgeApi {
         ),
       );
     } finally {
-      await subscription.cancel();
+      if (subscription != null) await subscription.cancel();
     }
   }
 
@@ -1202,11 +1152,9 @@ class MashinCoreBridge implements MashinCoreBridgeApi {
     if (queryScope?.isCanceled ?? false) throw const CoreQueryCanceled();
     final androidBridge = _androidBridge;
     if (androidBridge != null) {
-      final commands = AndroidCoreCommand.values.where(
-        (command) => command.name == kind,
-      );
-      if (commands.isNotEmpty) {
-        return decoder(await androidBridge.execute(commands.single, arguments));
+      final command = _androidCommands[kind];
+      if (command != null) {
+        return decoder(await androidBridge.execute(command, arguments));
       }
     }
     final int requestId = ++_nextMusicAssistantQueryId;
@@ -1423,9 +1371,9 @@ class MashinCoreBridge implements MashinCoreBridgeApi {
     String kind,
     List<MediaItem> mediaItems,
   ) async => _submitVoidOperation(kind, <String, Object?>{
-    'mediaItems': await Future.wait(
-      mediaItems.map(createSelectedProviderMediaItemPayload),
-    ),
+    'mediaItems': mediaItems
+        .map(createSelectedProviderMediaItemPayload)
+        .toList(growable: false),
   });
   // Queue item mutations.
 
@@ -1548,9 +1496,9 @@ class MashinCoreBridge implements MashinCoreBridgeApi {
     List<MediaItem> items,
     bool favorite,
   ) async => _submitVoidOperation('setUserDataFavorites', <String, Object?>{
-    'mediaItems': await Future.wait(
-      items.map(createSelectedProviderMediaItemPayload),
-    ),
+    'mediaItems': items
+        .map(createSelectedProviderMediaItemPayload)
+        .toList(growable: false),
     'favorite': favorite,
   });
 
@@ -1585,9 +1533,9 @@ class MashinCoreBridge implements MashinCoreBridgeApi {
     List<Track> tracks,
   ) async => _submitVoidOperation('addPrivatePlaylistTracks', <String, Object?>{
     'playlistId': playlistId,
-    'tracks': await Future.wait(
-      tracks.map(createSelectedProviderMediaItemPayload),
-    ),
+    'tracks': tracks
+        .map(createSelectedProviderMediaItemPayload)
+        .toList(growable: false),
   });
 
   @override
@@ -1624,10 +1572,7 @@ class MashinCoreBridge implements MashinCoreBridgeApi {
         );
       }
       _pendingMusicAssistantQueries.clear();
-      for (final observation in _imageObservations.values) {
-        observation.unregister?.call();
-      }
-      _imageObservations.clear();
+      _imageObservations.close();
       _bindings.setEventCallback(ffi.nullptr);
       _nativeEventCallback.close();
       await _eventController.close();
@@ -1667,6 +1612,16 @@ class MashinCoreBridge implements MashinCoreBridgeApi {
         return;
       }
 
+      // A local image has one waiting observation. Public event consumers
+      // still receive the original payload in native delivery order.
+      if (statePayload['type'] == 'image_read_updated') {
+        _imageObservations.deliverLocal(
+          statePayload['observation_id'] as int,
+          ImageReadSnapshot.fromJson(
+            statePayload['snapshot'] as Map<String, dynamic>,
+          ),
+        );
+      }
       _eventController.add(statePayload);
 
       _publishMediaSessionEvent(statePayload);

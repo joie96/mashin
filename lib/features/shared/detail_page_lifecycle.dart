@@ -2,6 +2,42 @@ import 'package:flutter/material.dart';
 
 final detailPageRouteObserver = RouteObserver<ModalRoute<dynamic>>();
 
+/// Keep the current-route dependency off the page's expensive media sections.
+/// The page owns its initial load and any requests while covered.
+class RefreshOnRouteReturn extends StatefulWidget {
+  const RefreshOnRouteReturn({
+    super.key,
+    required this.onReturn,
+    required this.child,
+  });
+
+  final VoidCallback onReturn;
+  final Widget child;
+
+  @override
+  State<RefreshOnRouteReturn> createState() => _RefreshOnRouteReturnState();
+}
+
+class _RefreshOnRouteReturnState extends State<RefreshOnRouteReturn> {
+  bool _isCurrent = true;
+
+  // A refresh may notify descendants, so wait for the return frame to finish.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final isCurrent = ModalRoute.isCurrentOf(context) ?? true;
+    if (isCurrent && !_isCurrent) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _isCurrent) widget.onReturn();
+      });
+    }
+    _isCurrent = isCurrent;
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 /// Keeps read ownership aligned with the visible route, not widget disposal.
 mixin DetailPageLifecycle<Page extends StatefulWidget> on State<Page>
     implements RouteAware {

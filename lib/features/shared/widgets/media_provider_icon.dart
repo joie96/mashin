@@ -26,7 +26,7 @@ class MediaProviderIcon extends StatefulWidget {
 
 class _MediaProviderIconState extends State<MediaProviderIcon>
     with DetailPageLifecycle<MediaProviderIcon> {
-  CoreQueryScope _queryScope = CoreQueryScope();
+  CoreQueryScope? _queryScope;
   String? _iconData;
   bool _isVisible = true;
   bool _isLoading = false;
@@ -38,6 +38,7 @@ class _MediaProviderIconState extends State<MediaProviderIcon>
   void initState() {
     super.initState();
     ProviderManifestRegistry.changes.addListener(_onManifestsChanged);
+    MediaImage.sourceConfigurationChanges.addListener(_onManifestsChanged);
   }
 
   @override
@@ -47,7 +48,7 @@ class _MediaProviderIconState extends State<MediaProviderIcon>
       TickerMode.valuesOf(context).enabled &&
           (ModalRoute.of(context)?.isCurrent ?? true),
     );
-    if (_isVisible) unawaited(_loadIcon());
+    _resolveIcon();
   }
 
   @override
@@ -63,15 +64,13 @@ class _MediaProviderIconState extends State<MediaProviderIcon>
     if (_isVisible == isVisible) return;
     _isVisible = isVisible;
     _cancelIconRead();
-    if (isVisible) {
-      _queryScope = CoreQueryScope();
-      unawaited(_loadIcon());
-    }
+    if (isVisible) _resolveIcon();
   }
 
   @override
   void dispose() {
     ProviderManifestRegistry.changes.removeListener(_onManifestsChanged);
+    MediaImage.sourceConfigurationChanges.removeListener(_onManifestsChanged);
     _cancelIconRead();
     super.dispose();
   }
@@ -79,30 +78,44 @@ class _MediaProviderIconState extends State<MediaProviderIcon>
   // Metadata changes and cancellation invalidate late online responses.
   void _cancelIconRead() {
     _generation++;
-    _queryScope.cancel();
+    _queryScope?.cancel();
+    _queryScope = null;
     _isLoading = false;
   }
 
   void _onManifestsChanged({bool shouldRetainIcon = true}) {
     _cancelIconRead();
-    _queryScope = CoreQueryScope();
     setState(() {
       if (!shouldRetainIcon) _iconData = null;
       _hasLoaded = false;
+      _resolveIcon();
     });
-    if (_isVisible) unawaited(_loadIcon());
   }
 
-  Future<void> _loadIcon() async {
+  // A registered source already describes the native read. Only an unresolved
+  // default icon needs a separate asynchronous metadata request.
+  void _resolveIcon() {
     if (!_isVisible || _isLoading || _hasLoaded) return;
+    final provider = widget.providerId ?? '';
+    final source = ProviderManifestRegistry.iconSourceForProvider(provider);
+    if (source != null ||
+        ProviderManifestRegistry.getByProvider(provider)?.hasDefaultIcon !=
+            true) {
+      _iconData = source;
+      _hasLoaded = true;
+      return;
+    }
+    unawaited(_loadDefaultIcon(provider));
+  }
+
+  Future<void> _loadDefaultIcon(String provider) async {
     _isLoading = true;
     final generation = ++_generation;
+    final scope = _queryScope = CoreQueryScope();
     try {
-      final icon = await _queryScope.run(
-        () => _queryScope.execute(
-          () => ProviderManifestRegistry.getProviderIconData(
-            widget.providerId ?? '',
-          ),
+      final icon = await scope.run(
+        () => scope.execute(
+          () => ProviderManifestRegistry.getProviderIconData(provider),
           onCancel: () {},
         ),
       );
@@ -126,12 +139,7 @@ class _MediaProviderIconState extends State<MediaProviderIcon>
   @override
   Widget build(BuildContext context) {
     final colors = context.mashinColors;
-    final String? trimmed =
-        (_iconData ??
-                ProviderManifestRegistry.iconSourceForProvider(
-                  widget.providerId ?? '',
-                ))
-            ?.trim();
+    final trimmed = _iconData?.trim();
     final Widget fallback = Icon(
       Icons.radio_button_checked_outlined,
       size: widget.size,

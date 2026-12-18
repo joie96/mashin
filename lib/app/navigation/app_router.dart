@@ -191,6 +191,15 @@ GoRouter createAppRouter(
   final shellNavigatorKey = GlobalKey<NavigatorState>();
   final shellNavigationObserver = ShellNavigationObserver()
     ..log = session.coreBridge.log;
+  // The navigator recreates its page descriptors on every push and pop.
+  // Keep the content owned by its mounted route and its signed-in library.
+  GoRouterWidgetBuilder mediaPage(GoRouterWidgetBuilder buildPage) =>
+      (_, state) => _MediaRouteContent(
+        key: ValueKey((session.userDataController, state.matchedLocation)),
+        query: state.uri.query,
+        buildPage: (context) => wrapPage(buildPage(context, state)),
+      );
+
   return GoRouter(
     initialLocation: AppRoutes.home,
     refreshListenable: session,
@@ -248,8 +257,8 @@ GoRouter createAppRouter(
         routes: <RouteBase>[
           GoRoute(
             path: AppRoutes.home,
-            builder: (BuildContext context, GoRouterState state) => wrapPage(
-              buildHome(
+            builder: mediaPage(
+              (context, state) => buildHome(
                 coreBridge: session.coreBridge,
                 coreEvents: session.coreEvents,
                 userDataController: session.userDataController!,
@@ -264,8 +273,8 @@ GoRouter createAppRouter(
           ),
           GoRoute(
             path: AppRoutes.explore,
-            builder: (BuildContext context, GoRouterState state) => wrapPage(
-              buildExplore(
+            builder: mediaPage(
+              (context, state) => buildExplore(
                 coreBridge: session.coreBridge,
                 coreEvents: session.coreEvents,
                 userDataController: session.userDataController!,
@@ -280,8 +289,8 @@ GoRouter createAppRouter(
           ),
           GoRoute(
             path: AppRoutes.favorites,
-            builder: (BuildContext context, GoRouterState state) => wrapPage(
-              buildFavorites(
+            builder: mediaPage(
+              (context, state) => buildFavorites(
                 coreBridge: session.coreBridge,
                 coreEvents: session.coreEvents,
                 userDataController: session.userDataController!,
@@ -296,8 +305,8 @@ GoRouter createAppRouter(
           ),
           GoRoute(
             path: AppRoutes.playlists,
-            builder: (BuildContext context, GoRouterState state) => wrapPage(
-              buildPlaylists(
+            builder: mediaPage(
+              (context, state) => buildPlaylists(
                 coreBridge: session.coreBridge,
                 coreEvents: session.coreEvents,
                 userDataController: session.userDataController!,
@@ -308,8 +317,8 @@ GoRouter createAppRouter(
           ),
           GoRoute(
             path: AppRoutes.search,
-            builder: (BuildContext context, GoRouterState state) => wrapPage(
-              buildSearch(
+            builder: mediaPage(
+              (context, state) => buildSearch(
                 coreBridge: session.coreBridge,
                 coreEvents: session.coreEvents,
                 userDataController: session.userDataController!,
@@ -331,8 +340,8 @@ GoRouter createAppRouter(
           GoRoute(
             path: '/artist/:provider/:itemId',
             parentNavigatorKey: shellNavigatorKey,
-            builder: (BuildContext context, GoRouterState state) => wrapPage(
-              buildArtist(
+            builder: mediaPage(
+              (context, state) => buildArtist(
                 coreBridge: session.coreBridge,
                 coreEvents: session.coreEvents,
                 itemId: state.pathParameters['itemId']!,
@@ -348,8 +357,8 @@ GoRouter createAppRouter(
           GoRoute(
             path: '/album/:provider/:itemId',
             parentNavigatorKey: shellNavigatorKey,
-            builder: (BuildContext context, GoRouterState state) => wrapPage(
-              buildAlbum(
+            builder: mediaPage(
+              (context, state) => buildAlbum(
                 coreBridge: session.coreBridge,
                 coreEvents: session.coreEvents,
                 itemId: state.pathParameters['itemId']!,
@@ -365,8 +374,8 @@ GoRouter createAppRouter(
           GoRoute(
             path: '/playlist/:provider/:itemId',
             parentNavigatorKey: shellNavigatorKey,
-            builder: (BuildContext context, GoRouterState state) => wrapPage(
-              buildPlaylist(
+            builder: mediaPage(
+              (context, state) => buildPlaylist(
                 coreBridge: session.coreBridge,
                 coreEvents: session.coreEvents,
                 itemId: state.pathParameters['itemId']!,
@@ -387,3 +396,33 @@ GoRouter createAppRouter(
 }
 
 Widget _identityPage(Widget page) => page;
+
+/// Only the route configuration is stable. Descendants still receive their
+/// normal theme, visibility and data notifications, including while covered.
+class _MediaRouteContent extends StatefulWidget {
+  const _MediaRouteContent({
+    required super.key,
+    required this.query,
+    required this.buildPage,
+  });
+
+  final String query;
+  final WidgetBuilder buildPage;
+
+  @override
+  State<_MediaRouteContent> createState() => _MediaRouteContentState();
+}
+
+class _MediaRouteContentState extends State<_MediaRouteContent> {
+  late Widget _page = widget.buildPage(context);
+
+  // A changed query updates the existing search screen and its controller.
+  @override
+  void didUpdateWidget(_MediaRouteContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.query != widget.query) _page = widget.buildPage(context);
+  }
+
+  @override
+  Widget build(BuildContext context) => _page;
+}

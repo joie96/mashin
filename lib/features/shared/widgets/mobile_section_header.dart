@@ -33,19 +33,15 @@ class MobileSectionHeader extends StatelessWidget {
         ) ??
         DefaultTextStyle.of(context).style;
 
+    final double badgeWidth = _badgeWidth(context);
+    final double badgeGap = itemCount == null ? 0 : 10;
+    final double actionsWidth = showPlaybackActions
+        ? _separatorGap + _playbackActionsWidth
+        : 0;
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        final TextPainter titlePainter = TextPainter(
-          text: TextSpan(text: title, style: titleStyle),
-          textDirection: Directionality.of(context),
-          textScaler: MediaQuery.textScalerOf(context),
-          maxLines: 1,
-        )..layout();
-        final double badgeWidth = _badgeWidth(context);
-        final double badgeGap = itemCount == null ? 0 : 10;
-        final double actionsWidth = showPlaybackActions
-            ? _separatorGap + _playbackActionsWidth
-            : 0;
+        // Let Text lay out the title once, reserving room for the badge and
+        // actions. Only the divider grows when the title is short.
         final double titleMaxWidth = math.max(
           0,
           constraints.maxWidth -
@@ -54,21 +50,10 @@ class MobileSectionHeader extends StatelessWidget {
               _separatorGap -
               actionsWidth,
         );
-        final double titleWidth = math.min(titlePainter.width, titleMaxWidth);
-        final double separatorWidth = math.max(
-          0,
-          constraints.maxWidth -
-              titleWidth -
-              badgeGap -
-              badgeWidth -
-              _separatorGap -
-              actionsWidth,
-        );
-
         return Row(
           children: <Widget>[
-            SizedBox(
-              width: titleWidth,
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: titleMaxWidth),
               child: Text(
                 title,
                 maxLines: 1,
@@ -77,14 +62,11 @@ class MobileSectionHeader extends StatelessWidget {
               ),
             ),
             if (itemCount != null) ...<Widget>[
-              const SizedBox(width: 10),
+              SizedBox(width: badgeGap),
               SectionCountBadge(count: itemCount!, compact: true),
             ],
             const SizedBox(width: _separatorGap),
-            SizedBox(
-              width: separatorWidth,
-              child: const SectionHeaderDivider(),
-            ),
+            const Expanded(child: SectionHeaderDivider()),
             if (showPlaybackActions) ...<Widget>[
               const SizedBox(width: _separatorGap),
               SectionHeaderIconButton(
@@ -105,6 +87,7 @@ class MobileSectionHeader extends StatelessWidget {
     );
   }
 
+  // The compact badge adds five pixels of padding and a border on each side.
   double _badgeWidth(BuildContext context) {
     if (itemCount == null) {
       return 0;
@@ -112,12 +95,12 @@ class MobileSectionHeader extends StatelessWidget {
     final TextStyle countStyle = DefaultTextStyle.of(
       context,
     ).style.merge(const TextStyle(fontWeight: FontWeight.bold, fontSize: 9.5));
-    final TextPainter countPainter = TextPainter(
+    final width = TextPainter.computeWidth(
       text: TextSpan(text: '$itemCount', style: countStyle),
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
       maxLines: 1,
-    )..layout();
-    return countPainter.width + 12;
+    );
+    return width + 12;
   }
 }

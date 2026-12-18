@@ -7,7 +7,9 @@ import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
 import '../shared/context_menu/context_menu_desktop.dart';
+import '../shared/context_menu/playlist_menu_actions.dart';
 import '../core/core_userdata.dart';
+import '../shared/widgets/desktop_media_sections.dart';
 import '../shared/widgets/media_row_section_desktop.dart';
 import '../shared/widgets/media_table_section_desktop.dart';
 import '../shared/widgets/page_load_status_desktop.dart';
@@ -81,16 +83,11 @@ class _FavoritesScreenDesktopState extends State<FavoritesScreenDesktop> {
   }
 
   List<ContextMenuAction> _buildPlaylistSubmenu(List<Track> tracks) {
-    return _controller.playlistsForAdding
-        .map(
-          (Playlist playlist) => ContextMenuAction(
-            label: playlist.name,
-            icon: Icons.playlist_play_outlined,
-            onSelected: () =>
-                _controller.addTracksToPlaylist(playlist.itemId, tracks),
-          ),
-        )
-        .toList(growable: false);
+    return PlaylistMenuActions(
+      playlists: _controller.playlistsForAdding,
+      tracks: tracks,
+      addPlaylistTracks: _controller.addTracksToPlaylist,
+    );
   }
 
   List<ContextMenuAction> _buildTrackMenuActions(
@@ -167,11 +164,7 @@ class _FavoritesScreenDesktopState extends State<FavoritesScreenDesktop> {
         icon: isFavorite
             ? Icons.favorite_outlined
             : Icons.favorite_border_outlined,
-        onSelected: () async {
-          for (final Track selectedTrack in tracks) {
-            await _controller.setFavorite(selectedTrack, !isFavorite);
-          }
-        },
+        onSelected: () => _controller.setFavorite(tracks, !isFavorite),
       ),
     ];
   }
@@ -236,7 +229,7 @@ class _FavoritesScreenDesktopState extends State<FavoritesScreenDesktop> {
         icon: isFavorite
             ? Icons.favorite_outlined
             : Icons.favorite_border_outlined,
-        onSelected: () => _controller.setFavorite(album, !isFavorite),
+        onSelected: () => _controller.setFavorite([album], !isFavorite),
       ),
     ];
   }
@@ -292,7 +285,7 @@ class _FavoritesScreenDesktopState extends State<FavoritesScreenDesktop> {
         icon: isFavorite
             ? Icons.favorite_outlined
             : Icons.favorite_border_outlined,
-        onSelected: () => _controller.setFavorite(playlist, !isFavorite),
+        onSelected: () => _controller.setFavorite([playlist], !isFavorite),
       ),
     ];
   }
@@ -347,7 +340,7 @@ class _FavoritesScreenDesktopState extends State<FavoritesScreenDesktop> {
         icon: isFavorite
             ? Icons.favorite_outlined
             : Icons.favorite_border_outlined,
-        onSelected: () => _controller.setFavorite(artist, !isFavorite),
+        onSelected: () => _controller.setFavorite([artist], !isFavorite),
       ),
     ];
   }
@@ -375,9 +368,9 @@ class _FavoritesScreenDesktopState extends State<FavoritesScreenDesktop> {
           PageHeadingDesktop(
             title: Text(
               'Favoriten',
-              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
+              style: Theme.of(
+                context,
+              ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
             ),
             status: PageLoadStatus(
               isLoading: _controller.isLoading,
@@ -388,132 +381,125 @@ class _FavoritesScreenDesktopState extends State<FavoritesScreenDesktop> {
         const SliverPadding(padding: EdgeInsets.only(top: 20)),
         if (_controller.hasLoadError)
           _sectionSliver(const Text('Favoriten konnten nicht geladen werden.')),
-        _sectionSliver(
-          MediaTableSectionDesktop<Track>(
-            title: 'Titel',
-            startsTrackRadio: true,
-            items: _controller.tracks,
-            isLoading: _controller.isLoading,
-            emptyText: 'Keine favorisierten Titel.',
-            maxItemsPerPage: 10,
-            coreBridge: widget.coreBridge,
-            coreEvents: widget.coreEvents,
-            isRowFavorite: (Track item, int _) =>
-                _controller.isItemFavorite(item),
-            onRowFavoriteTap: (Track item, int _) => _controller.setFavorite(
-              item,
-              !_controller.isItemFavorite(item),
+        DesktopMediaSections(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          spacing: 20,
+          sections: [
+            MediaTableSectionDesktop<Track>(
+              title: 'Titel',
+              startsTrackRadio: true,
+              items: _controller.tracks,
+              isLoading: _controller.isLoading,
+              emptyText: 'Keine favorisierten Titel.',
+              maxItemsPerPage: 10,
+              coreBridge: widget.coreBridge,
+              coreEvents: widget.coreEvents,
+              isRowFavorite: (Track item, int _) =>
+                  _controller.isItemFavorite(item),
+              onRowFavoriteTap: (Track item, int _) => _controller.setFavorite([
+                item,
+              ], !_controller.isItemFavorite(item)),
+              onRowMoreAnchorTap: (Track item, int _, BuildContext anchor) =>
+                  _showMenu(
+                    context,
+                    anchorContext: anchor,
+                    actions: _buildTrackMenuActions(item),
+                  ),
+              onRowContextMenu: (Track item, int _, Offset position) =>
+                  _showMenu(
+                    context,
+                    globalPosition: position,
+                    actions: _buildTrackMenuActions(item),
+                  ),
+              onRowSelectionContextMenu: (List<Track> items, Offset position) =>
+                  _showMenu(
+                    context,
+                    globalPosition: position,
+                    actions: _buildTrackMenuActions(items.first, items),
+                  ),
+              onArtistTap: widget.onOpenArtist,
+              onAlbumTap: widget.onOpenAlbum,
             ),
-            onRowMoreAnchorTap: (Track item, int _, BuildContext anchor) =>
-                _showMenu(
-                  context,
-                  anchorContext: anchor,
-                  actions: _buildTrackMenuActions(item),
-                ),
-            onRowContextMenu: (Track item, int _, Offset position) => _showMenu(
-              context,
-              globalPosition: position,
-              actions: _buildTrackMenuActions(item),
+            MediaRowSectionDesktop<Album>(
+              title: 'Alben',
+              isLoading: _controller.isLoading,
+              items: _controller.albums,
+              emptyText: 'Keine favorisierten Alben.',
+              coreBridge: widget.coreBridge,
+              coreEvents: widget.coreEvents,
+              isRowFavorite: (Album item, int _) =>
+                  _controller.isItemFavorite(item),
+              onRowFavoriteTap: (Album item, int _) => _controller.setFavorite([
+                item,
+              ], !_controller.isItemFavorite(item)),
+              onRowMoreAnchorTap: (Album item, int _, BuildContext anchor) =>
+                  _showMenu(
+                    context,
+                    anchorContext: anchor,
+                    actions: _buildAlbumMenuActions(item),
+                  ),
+              onRowContextMenu: (Album item, int _, Offset position) =>
+                  _showMenu(
+                    context,
+                    globalPosition: position,
+                    actions: _buildAlbumMenuActions(item),
+                  ),
+              onArtistTap: widget.onOpenArtist,
+              onAlbumTap: widget.onOpenAlbum,
             ),
-            onRowSelectionContextMenu: (List<Track> items, Offset position) =>
-                _showMenu(
-                  context,
-                  globalPosition: position,
-                  actions: _buildTrackMenuActions(items.first, items),
-                ),
-            onArtistTap: widget.onOpenArtist,
-            onAlbumTap: widget.onOpenAlbum,
-          ),
-        ),
-        const SliverPadding(padding: EdgeInsets.only(top: 20)),
-        _sectionSliver(
-          MediaRowSectionDesktop<Album>(
-            title: 'Alben',
-            isLoading: _controller.isLoading,
-            items: _controller.albums,
-            emptyText: 'Keine favorisierten Alben.',
-            coreBridge: widget.coreBridge,
-            coreEvents: widget.coreEvents,
-            isRowFavorite: (Album item, int _) =>
-                _controller.isItemFavorite(item),
-            onRowFavoriteTap: (Album item, int _) => _controller.setFavorite(
-              item,
-              !_controller.isItemFavorite(item),
+            MediaRowSectionDesktop<Playlist>(
+              title: 'Playlists',
+              isLoading: _controller.isLoading,
+              items: _controller.playlists,
+              emptyText: 'Keine favorisierten Playlists.',
+              coreBridge: widget.coreBridge,
+              coreEvents: widget.coreEvents,
+              isRowFavorite: (Playlist item, int _) =>
+                  _controller.isItemFavorite(item),
+              onRowFavoriteTap: (Playlist item, int _) => _controller
+                  .setFavorite([item], !_controller.isItemFavorite(item)),
+              onRowMoreAnchorTap: (Playlist item, int _, BuildContext anchor) =>
+                  _showMenu(
+                    context,
+                    anchorContext: anchor,
+                    actions: _buildPlaylistMenuActions(item),
+                  ),
+              onRowContextMenu: (Playlist item, int _, Offset position) =>
+                  _showMenu(
+                    context,
+                    globalPosition: position,
+                    actions: _buildPlaylistMenuActions(item),
+                  ),
+              onPlaylistTap: widget.onOpenPlaylist,
             ),
-            onRowMoreAnchorTap: (Album item, int _, BuildContext anchor) =>
-                _showMenu(
-                  context,
-                  anchorContext: anchor,
-                  actions: _buildAlbumMenuActions(item),
-                ),
-            onRowContextMenu: (Album item, int _, Offset position) => _showMenu(
-              context,
-              globalPosition: position,
-              actions: _buildAlbumMenuActions(item),
+            MediaRowSectionDesktop<Artist>(
+              title: 'Artists',
+              isLoading: _controller.isLoading,
+              items: _controller.artists,
+              emptyText: 'Keine favorisierten Artists.',
+              coreBridge: widget.coreBridge,
+              coreEvents: widget.coreEvents,
+              isRowFavorite: (Artist item, int _) =>
+                  _controller.isItemFavorite(item),
+              onRowFavoriteTap: (Artist item, int _) => _controller.setFavorite(
+                [item],
+                !_controller.isItemFavorite(item),
+              ),
+              onRowMoreAnchorTap: (Artist item, int _, BuildContext anchor) =>
+                  _showMenu(
+                    context,
+                    anchorContext: anchor,
+                    actions: _buildArtistMenuActions(item),
+                  ),
+              onRowContextMenu: (Artist item, int _, Offset position) =>
+                  _showMenu(
+                    context,
+                    globalPosition: position,
+                    actions: _buildArtistMenuActions(item),
+                  ),
+              onArtistTap: widget.onOpenArtist,
             ),
-            onArtistTap: widget.onOpenArtist,
-            onAlbumTap: widget.onOpenAlbum,
-          ),
-        ),
-        const SliverPadding(padding: EdgeInsets.only(top: 20)),
-        _sectionSliver(
-          MediaRowSectionDesktop<Playlist>(
-            title: 'Playlists',
-            isLoading: _controller.isLoading,
-            items: _controller.playlists,
-            emptyText: 'Keine favorisierten Playlists.',
-            coreBridge: widget.coreBridge,
-            coreEvents: widget.coreEvents,
-            isRowFavorite: (Playlist item, int _) =>
-                _controller.isItemFavorite(item),
-            onRowFavoriteTap: (Playlist item, int _) => _controller.setFavorite(
-              item,
-              !_controller.isItemFavorite(item),
-            ),
-            onRowMoreAnchorTap: (Playlist item, int _, BuildContext anchor) =>
-                _showMenu(
-                  context,
-                  anchorContext: anchor,
-                  actions: _buildPlaylistMenuActions(item),
-                ),
-            onRowContextMenu: (Playlist item, int _, Offset position) =>
-                _showMenu(
-                  context,
-                  globalPosition: position,
-                  actions: _buildPlaylistMenuActions(item),
-                ),
-            onPlaylistTap: widget.onOpenPlaylist,
-          ),
-        ),
-        const SliverPadding(padding: EdgeInsets.only(top: 20)),
-        _sectionSliver(
-          MediaRowSectionDesktop<Artist>(
-            title: 'Artists',
-            isLoading: _controller.isLoading,
-            items: _controller.artists,
-            emptyText: 'Keine favorisierten Artists.',
-            coreBridge: widget.coreBridge,
-            coreEvents: widget.coreEvents,
-            isRowFavorite: (Artist item, int _) =>
-                _controller.isItemFavorite(item),
-            onRowFavoriteTap: (Artist item, int _) => _controller.setFavorite(
-              item,
-              !_controller.isItemFavorite(item),
-            ),
-            onRowMoreAnchorTap: (Artist item, int _, BuildContext anchor) =>
-                _showMenu(
-                  context,
-                  anchorContext: anchor,
-                  actions: _buildArtistMenuActions(item),
-                ),
-            onRowContextMenu: (Artist item, int _, Offset position) =>
-                _showMenu(
-                  context,
-                  globalPosition: position,
-                  actions: _buildArtistMenuActions(item),
-                ),
-            onArtistTap: widget.onOpenArtist,
-          ),
+          ],
         ),
         const SliverPadding(padding: EdgeInsets.only(bottom: 28)),
       ],

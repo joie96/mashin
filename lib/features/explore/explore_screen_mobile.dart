@@ -11,9 +11,19 @@ import '../core/core_events.dart';
 import '../core/core_userdata.dart';
 import '../shared/context_menu/context_menu_controller.dart';
 import '../shared/context_menu/context_menu_mobile.dart';
+import '../shared/context_menu/playlist_menu_actions.dart';
 import '../shared/widgets/media_list_section_mobile.dart';
 import '../shared/widgets/media_row_section_mobile.dart';
+import '../shared/detail_page_lifecycle.dart';
+import '../shared/widgets/mobile_media_sections.dart';
 import 'explore_controller.dart';
+
+typedef _FolderContent = ({
+  Key? key,
+  String title,
+  List<MediaItem> items,
+  bool isLoading,
+});
 
 class ExploreScreenMobile extends StatefulWidget {
   const ExploreScreenMobile({
@@ -39,7 +49,7 @@ class ExploreScreenMobile extends StatefulWidget {
 
 class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
   late ExploreController _controller;
-  bool _isPageVisible = true;
+  var _folderSections = <_FolderContent, Widget>{};
 
   // Controller lifecycle keeps observations active while the route is covered.
   @override
@@ -49,20 +59,9 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final isVisible = ModalRoute.isCurrentOf(context) ?? true;
-    if (isVisible && !_isPageVisible) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _isPageVisible) unawaited(_controller.load());
-      });
-    }
-    _isPageVisible = isVisible;
-  }
-
-  @override
   void didUpdateWidget(covariant ExploreScreenMobile oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _folderSections.clear();
     if (oldWidget.userDataController != widget.userDataController ||
         oldWidget.coreBridge != widget.coreBridge) {
       oldWidget.userDataController?.favoritesChanges.removeListener(
@@ -173,16 +172,12 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
           ContextMenuAction.submenu(
             label: 'Zu Wiedergabeliste hinzufügen',
             icon: Icons.playlist_add,
-            children: userData.playlists
-                .map(
-                  (playlist) => ContextMenuAction(
-                    label: playlist.name,
-                    icon: Icons.playlist_play,
-                    onSelected: () =>
-                        userData.addPlaylistTracks(playlist.itemId, tracks),
-                  ),
-                )
-                .toList(growable: false),
+            children: PlaylistMenuActions(
+              playlists: userData.playlists,
+              tracks: tracks,
+              addPlaylistTracks: userData.addPlaylistTracks,
+              icon: Icons.playlist_play,
+            ),
           ),
         const ContextMenuAction.separator(),
         ContextMenuAction(
@@ -192,11 +187,7 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
           clearsSelectionOnSuccess: areAllFavorites,
           icon: areAllFavorites ? Icons.favorite : Icons.favorite_border,
           isEnabled: userData != null,
-          onSelected: () async {
-            for (final item in items) {
-              await _controller.setFavorite(item, !areAllFavorites);
-            }
-          },
+          onSelected: () => _controller.setFavorite(items, !areAllFavorites),
         ),
       ],
     );
@@ -204,8 +195,10 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
 
   // Mobile page layout and typed media sections.
   @override
-  Widget build(BuildContext context) =>
-      RecommendationProviderBadgeScope(child: _buildScreen(context));
+  Widget build(BuildContext context) => RefreshOnRouteReturn(
+    onReturn: () => unawaited(_controller.load()),
+    child: RecommendationProviderBadgeScope(child: _buildScreen(context)),
+  );
 
   Widget _buildScreen(BuildContext context) => ListenableBuilder(
     listenable: _controller,
@@ -232,7 +225,7 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
             ),
           ),
         const SliverPadding(padding: EdgeInsets.only(top: 20)),
-        _sectionSliver(
+        _buildFolderSections([
           _mediaRow<Playlist>(
             'global_artist_radio_playlists',
             'Das hören andere',
@@ -241,12 +234,7 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
             ),
             'Keine Mixe verfügbar.',
           ),
-        ),
-        const SliverPadding(padding: EdgeInsets.only(top: 32)),
-        _sectionSliver(
           _trackCharts('global_top_tracks', 'Track-Charts weltweit'),
-        ),
-        for (final section in <Widget>[
           _mediaRow<Artist>(
             'global_top_artists',
             'Künstler-Charts weltweit',
@@ -279,8 +267,12 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
             _mediaRow<Artist>(
               folder.itemId,
               folder.title,
-              folder.items.whereType<Artist>().toList(growable: false),
+              _controller.itemsForFolder<Artist>(
+                folder.itemId,
+                provider: folder.provider,
+              ),
               'Keine Künstler:innen verfügbar.',
+              provider: folder.provider,
             ),
           _mediaRow<Playlist>(
             'global_decade_playlists',
@@ -306,17 +298,57 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
             _mediaRow<Album>(
               folder.itemId,
               folder.title,
-              folder.items.whereType<Album>().toList(growable: false),
+              _controller.itemsForFolder<Album>(
+                folder.itemId,
+                provider: folder.provider,
+              ),
               'Keine Alben verfügbar.',
+              provider: folder.provider,
             ),
-        ]) ...[
-          const SliverPadding(padding: EdgeInsets.only(top: 32)),
-          _sectionSliver(section),
-        ],
+        ]),
         const SliverPadding(padding: EdgeInsets.only(bottom: 28)),
       ],
     ),
   );
+
+  // The controller keeps an immutable list per folder until its contents
+  // change. Reuse unchanged sections across independent provider updates.
+  Widget _buildFolderSections(List<Widget> sections) {
+    final next = <_FolderContent, Widget>{};
+    final children = <Widget>[];
+    for (final section in sections) {
+      final content = switch (section) {
+        MediaRowSectionMobile<MediaItem>(
+          :final title,
+          :final items,
+          :final isLoading,
+        ) ||
+        MediaListSectionMobile<MediaItem>(
+          :final title,
+          :final items,
+          :final isLoading,
+        ) => (
+          key: section.key,
+          title: title,
+          items: items,
+          isLoading: isLoading,
+        ),
+        _ => null,
+      };
+      if (content == null) {
+        children.add(section);
+      } else {
+        final child = _folderSections[content] ?? section;
+        next[content] = child;
+        children.add(child);
+      }
+    }
+    _folderSections = next;
+    return MobileMediaSections(
+      key: const PageStorageKey('explore'),
+      sections: children,
+    );
+  }
 
   Widget _sectionSliver(Widget child) => SliverPadding(
     padding: const EdgeInsets.symmetric(horizontal: 18),
@@ -325,6 +357,7 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
 
   Widget _trackCharts(String folderId, String title) =>
       MediaListSectionMobile<Track>(
+        key: ValueKey(folderId),
         title: title,
         items: _controller.itemsForFolder<Track>(folderId),
         isLoading: _controller.isFolderLoading(folderId),
@@ -339,8 +372,10 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
     String folderId,
     String title,
     List<T> items,
-    String emptyText,
-  ) => MediaRowSectionMobile<T>(
+    String emptyText, {
+    String? provider,
+  }) => MediaRowSectionMobile<T>(
+    key: ValueKey((provider, folderId)),
     title: title,
     items: items,
     emptyText: emptyText,
@@ -353,6 +388,7 @@ class _ExploreScreenMobileState extends State<ExploreScreenMobile> {
   );
 
   Widget _genrePlaylists() => MediaListSectionMobile<Playlist>(
+    key: const ValueKey('global_genre_playlists'),
     title: 'Genres entdecken',
     items: _controller.itemsForFolder<Playlist>('global_genre_playlists'),
     isLoading: _controller.isFolderLoading('global_genre_playlists'),

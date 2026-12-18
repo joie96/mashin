@@ -27,6 +27,25 @@ class _TvTileFocused extends Notification {
   final TvArtistBackdrop? backdrop;
 }
 
+// Private playlist covers can be much larger than a URI. Resolve the request
+// once so the header and its blurred background can use the same source.
+Widget Function(Widget fallback)? tvCoverBuilder(MediaItem item, int size) {
+  if (item is Playlist) {
+    final request = MediaImage.embeddedPlaylistCover(item, size: size);
+    if (request != null) {
+      return (fallback) => MediaImage.embedded(
+        request: request,
+        fit: BoxFit.cover,
+        fallback: fallback,
+      );
+    }
+  }
+  final source = item.imageUriForSize(size);
+  if (source == null) return null;
+  return (fallback) =>
+      MediaImage(source: source, fit: BoxFit.cover, fallback: fallback);
+}
+
 class TvMediaTile {
   const TvMediaTile({
     required this.title,
@@ -137,7 +156,9 @@ class TvPage extends StatefulWidget {
 }
 
 abstract class TvSliverSection extends StatefulWidget {
-  const TvSliverSection({super.key});
+  const TvSliverSection({super.key, this.leadingInset = 16});
+
+  final double leadingInset;
 }
 
 class _TvPageFocusNode extends FocusNode {
@@ -316,7 +337,7 @@ class _TvPageState extends State<TvPage> {
         return;
       }
       final section = Focus.of(context);
-        final isSliver =
+      final isSliver =
           index > 0 && widget.sections[index - 1] is TvSliverSection;
       final savedOffset = fromStart ? null : _lastTileOffsets[_sectionId(index)];
       final savedCenter = savedOffset == null
@@ -329,7 +350,14 @@ class _TvPageState extends State<TvPage> {
         if (previous == null) {
           target = tile;
         } else if (isSliver) {
-          if (direction * tile.rect.top.compareTo(previous.rect.top) < 0) {
+          // Scrolling back mounts grid cells in reverse order. Enter at the
+          // left edge of the nearest row regardless of focus tree order.
+          final position = tile.rect;
+          final previousPosition = previous.rect;
+          final rowOrder =
+              direction * position.top.compareTo(previousPosition.top);
+          if (rowOrder < 0 ||
+              (rowOrder == 0 && position.left < previousPosition.left)) {
             target = tile;
           }
         } else if (fromStart) {
@@ -349,7 +377,7 @@ class _TvPageState extends State<TvPage> {
               : (tile.rect.center.dy - savedCenter.dy).abs().compareTo(
                   (previous.rect.center.dy - savedCenter.dy).abs(),
                 );
-            if (distance < 0 || (distance == 0 && rowOrder < 0)) {
+          if (distance < 0 || (distance == 0 && rowOrder < 0)) {
             target = tile;
           }
         }
@@ -544,7 +572,7 @@ class _TvPageState extends State<TvPage> {
         child: CustomScrollView(
           key: const ValueKey('tv-page-scroll'),
           controller: _scroll,
-            scrollCacheExtent: widget.preloadShelves
+          scrollCacheExtent: widget.preloadShelves
               ? const ScrollCacheExtent.viewport(0.75)
               : null,
           slivers: _buildSlivers(constraints.maxHeight),
@@ -560,17 +588,21 @@ class _TvPageState extends State<TvPage> {
     for (final (offset, section) in widget.sections.indexed) {
       if (section is! TvSliverSection) continue;
       final index = offset + 1;
-      if (start < index) slivers.add(_buildBoxSections(start, index, viewportHeight));
+      if (start < index) {
+        slivers.add(_buildBoxSections(start, index, viewportHeight));
+      }
       slivers.add(
         SliverPadding(
           key: ValueKey(_sectionId(index)),
-          padding: const EdgeInsets.only(top: 24, left: 16),
+          padding: EdgeInsets.only(top: 24, left: section.leadingInset),
           sliver: _buildSection(index, section),
         ),
       );
       start = index + 1;
     }
-    slivers.add(_buildBoxSections(start, widget.sections.length + 2, viewportHeight));
+    slivers.add(
+      _buildBoxSections(start, widget.sections.length + 2, viewportHeight),
+    );
     return slivers;
   }
 
@@ -655,9 +687,6 @@ class _TvOpeningShelfState extends State<_TvOpeningShelf> {
     final backdrop = _hasSelectedTile
         ? _selectedBackdrop
         : widget.firstTile.artistBackdrop;
-    final background = context.mashinColors.bgPrimary;
-    const imageWidthFactor = 0.92;
-    const imageLeft = 1 - imageWidthFactor;
     return ConstrainedBox(
       constraints: BoxConstraints(minHeight: widget.viewportHeight * 0.60),
       child: Stack(
@@ -668,70 +697,8 @@ class _TvOpeningShelfState extends State<_TvOpeningShelf> {
             Positioned.fill(
               bottom: -widget.viewportHeight * 0.12,
               child: ExcludeSemantics(
-                child: FutureBuilder<String?>(
-                  future: _sources.putIfAbsent(
-                    backdrop.identity,
-                    backdrop.load,
-                  ),
-                  builder: (context, snapshot) {
-                    final source =
-                        snapshot.connectionState == ConnectionState.done
-                        ? snapshot.data
-                        : null;
-                    return AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 180),
-                      child: source == null
-                          ? const SizedBox.shrink()
-                          : Stack(
-                              key: ValueKey(source),
-                              fit: StackFit.expand,
-                              children: [
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: FractionallySizedBox(
-                                    widthFactor: imageWidthFactor,
-                                    heightFactor: 1,
-                                    child: MediaImage(
-                                      source: source,
-                                      fit: BoxFit.cover,
-                                      fallback: const SizedBox.shrink(),
-                                    ),
-                                  ),
-                                ),
-                                DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    gradient: RadialGradient(
-                                      center: _TvBackdropEllipse.center,
-                                      radius: 0.86,
-                                      transform: const _TvBackdropEllipse(),
-                                      stops: const [0.18, 0.48, 0.76, 0.92],
-                                      colors: [
-                                        background.withValues(alpha: 0.14),
-                                        background.withValues(alpha: 0.28),
-                                        background.withValues(alpha: 0.72),
-                                        background,
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      stops: const [
-                                        imageLeft,
-                                        imageLeft + 0.06,
-                                      ],
-                                      colors: [
-                                        background,
-                                        background.withValues(alpha: 0),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                    );
-                  },
+                child: RepaintBoundary(
+                  child: _buildBackdrop(context, backdrop),
                 ),
               ),
             ),
@@ -745,6 +712,9 @@ class _TvOpeningShelfState extends State<_TvOpeningShelf> {
               padding: const EdgeInsets.only(top: 80),
               child: NotificationListener<_TvTileFocused>(
                 onNotification: (notification) {
+                  if (notification.backdrop?.identity == backdrop?.identity) {
+                    return true;
+                  }
                   setState(() {
                     _hasSelectedTile = true;
                     _selectedBackdrop = notification.backdrop;
@@ -757,6 +727,75 @@ class _TvOpeningShelfState extends State<_TvOpeningShelf> {
           ),
         ],
       ),
+    );
+  }
+
+  // Keep the masks stationary and fade only the image. While a new artist
+  // is resolving, FutureBuilder retains the previous image source.
+  Widget _buildBackdrop(BuildContext context, TvArtistBackdrop backdrop) {
+    final background = context.mashinColors.bgPrimary;
+    const imageWidthFactor = 0.92;
+    const imageLeft = 1 - imageWidthFactor;
+    final cacheWidth =
+        (MediaQuery.sizeOf(context).width *
+                MediaQuery.devicePixelRatioOf(context) *
+                imageWidthFactor)
+            .ceil();
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Align(
+          alignment: Alignment.centerRight,
+          child: FractionallySizedBox(
+            widthFactor: imageWidthFactor,
+            heightFactor: 1,
+            child: FutureBuilder<String?>(
+              future: _sources.putIfAbsent(backdrop.identity, backdrop.load),
+              builder: (context, snapshot) {
+                final source = snapshot.data;
+                return AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 180),
+                  child: source == null
+                      ? const SizedBox.shrink()
+                      : SizedBox.expand(
+                          key: ValueKey(source),
+                          child: MediaImage(
+                            source: source,
+                            cacheWidth: cacheWidth,
+                            fit: BoxFit.cover,
+                            fallback: const SizedBox.shrink(),
+                          ),
+                        ),
+                );
+              },
+            ),
+          ),
+        ),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: _TvBackdropEllipse.center,
+              radius: 0.86,
+              transform: const _TvBackdropEllipse(),
+              stops: const [0.18, 0.48, 0.76, 0.92],
+              colors: [
+                background.withValues(alpha: 0.14),
+                background.withValues(alpha: 0.28),
+                background.withValues(alpha: 0.72),
+                background,
+              ],
+            ),
+          ),
+        ),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              stops: const [imageLeft, imageLeft + 0.06],
+              colors: [background, background.withValues(alpha: 0)],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -875,9 +914,8 @@ class TvMediaSection extends StatelessWidget {
        shelfHeight = null,
        itemCount = null,
        rowsPerColumn = 1,
-       wrapsTiles = false,
-      scrollController = null,
-      scrollPadding = null,
+       scrollController = null,
+       scrollPadding = null,
        itemBuilder = null;
 
   const TvMediaSection.builder({
@@ -888,12 +926,10 @@ class TvMediaSection extends StatelessWidget {
     required this.itemCount,
     required this.itemBuilder,
     this.rowsPerColumn = 1,
-    this.wrapsTiles = false,
     this.scrollController,
     this.scrollPadding,
     this.emptyText = 'Keine Einträge verfügbar',
   }) : assert(rowsPerColumn > 0),
-       assert(!wrapsTiles || rowsPerColumn == 1),
        children = const [];
 
   final String? title;
@@ -903,14 +939,12 @@ class TvMediaSection extends StatelessWidget {
   final double? shelfHeight;
   final int? itemCount;
   final int rowsPerColumn;
-  final bool wrapsTiles;
   final ScrollController? scrollController;
   final EdgeInsets? scrollPadding;
   final IndexedWidgetBuilder? itemBuilder;
 
   KeyEventResult _moveAlongShelf(FocusNode shelf, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
-    if (wrapsTiles) return _moveBetweenWrappedTiles(shelf, event);
     final verticalDirection = switch (event.logicalKey) {
       LogicalKeyboardKey.arrowUp => -1,
       LogicalKeyboardKey.arrowDown => 1,
@@ -1010,52 +1044,6 @@ class TvMediaSection extends StatelessWidget {
     });
   }
 
-  KeyEventResult _moveBetweenWrappedTiles(FocusNode shelf, KeyEvent event) {
-    final focused = FocusManager.instance.primaryFocus;
-    if (focused == null) return KeyEventResult.ignored;
-    final direction = switch (event.logicalKey) {
-      LogicalKeyboardKey.arrowLeft => const Offset(-1, 0),
-      LogicalKeyboardKey.arrowRight => const Offset(1, 0),
-      LogicalKeyboardKey.arrowUp => const Offset(0, -1),
-      LogicalKeyboardKey.arrowDown => const Offset(0, 1),
-      _ => null,
-    };
-    if (direction == null) return KeyEventResult.ignored;
-    final origin = focused.rect.center;
-    final isHorizontal = direction.dx != 0;
-    final candidates =
-        shelf.traversalDescendants.where((tile) {
-          final offset = tile.rect.center - origin;
-          return isHorizontal
-              ? offset.dy.abs() < 1 && offset.dx * direction.dx > 1
-              : offset.dy * direction.dy > 1;
-        }).toList()..sort((first, second) {
-          final firstOffset = first.rect.center - origin;
-          final secondOffset = second.rect.center - origin;
-          if (!isHorizontal) {
-            final rows = firstOffset.dy.abs().compareTo(secondOffset.dy.abs());
-            if (rows != 0) return rows;
-          }
-          return firstOffset.dx.abs().compareTo(secondOffset.dx.abs());
-        });
-    if (candidates.firstOrNull case final target?) {
-      target.requestFocus();
-      Scrollable.ensureVisible(
-        target.context!,
-        duration: const Duration(milliseconds: 140),
-        alignmentPolicy: direction.dy < 0
-            ? ScrollPositionAlignmentPolicy.keepVisibleAtStart
-            : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-      );
-      return KeyEventResult.handled;
-    }
-    if (!isHorizontal) return KeyEventResult.ignored;
-    if (direction.dx < 0 && event is KeyDownEvent) {
-      const TvShelfStartNotification().dispatch(focused.context!);
-    }
-    return KeyEventResult.handled;
-  }
-
   FocusNode? _adjacentColumnTile(
     List<FocusNode> tiles,
     FocusNode focused,
@@ -1120,28 +1108,16 @@ class TvMediaSection extends StatelessWidget {
                       children: children,
                     ),
                   )
-                : wrapsTiles
-                ? Wrap(
-                    spacing: columnSpacing,
-                    runSpacing: rowSpacing,
-                    children: [
-                      for (var index = 0; index < itemCount!; index++)
-                        SizedBox(
-                          width: tileWidth,
-                          height: shelfHeight,
-                          child: itemBuilder!(context, index),
-                        ),
-                    ],
-                  )
                 : SizedBox(
                     height: shelfHeight,
+                    // Keep the adjacent column ready for the next remote step.
                     child: ListView.builder(
                       scrollDirection: Axis.horizontal,
                       primary: false,
                       controller: scrollController,
                       padding: scrollPadding,
                       scrollCacheExtent: ScrollCacheExtent.pixels(
-                        (tileWidth! + 12) * 2,
+                        tileWidth! + columnSpacing,
                       ),
                       itemExtent: tileWidth! + columnSpacing,
                       itemCount:
@@ -1166,8 +1142,6 @@ class TvMediaSection extends StatelessWidget {
     ],
   );
 }
-
-const double _tvCardPadding = 8;
 
 class TvPlaybackScope extends InheritedWidget {
   const TvPlaybackScope({
@@ -1206,7 +1180,7 @@ class TvMediaCard extends StatelessWidget {
     final contentHeight = isHorizontal
         ? math.max(28.0, math.max(artworkSize, labelHeight))
         : artworkSize + 8 + labelHeight;
-    return (contentHeight + 2 * _tvCardPadding).ceilToDouble();
+    return (contentHeight + 2 * tvCardPadding).ceilToDouble();
   }
 
   const TvMediaCard({
@@ -1357,7 +1331,7 @@ class TvMediaCard extends StatelessWidget {
       return leadingAccentWidth != null
           ? Padding(
               padding: EdgeInsets.only(
-                left: leadingAccentWidth! + _leadingContentGap - _tvCardPadding,
+                left: leadingAccentWidth! + _leadingContentGap - tvCardPadding,
               ),
               child: rowLabels,
             )
@@ -1393,7 +1367,7 @@ class TvMediaCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(6),
               ),
               child: Padding(
-                padding: const EdgeInsets.all(_tvCardPadding),
+                padding: const EdgeInsets.all(tvCardPadding),
                 child: DefaultTextStyle.merge(
                   style: TextStyle(
                     color: hasFocus ? colors.bgPrimary : colors.textPrimary,
@@ -1437,36 +1411,4 @@ class TvMediaCard extends StatelessWidget {
     }
     return buildButton(1, false, open);
   }
-}
-
-ButtonStyle tvButtonStyle(
-  BuildContext context, {
-  bool isSelected = false,
-  bool hasIdleBackground = true,
-}) {
-  final colors = context.mashinColors;
-  return ButtonStyle(
-    alignment: Alignment.centerLeft,
-    minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
-    padding: const WidgetStatePropertyAll(EdgeInsets.all(_tvCardPadding)),
-    shape: WidgetStatePropertyAll(
-      RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-    ),
-    backgroundColor: WidgetStateProperty.resolveWith(
-      (states) => states.contains(WidgetState.focused)
-          ? colors.textPrimary
-          : isSelected
-          ? colors.selection
-          : hasIdleBackground
-          ? colors.bgSecondary
-          : Colors.transparent,
-    ),
-    foregroundColor: WidgetStateProperty.resolveWith(
-      (states) => states.contains(WidgetState.focused)
-          ? colors.bgPrimary
-          : isSelected
-          ? colors.onSelection
-          : colors.textPrimary,
-    ),
-  );
 }

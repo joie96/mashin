@@ -37,8 +37,516 @@ import 'package:mashin/features/shared/widgets/media_table_section_desktop.dart'
 import 'package:mashin/features/shared/widgets/media_table_section_mobile.dart';
 import 'package:mashin/features/shared/widgets/media_track_row_skeleton.dart';
 import 'package:mashin/features/shared/widgets/media_image.dart';
+import 'package:mashin/features/shared/widgets/mobile_section_header.dart';
+import 'package:mashin/features/shared/widgets/desktop_media_sections.dart';
+import 'package:mashin/features/shared/widgets/mobile_media_sections.dart';
 
 void main() {
+  for (final isDesktop in [false, true]) {
+    testWidgets(
+      'Explore refreshes only changed recommendations, desktop=$isDesktop',
+      (tester) async {
+        final bridge = _RecommendationBridge();
+        final events = MashinCoreBridgeEvents(coreBridge: bridge);
+        addTearDown(events.dispose);
+        addTearDown(bridge.eventsController.close);
+        List<Map<String, dynamic>> folders(String name) => [
+          _folder('global_artist_radio_playlists', 'playlist', ['Radio']),
+          _folder('global_top_tracks', 'track', [name]),
+        ];
+        bridge.result.complete(
+          RecommendationSnapshot.fromJson({
+            'is_loading': false,
+            'has_load_error': false,
+            'folders': folders('First'),
+          }),
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: isDesktop
+                  ? ExploreScreenDesktop(coreBridge: bridge, coreEvents: events)
+                  : ExploreScreenMobile(coreBridge: bridge, coreEvents: events),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final title = tester.widget<Text>(find.text('Radio'));
+        expect(find.text('First'), findsOneWidget);
+        bridge.emitFolders(RecommendationView.explore, folders('Second'));
+        await tester.pumpAndSettle();
+        expect(find.text('Second'), findsOneWidget);
+        expect(tester.widget<Text>(find.text('Radio')), same(title));
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets('desktop sections reserve cell heights before loading covers', (
+    tester,
+  ) async {
+    final bridge = _RecommendationBridge();
+    final events = MashinCoreBridgeEvents(coreBridge: bridge);
+    final scroll = ScrollController();
+    addTearDown(events.dispose);
+    addTearDown(bridge.eventsController.close);
+    addTearDown(scroll.dispose);
+    const artist = Artist(itemId: '1', provider: 'library', name: 'Singer');
+    const playlist = Playlist(
+      itemId: '2',
+      provider: 'library',
+      name: 'Mix',
+      isEditable: true,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: CustomScrollView(
+            controller: scroll,
+            slivers: [
+              DesktopMediaSections(
+                padding: EdgeInsets.zero,
+                spacing: 20,
+                sections: [
+                  const SizedBox(height: 1100),
+                  MediaRowSectionDesktop<Artist>(
+                    title: 'Artists',
+                    items: const [artist],
+                    coreBridge: bridge,
+                    isLoading: false,
+                    emptyText: '',
+                  ),
+                  const MediaListSectionDesktop<Playlist>(
+                    title: 'Playlists',
+                    items: [playlist],
+                    isLoading: false,
+                    emptyText: '',
+                  ),
+                  MediaTableSectionDesktop<Track>(
+                    title: 'Tracks',
+                    items: [_TitleReadProbe()],
+                    coreBridge: bridge,
+                    coreEvents: events,
+                    isLoading: false,
+                    emptyText: '',
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final extent = scroll.position.maxScrollExtent;
+    expect(find.text('Singer'), findsNothing);
+    expect(find.text('Mix'), findsNothing);
+    expect(find.textContaining('A long track title'), findsNothing);
+    scroll.jumpTo(1100);
+    await tester.pumpAndSettle();
+    expect(find.text('Singer'), findsOneWidget);
+    expect(find.text('Mix'), findsOneWidget);
+    expect(find.textContaining('A long track title'), findsOneWidget);
+    expect(scroll.position.maxScrollExtent, closeTo(extent, 0.1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final isHome in [true, false]) {
+    testWidgets('mobile recommendations mount nearby rows only, home=$isHome', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final bridge = _RecommendationBridge();
+      final events = MashinCoreBridgeEvents(coreBridge: bridge);
+      addTearDown(events.dispose);
+      addTearDown(bridge.eventsController.close);
+      final prefix = isHome ? 'user' : 'global';
+      bridge.result.complete(
+        RecommendationSnapshot.fromJson({
+          'is_loading': false,
+          'has_load_error': false,
+          'folders': [
+            for (var index = 0; index < 40; index++)
+              _folder('${prefix}_genre_artists_$index', 'artist', [
+                for (var artist = 0; artist < 12; artist++)
+                  'Artist $index-$artist',
+              ]),
+          ],
+        }),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: isHome
+                ? HomeScreenMobile(coreBridge: bridge, coreEvents: events)
+                : ExploreScreenMobile(coreBridge: bridge, coreEvents: events),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final rows = find.byType(
+        MediaRowSectionMobile<Artist>,
+        skipOffstage: false,
+      );
+      expect(rows.evaluate().length, lessThan(10));
+      final firstGenre = find.text('${prefix}_genre_artists_0');
+      await tester.scrollUntilVisible(
+        firstGenre,
+        260,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Artist 0-0'), findsOneWidget);
+      expect(rows.evaluate().length, lessThan(12));
+      expect(find.text('${prefix}_genre_artists_39'), findsNothing);
+      final selection = SelectionController.instance;
+      addTearDown(selection.onClose);
+      final scroll = tester.state<ScrollableState>(
+        find.byType(Scrollable).first,
+      );
+      final offset = scroll.position.pixels;
+      await tester.longPress(find.text('Artist 0-0'));
+      await tester.pumpAndSettle();
+      expect(selection.selectedCount, 1);
+      scroll.position.jumpTo(offset + 1900);
+      await tester.pumpAndSettle();
+      expect(selection.selectedCount, 1);
+      expect(rows.evaluate().length, lessThan(12));
+      scroll.position.jumpTo(offset);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Artist 0-0'));
+      await tester.pumpAndSettle();
+      expect(selection.isVisible, isFalse);
+      scroll.position.jumpTo(offset + 1900);
+      await tester.pumpAndSettle();
+      expect(find.text('Artist 0-0', skipOffstage: false), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('mobile titles leave room for badges and playback controls', (
+    tester,
+  ) async {
+    var playCount = 0;
+    for (final direction in TextDirection.values) {
+      for (final title in ['Mix', 'Very long title ' * 10]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: MediaQuery(
+                data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+                child: Directionality(
+                  textDirection: direction,
+                  child: SizedBox(
+                    width: 320,
+                    child: MobileSectionHeader(
+                      title: title,
+                      itemCount: 1234,
+                      showPlaybackActions: true,
+                      onPlayTap: () => playCount++,
+                      onShuffleTap: () {},
+                      shuffleTooltip: 'Shuffle',
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final titleRect = tester.getRect(find.text(title));
+        final badge = tester.getRect(find.byType(SectionCountBadge));
+        final gap = direction == TextDirection.ltr
+            ? badge.left - titleRect.right
+            : titleRect.left - badge.right;
+        expect(gap, closeTo(10, 0.1));
+        expect(
+          tester.getSize(find.byType(SectionHeaderDivider)).width,
+          title == 'Mix' ? greaterThan(0) : closeTo(0, 0.1),
+        );
+        await tester.tap(find.byIcon(Icons.play_arrow));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+    }
+    expect(playCount, 4);
+  });
+
+  testWidgets('selection commands use the refreshed items and latest count', (
+    tester,
+  ) async {
+    final selection = MobileSectionSelectionState<String>();
+    addTearDown(selection.dispose);
+    final overlay = SelectionController.instance;
+    final changes = <List<String>>[];
+    final menus = <List<String>>[];
+    void updateItems(List<String> items) => selection.updateItems(
+      items,
+      onSelectionMenuTap: menus.add,
+      onSelectionChanged: changes.add,
+    );
+    updateItems(['old', 'second', 'third']);
+    selection.select(1);
+    selection.toggle(0);
+    updateItems(['new', 'second', 'third', 'fourth']);
+    overlay.onMenuTap();
+    expect(menus.single, ['second', 'new']);
+    expect(changes, [
+      ['second'],
+      ['second', 'old'],
+    ]);
+    overlay.onToggleAll();
+    expect(changes.last, ['new', 'second', 'third', 'fourth']);
+    expect(overlay.allSelected, isTrue);
+    updateItems(['first']);
+    expect(overlay.selectedCount, 1);
+    overlay.onMenuTap();
+    expect(menus.last, ['first']);
+    updateItems([]);
+    expect(overlay.isVisible, isFalse);
+    expect(selection.isSelectionModeActive, isFalse);
+  });
+
+  testWidgets('a mobile radio header stops at the first track until shuffle', (
+    tester,
+  ) async {
+    final bridge = _RecommendationBridge();
+    addTearDown(bridge.eventsController.close);
+    final track = _TitleReadProbe();
+    final tracks = List<Track>.filled(1000, track);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: MediaSlideSectionMobile<Track>(
+            title: 'Radio',
+            items: tracks,
+            isLoading: false,
+            emptyText: 'Empty',
+            startsTrackRadio: true,
+            coreBridge: bridge,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(track.playabilityReads, lessThan(30));
+    Finder headerButton(IconData icon) => find.byWidgetPredicate(
+      (widget) => widget is SectionHeaderIconButton && widget.icon == icon,
+    );
+    track.playabilityReads = 0;
+    await tester.tap(headerButton(Icons.play_arrow));
+    await tester.pumpAndSettle();
+    expect(bridge.radioSeeds, [track]);
+    expect(track.playabilityReads, lessThan(30));
+    expect(bridge.playedItems, isEmpty);
+    await tester.tap(headerButton(Icons.shuffle));
+    await tester.pumpAndSettle();
+    expect(bridge.playedItems, tracks);
+    expect(bridge.didShuffle, isTrue);
+  });
+
+  testWidgets('a cover press animates without rebuilding slide metadata', (
+    tester,
+  ) async {
+    final track = _TitleReadProbe();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: MediaSlideSectionMobile<Track>(
+            title: 'Selection',
+            items: [track],
+            isLoading: false,
+            emptyText: 'Empty',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final card = find.byType(MobileSelectableSectionItem);
+    double coverScale() => tester
+        .widget<ScaleTransition>(
+          find
+              .descendant(of: card, matching: find.byType(ScaleTransition))
+              .first,
+        )
+        .scale
+        .value;
+    final reads = track.reads;
+    expect(reads, greaterThan(0));
+    final gesture = await tester.startGesture(tester.getCenter(card));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(coverScale(), inExclusiveRange(0.85, 1));
+    await gesture.moveBy(const Offset(0, -40));
+    await tester.pumpAndSettle();
+    expect(coverScale(), 1);
+    await gesture.up();
+    expect(track.reads, reads);
+    await tester.longPress(card);
+    await tester.pumpAndSettle();
+    expect(tester.widget<MobileSelectableSectionItem>(card).isSelected, isTrue);
+    expect(coverScale(), closeTo(0.85, 0.001));
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<MobileSelectableSectionItem>(card).isSelected,
+      isFalse,
+    );
+    expect(coverScale(), 1);
+  });
+
+  testWidgets('a mobile home selection submits all favorites in one command', (
+    tester,
+  ) async {
+    final bridge = _RecommendationBridge();
+    final events = MashinCoreBridgeEvents(coreBridge: bridge);
+    final userData = _HomePlaylistUserData(coreBridge: bridge);
+    addTearDown(bridge.eventsController.close);
+    addTearDown(events.dispose);
+    addTearDown(userData.dispose);
+    bridge.result.complete(
+      RecommendationSnapshot.fromJson({
+        'is_loading': false,
+        'has_load_error': false,
+        'folders': [
+          _folder('user_recommendations', 'track', ['track-1', 'track-2']),
+        ],
+      }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: HomeScreenMobile(
+            coreBridge: bridge,
+            coreEvents: events,
+            userDataController: userData,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final section = tester.widget<MediaSlideSectionMobile<Track>>(
+      find.byType(MediaSlideSectionMobile<Track>),
+    );
+    section.onSelectionMenuTap!(section.items);
+    await tester.pumpAndSettle();
+    final add = find.text('Zu Favoriten hinzufügen');
+    await tester.ensureVisible(add);
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    final (items, isFavorite) = userData.favoriteCommands.single;
+    expect(items.map((item) => item.itemId), ['track-1', 'track-2']);
+    expect(isFavorite, isTrue);
+  });
+
+  test('favorite changes retain unrelated home and explore sections', () async {
+    final bridge = _RecommendationBridge();
+    final userData = _HomePlaylistUserData(coreBridge: bridge);
+    final home = HomeController(
+      coreBridge: bridge,
+      userDataController: userData,
+    );
+    final explore = ExploreController(
+      coreBridge: bridge,
+      userDataController: userData,
+    );
+    addTearDown(() async {
+      home.dispose();
+      explore.dispose();
+      userData.dispose();
+      await bridge.eventsController.close();
+    });
+    await home.load();
+    final loading = explore.load();
+    await Future<void>.delayed(Duration.zero);
+    bridge.emit(RecommendationView.home);
+    bridge.emit(RecommendationView.explore);
+    final tracks = home.topTracks;
+    final artists = home.topArtists;
+    final exploreTracks = explore.itemsForFolder<Track>('global_top_tracks');
+    final exploreArtists = explore.itemsForFolder<Artist>('global_top_artists');
+    expect(tracks, hasLength(1));
+    expect(exploreArtists, hasLength(1));
+    var changedTracks = 0;
+    var changedArtists = 0;
+    var changedExplore = 0;
+    home.topTracksListenable.addListener(() => changedTracks++);
+    home.topArtistsListenable.addListener(() => changedArtists++);
+    explore.addListener(() => changedExplore++);
+    home.refreshFavoriteStatuses();
+    explore.refreshFavoriteStatuses();
+    expect(home.topTracks, same(tracks));
+    expect(
+      explore.itemsForFolder<Track>('global_top_tracks'),
+      same(exploreTracks),
+    );
+    expect([changedTracks, changedArtists, changedExplore], [0, 0, 0]);
+
+    userData.favoriteTrackId = tracks.single.itemId;
+    home.refreshFavoriteStatuses();
+    explore.refreshFavoriteStatuses();
+    expect(home.topTracks.single.favorite, isTrue);
+    expect(
+      explore.itemsForFolder<Track>('global_top_tracks').single.favorite,
+      isTrue,
+    );
+    expect(home.topArtists, same(artists));
+    expect(
+      explore.itemsForFolder<Artist>('global_top_artists'),
+      same(exploreArtists),
+    );
+    expect([changedTracks, changedArtists, changedExplore], [1, 0, 1]);
+    bridge.result.complete(const RecommendationSnapshot());
+    await loading;
+  });
+
+  testWidgets('mobile row layout reads titles only for visible tiles', (
+    tester,
+  ) async {
+    final bridge = _RecommendationBridge();
+    addTearDown(bridge.eventsController.close);
+    final track = _TitleReadProbe();
+    final tracks = List<Track>.filled(1000, track);
+    double? previousHeight;
+    for (final scale in [1.0, 1.8]) {
+      track.reads = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+              child: MediaRowSectionMobile<Track>(
+                title: '',
+                items: tracks,
+                isLoading: false,
+                emptyText: 'Empty',
+                coreBridge: bridge,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('A long track title 🎧'), findsWidgets);
+      expect(track.reads, lessThan(30));
+      final height = tester.getSize(find.byType(ListView)).height;
+      if (previousHeight != null) expect(height, greaterThan(previousHeight));
+      previousHeight = height;
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('Only Last.fm Enhanced badges are hidden in recommendations', (
     tester,
   ) async {
@@ -700,19 +1208,23 @@ void main() {
       await tester.pumpAndSettle();
       final section = find.byType(MediaListSectionDesktop<Track>);
       final height = tester.getSize(section).height;
-      Finder pageSlide(String title) => find
-          .ancestor(
-            of: find.text(title),
-            matching: find.byType(SlideTransition),
-          )
-          .first;
+      final first = find.text('Slide 0');
+      final next = find.text('Slide 3');
+      final origin = tester.getTopLeft(first);
       await tester.tap(find.byTooltip('Nächste Seite'));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 80));
-      final incoming = tester.widget<SlideTransition>(pageSlide('Slide 3'));
-      final outgoing = tester.widget<SlideTransition>(pageSlide('Slide 0'));
-      expect(incoming.position.value.dx, greaterThan(0));
-      expect(outgoing.position.value.dx, lessThan(0));
+      await tester.pump(const Duration(milliseconds: 110));
+      expect(
+        tester.getTopLeft(first).dx,
+        inExclusiveRange(origin.dx - 50, origin.dx),
+      );
+      expect(next, findsNothing);
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(first, findsNothing);
+      expect(
+        tester.getTopLeft(next).dx,
+        inExclusiveRange(origin.dx, origin.dx + 50),
+      );
       expect(tester.getSize(section).height, height);
       expect(
         tester
@@ -738,20 +1250,20 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Slide 0'), findsNothing);
-      expect(
-        tester.widget<SlideTransition>(pageSlide('Slide 3')).position.value,
-        Offset.zero,
-      );
+      expect(tester.getTopLeft(next), origin);
       await tester.tap(find.byTooltip('Vorherige Seite'));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 80));
+      await tester.pump(const Duration(milliseconds: 110));
       expect(
-        tester.widget<SlideTransition>(pageSlide('Slide 0')).position.value.dx,
-        lessThan(0),
+        tester.getTopLeft(next).dx,
+        inExclusiveRange(origin.dx, origin.dx + 50),
       );
+      expect(first, findsNothing);
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(next, findsNothing);
       expect(
-        tester.widget<SlideTransition>(pageSlide('Slide 3')).position.value.dx,
-        greaterThan(0),
+        tester.getTopLeft(first).dx,
+        inExclusiveRange(origin.dx - 50, origin.dx),
       );
       await tester.pumpAndSettle();
       expect(find.text('Slide 3'), findsNothing);
@@ -2421,7 +2933,7 @@ void main() {
   );
 
   testWidgets(
-    'desktop playlist list no longer truncates results after nine items',
+    'desktop genre pages prepare and slide complete columns together',
     (tester) async {
       final playlists = List.generate(
         14,
@@ -2449,8 +2961,28 @@ void main() {
       );
       expect(find.text('Playlist 8'), findsOneWidget);
       expect(find.text('Playlist 9'), findsNothing);
+      final prepared = tester.element(
+        find.text('Playlist 9', skipOffstage: false),
+      );
+      final first = tester.getTopLeft(find.text('Playlist 0'));
+      final second = tester.getTopLeft(find.text('Playlist 3'));
       await tester.tap(find.byTooltip('Nächste Seite'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 125));
+      final outgoing = tester.getTopLeft(find.text('Playlist 0'));
+      expect(find.text('Playlist 9'), findsNothing);
+      expect(outgoing.dx, inExclusiveRange(first.dx - 50, first.dx));
+      expect(
+        tester.getTopLeft(find.text('Playlist 3')) - outgoing,
+        within(distance: 0.01, from: second - first),
+      );
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(find.text('Playlist 0'), findsNothing);
+      final incoming = tester.getTopLeft(find.text('Playlist 9'));
+      expect(incoming.dx, inExclusiveRange(first.dx, first.dx + 50));
+      expect(tester.element(find.text('Playlist 9')), same(prepared));
       await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.text('Playlist 9')), first);
       expect(find.text('Playlist 13'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
@@ -2852,7 +3384,7 @@ void main() {
       expect(fourth, findsOneWidget);
       final cover = find.descendant(
         of: fourth,
-        matching: find.byTooltip('Abspielen'),
+        matching: find.byType(MediaArtwork),
       );
       await tester.tap(cover);
       await tester.pumpAndSettle();
@@ -2961,16 +3493,9 @@ void main() {
                 .item,
             same(track),
           );
-          expect(
-            isMobile
-                ? tester
-                      .widget<MediaArtwork>(find.byType(MediaArtwork))
-                      .coverUrl
-                : tester
-                      .widget<MediaTableCover>(find.byType(MediaTableCover))
-                      .coverUrl,
-            track.imageUriForSize(80),
-          );
+          final cover = tester.widget<MediaArtwork>(find.byType(MediaArtwork));
+          expect(cover.item, same(track));
+          expect(cover.imageSize, 80);
           await tester.tap(find.byTooltip('Weitere Optionen'));
           await tester.tap(find.text('A long track title'));
           expect(tester.takeException(), isNull);
@@ -2980,7 +3505,7 @@ void main() {
         expect(bridge.playedItems, isMobile ? [track] : isEmpty);
         bridge.playedItems = const [];
         if (isMobile) {
-          await tester.tap(find.byTooltip('Abspielen'));
+          await tester.tap(find.byType(MediaArtwork));
         } else {
           tester
               .widget<MediaTableCover>(find.byType(MediaTableCover))
@@ -3201,13 +3726,18 @@ void main() {
             ],
           ];
           if (!isHome) {
-            final sectionTitles = tester
-                .widget<CustomScrollView>(find.byType(CustomScrollView))
-                .slivers
-                .whereType<SliverPadding>()
-                .map((padding) => padding.child)
-                .whereType<SliverToBoxAdapter>()
-                .map((sliver) => sliver.child)
+            final sectionWidgets = isCompact
+                ? tester
+                      .widget<MobileMediaSections>(
+                        find.byType(MobileMediaSections),
+                      )
+                      .sections
+                : tester
+                      .widget<DesktopMediaSections>(
+                        find.byType(DesktopMediaSections),
+                      )
+                      .sections;
+            final sectionTitles = sectionWidgets
                 .where(
                   (widget) =>
                       widget is MediaListSectionDesktop<Track> ||
@@ -3237,18 +3767,20 @@ void main() {
                   },
                 );
             expect(sectionTitles, sections.map((section) => section.$1));
-            final seasonalPlaylists = tester
-                .widget<CustomScrollView>(find.byType(CustomScrollView))
-                .slivers
-                .whereType<SliverPadding>()
-                .map((padding) => padding.child)
-                .whereType<SliverToBoxAdapter>()
-                .map((sliver) => switch (sliver.child) {
-                  MediaRowSectionDesktop<Playlist>(:final title, :final items) ||
-                  MediaRowSectionMobile<Playlist>(:final title, :final items)
-                      when title == 'Was jetzt passt' => items,
-                  _ => null,
-                })
+            final seasonalPlaylists = sectionWidgets
+                .map(
+                  (widget) => switch (widget) {
+                    MediaRowSectionDesktop<Playlist>(
+                      :final title,
+                      :final items,
+                    ) ||
+                    MediaRowSectionMobile<Playlist>(
+                      :final title,
+                      :final items,
+                    ) when title == 'Was jetzt passt' => items,
+                    _ => null,
+                  },
+                )
                 .nonNulls
                 .single;
             expect(seasonalPlaylists.single.itemId, 'Wintermix');
@@ -3870,6 +4402,65 @@ void main() {
   );
 
   test(
+    'explore keeps provider rows distinct and updates embedded tracks',
+    () async {
+      final bridge = _RecommendationBridge();
+      final controller = ExploreController(coreBridge: bridge);
+      addTearDown(bridge.eventsController.close);
+      addTearDown(controller.dispose);
+      final loading = controller.load();
+      await bridge.requested.future;
+      const id = 'global_genre_artists_demo';
+      void emit(String embeddedId, {bool isLoading = false}) {
+        bridge.emitFolders(RecommendationView.explore, [
+          {
+            ..._folder(id, 'artist', ['one']),
+            'provider': 'a',
+            'playlist_tracks': [
+              {'item_id': embeddedId, 'provider': 'source', 'name': embeddedId},
+            ],
+          },
+          {
+            ..._folder(id, 'artist', ['two']),
+            'provider': 'b',
+            'is_loading': isLoading,
+          },
+        ], isLoading: isLoading);
+      }
+
+      emit('first');
+      final first = controller.itemsForFolder<Artist>(id, provider: 'a');
+      expect(first.single.itemId, 'one');
+      expect(controller.itemsForFolder<Artist>(id, provider: 'a'), same(first));
+      expect(
+        controller.itemsForFolder<Artist>(id, provider: 'b').single.itemId,
+        'two',
+      );
+      expect(controller.itemsForFolder<Artist>(id).map((item) => item.itemId), [
+        'one',
+        'two',
+      ]);
+      emit('second');
+      expect(
+        controller.foldersWithPrefix(id).first.playlistTracks.single.itemId,
+        'second',
+      );
+      expect(controller.isFolderLoading(id), isFalse);
+      emit('second', isLoading: true);
+      expect(controller.isFolderLoading(id), isTrue);
+      expect(controller.isFolderLoading('unseen'), isTrue);
+      expect(
+        controller.itemsForFolder<Artist>(id, provider: 'b').single.itemId,
+        'two',
+      );
+      bridge.result.complete(const RecommendationSnapshot());
+      await loading;
+      expect(controller.isFolderLoading(id), isFalse);
+      expect(controller.itemsForFolder<Artist>(id, provider: 'a'), isEmpty);
+    },
+  );
+
+  test(
     'explore accepts early snapshots, suppresses duplicates and rejects disposed events',
     () async {
       final bridge = _RecommendationBridge();
@@ -3939,8 +4530,48 @@ Map<String, dynamic> _folder(
   ],
 };
 
+class _TitleReadProbe extends Track {
+  _TitleReadProbe()
+    : super(
+        itemId: 'track',
+        provider: 'library',
+        name: 'A long track title 🎧',
+        duration: 123,
+        artists: const [],
+      );
+
+  int reads = 0;
+  int playabilityReads = 0;
+
+  // Count view reads independently of playback eligibility checks.
+  @override
+  bool get isPlayable {
+    playabilityReads++;
+    return super.isPlayable;
+  }
+
+  @override
+  String get name {
+    reads++;
+    return super.name;
+  }
+}
+
 class _HomePlaylistUserData extends UserData {
   _HomePlaylistUserData({required super.coreBridge});
+
+  String? favoriteTrackId;
+  final favoriteCommands = <(List<MediaItem>, bool)>[];
+
+  @override
+  Future<void> setFavorite(Iterable<MediaItem> items, bool isFavorite) async {
+    favoriteCommands.add((items.toList(), isFavorite));
+  }
+
+  @override
+  bool isFavorite(MediaItem item) => item is Track && favoriteTrackId != null
+      ? item.itemId == favoriteTrackId
+      : super.isFavorite(item);
 
   @override
   final List<Playlist> playlists = [
@@ -3984,7 +4615,10 @@ class _RecommendationBridge implements MashinCoreBridgeApi {
   final requested = Completer<void>();
   int recentReadCount = 0;
   List<MediaItem> playedItems = const [];
+  List<MediaItem> radioSeeds = const [];
+  bool didShuffle = false;
 
+  // Record the exact playback commands issued by section actions.
   @override
   Future<void> queuePlayMedia(
     List<MediaItem> mediaItems, {
@@ -3994,6 +4628,12 @@ class _RecommendationBridge implements MashinCoreBridgeApi {
     String? providerInstance,
   }) async {
     playedItems = mediaItems;
+    didShuffle = shuffle;
+  }
+
+  @override
+  Future<void> startRadio(List<MediaItem> mediaItems) async {
+    radioSeeds = mediaItems;
   }
 
   @override

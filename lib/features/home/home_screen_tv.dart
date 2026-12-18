@@ -12,6 +12,13 @@ import '../shared/widgets/media_slide_section_tv.dart';
 import '../shared/widgets/session_media_tile_tv.dart';
 import 'home_controller.dart';
 
+typedef _HomeShelf = ({
+  Widget section,
+  Widget? openingSlide,
+  TvShelfTiles tiles,
+});
+typedef _HomeContent = (String title, List<MediaItem> items);
+
 class HomeScreenTv extends StatefulWidget {
   const HomeScreenTv({super.key, required this.session});
 
@@ -22,10 +29,18 @@ class HomeScreenTv extends StatefulWidget {
 }
 
 class _HomeScreenTvState extends State<HomeScreenTv> {
+  var _shelves = <_HomeContent, _HomeShelf>{};
   late final _controller = HomeController(
     coreBridge: widget.session.coreBridge,
     userDataController: widget.session.userDataController,
   )..load();
+
+  // A new session can change the actions attached to otherwise identical items.
+  @override
+  void didUpdateWidget(HomeScreenTv oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.session != oldWidget.session) _shelves.clear();
+  }
 
   @override
   void dispose() {
@@ -64,17 +79,22 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
         widget.session.coreBridge,
         userDataController: widget.session.userDataController,
       );
-      ({Widget section, Widget? openingSlide, TvShelfTiles tiles}) shelf(
+      // Retain only shelves still backed by the same controller snapshot.
+      final next = <_HomeContent, _HomeShelf>{};
+      _HomeShelf shelf(
         String title,
-        Iterable<MediaItem> items,
+        List<MediaItem> items,
         Widget Function({
           required String title,
           required List<TvMediaTile> items,
         })
         buildShelf,
       ) {
+        final key = (title, items);
+        final existing = _shelves[key];
+        if (existing != null) return next[key] = existing;
         final tiles = TvShelfTiles(items, tile);
-        return (
+        return next[key] = (
           section: KeyedSubtree(
             key: ValueKey(title),
             child: buildShelf(title: title, items: tiles),
@@ -143,6 +163,7 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
           MediaListSectionTv.new,
         ),
       ];
+      _shelves = next;
       final openingIndex = shelves.indexWhere(
         (shelf) => shelf.tiles.isNotEmpty,
       );

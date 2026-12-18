@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../features/shared/widgets/media_section_tv.dart';
 import '../theme/app_theme.dart';
 import 'app_update_installer.dart';
 import 'app_update_service.dart';

@@ -11,6 +11,7 @@ import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
 import '../shared/context_menu/context_menu_desktop.dart';
+import '../shared/context_menu/playlist_menu_actions.dart';
 import '../shared/selection/selection_controller.dart';
 import '../shared/detail_page_lifecycle.dart';
 import '../core/core_userdata.dart';
@@ -195,18 +196,11 @@ class _PlaylistDetailPageDesktopState extends State<PlaylistDetailPageDesktop>
           ContextMenuAction.submenu(
             label: 'Zu Wiedergabeliste hinzufügen',
             icon: Icons.playlist_add_outlined,
-            children: playlists
-                .map(
-                  (Playlist playlist) => ContextMenuAction(
-                    label: playlist.name,
-                    icon: Icons.playlist_play_outlined,
-                    onSelected: () => _controller.addTracksToPlaylist(
-                      playlist.itemId,
-                      tracks,
-                    ),
-                  ),
-                )
-                .toList(growable: false),
+            children: PlaylistMenuActions(
+              playlists: playlists,
+              tracks: tracks,
+              addPlaylistTracks: _controller.addTracksToPlaylist,
+            ),
           ),
         );
       }
@@ -438,16 +432,33 @@ class _PlaylistDetailPageDesktopState extends State<PlaylistDetailPageDesktop>
   Widget _buildHeader(BuildContext context, MashinColors colors) {
     final Playlist? playlist = _controller.playlist;
     final bool isLoading = _controller.isLoadingMetadata;
-    final String? imageUri = playlist?.imageUri;
-    final bool showBlurredBackground =
-        !isLoading && imageUri != null && imageUri.trim().isNotEmpty;
+    final embedded = MediaImage.embeddedPlaylistCover(playlist);
+    final imageUri = embedded == null ? playlist?.imageUri : null;
+    final hasCover =
+        !isLoading &&
+        (embedded != null || (imageUri?.trim().isNotEmpty ?? false));
+    final fallback = Icon(
+      Icons.queue_music_outlined,
+      color: colors.textSecondary,
+      size: _coverSize * 0.36,
+    );
+
+    // Resolve the source once for the thumbnail and its blurred backdrop.
+    Widget image(Widget fallback) => embedded != null
+        ? MediaImage.embedded(
+            request: embedded,
+            fit: BoxFit.cover,
+            fallback: fallback,
+          )
+        : MediaImage(source: imageUri!, fit: BoxFit.cover, fallback: fallback);
 
     return SizedBox(
       height: _coverSize + 32,
       child: Stack(
         fit: StackFit.expand,
         children: <Widget>[
-          if (showBlurredBackground) _buildBlurBackdrop(colors, imageUri),
+          if (hasCover)
+            _buildBlurBackdrop(colors, image(const SizedBox.expand())),
           Positioned(
             top: 16,
             right: 24,
@@ -466,9 +477,12 @@ class _PlaylistDetailPageDesktopState extends State<PlaylistDetailPageDesktop>
               children: <Widget>[
                 _buildCover(
                   colors,
-                  imageUri,
-                  isLoading,
-                  showShadow: showBlurredBackground,
+                  isLoading
+                      ? null
+                      : hasCover
+                      ? image(fallback)
+                      : fallback,
+                  showShadow: hasCover,
                 ),
                 const SizedBox(width: 30),
                 Expanded(
@@ -577,7 +591,7 @@ class _PlaylistDetailPageDesktopState extends State<PlaylistDetailPageDesktop>
     );
   }
 
-  Widget _buildBlurBackdrop(MashinColors colors, String imageUri) {
+  Widget _buildBlurBackdrop(MashinColors colors, Widget artwork) {
     return IgnorePointer(
       child: ClipRect(
         child: Stack(
@@ -593,14 +607,7 @@ class _PlaylistDetailPageDesktopState extends State<PlaylistDetailPageDesktop>
               ).createShader(bounds),
               child: ImageFiltered(
                 imageFilter: ui.ImageFilter.blur(sigmaX: 32, sigmaY: 32),
-                child: Transform.scale(
-                  scale: 1.18,
-                  child: MediaImage(
-                    source: imageUri,
-                    fit: BoxFit.cover,
-                    fallback: const SizedBox.expand(),
-                  ),
-                ),
+                child: Transform.scale(scale: 1.18, child: artwork),
               ),
             ),
             DecoratedBox(
@@ -618,8 +625,7 @@ class _PlaylistDetailPageDesktopState extends State<PlaylistDetailPageDesktop>
 
   Widget _buildCover(
     MashinColors colors,
-    String? imageUri,
-    bool isLoading, {
+    Widget? artwork, {
     bool showShadow = false,
   }) {
     return Container(
@@ -641,23 +647,7 @@ class _PlaylistDetailPageDesktopState extends State<PlaylistDetailPageDesktop>
           width: _coverSize,
           height: _coverSize,
           color: colors.bgTertiary,
-          child: isLoading
-              ? null
-              : imageUri == null || imageUri.trim().isEmpty
-              ? Icon(
-                  Icons.queue_music_outlined,
-                  color: colors.textSecondary,
-                  size: _coverSize * 0.36,
-                )
-              : MediaImage(
-                  source: imageUri,
-                  fit: BoxFit.cover,
-                  fallback: Icon(
-                    Icons.queue_music_outlined,
-                    color: colors.textSecondary,
-                    size: _coverSize * 0.36,
-                  ),
-                ),
+          child: artwork,
         ),
       ),
     );

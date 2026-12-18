@@ -1,8 +1,11 @@
+import 'desktop_media_pager.dart';
+import 'desktop_media_sections.dart';
 import 'media_item_provider_icon.dart';
 import 'media_formatting.dart';
 import 'media_provider_icon.dart';
 import 'media_section_header.dart';
 import 'media_playback.dart';
+import 'media_table_scroll_controller.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -16,6 +19,7 @@ import '../../core/core_models.dart';
 import '../selection/selection_controller.dart';
 import 'desktop_item_action.dart';
 import 'media_link_text.dart';
+import 'media_artwork.dart';
 import 'media_image.dart';
 
 typedef DesktopRowAction<T> = void Function(T item, int index);
@@ -88,9 +92,6 @@ class MediaTableSectionDesktop<T> extends StatefulWidget {
 
 class _MediaTableSectionDesktopState<T>
     extends State<MediaTableSectionDesktop<T>> {
-  static const double _desktopRowExtent = 64;
-  static const Duration _desktopPageFadeDuration = Duration(milliseconds: 140);
-
   final FocusNode _sectionFocusNode = FocusNode(
     debugLabel: 'MediaTableDesktopSectionFocus',
   );
@@ -101,7 +102,6 @@ class _MediaTableSectionDesktopState<T>
       SelectionController.instance;
   int? _selectionAnchorIndex;
   int _currentPage = 0;
-  bool _isPageFading = false;
   bool _isExpanded = false;
   int _expandedBaseCount = 0;
   // Height changes only animate while an explicit expand/collapse is in
@@ -231,42 +231,7 @@ class _MediaTableSectionDesktopState<T>
     _selectSingleIndex(index);
   }
 
-  MediaItem? _resolvePlayableMediaItem(Object? rawItem) {
-    if (rawItem is QueueItem) {
-      return rawItem.mediaItem;
-    }
-    if (rawItem is MediaItem) {
-      return rawItem;
-    }
-    return null;
-  }
-
-  bool _isValidPlayable(MediaItem item) {
-    return item.canPlay &&
-        item.itemId.trim().isNotEmpty &&
-        item.provider.trim().isNotEmpty;
-  }
-
   bool get _isTrackSection => T == Track;
-
-  List<MediaItem> _playableItemsFromIndex(int startIndex) {
-    if (widget.items.isEmpty ||
-        startIndex < 0 ||
-        startIndex >= widget.items.length) {
-      return const <MediaItem>[];
-    }
-
-    final List<MediaItem> playItems = <MediaItem>[];
-    for (final item in playbackOrderFrom(widget.items, startIndex)) {
-      final MediaItem? resolved = _resolvePlayableMediaItem(item);
-      if (resolved == null || !_isValidPlayable(resolved)) {
-        continue;
-      }
-      playItems.add(resolved);
-    }
-
-    return playItems;
-  }
 
   Future<bool> _handleRowActivate({required T item, required int index}) async {
     if (index < 0 || index >= widget.items.length) {
@@ -283,16 +248,16 @@ class _MediaTableSectionDesktopState<T>
       }
     }
 
-    final List<MediaItem> playItems = _playableItemsFromIndex(index);
-    if (playItems.isEmpty) {
-      return false;
-    }
-
     try {
       if (widget.startsTrackRadio && item is Track) {
-        if (!_isValidPlayable(item)) return false;
+        if (!canStartPlayback(item)) return false;
         await widget.coreBridge.startRadio(<MediaItem>[item]);
       } else {
+        final playItems = playableItemsFrom<MediaItem>(
+          widget.items,
+          startIndex: index,
+        );
+        if (playItems.isEmpty) return false;
         await widget.coreBridge.queuePlayMedia(playItems);
       }
       return true;
@@ -502,18 +467,15 @@ class _MediaTableSectionDesktopState<T>
     _emitSelectionChanged();
   }
 
-  void _goToPreviousPage() {
-    if (_isExpanded || !_isPagingEnabled || _currentPage <= 0) {
+  // Paging and expansion share the same absolute selection indexes.
+  void _goToPage(int pageIndex) {
+    if (_isExpanded ||
+        !_isPagingEnabled ||
+        pageIndex < 0 ||
+        pageIndex >= _pageCount) {
       return;
     }
-    _fadeToPage(_currentPage - 1);
-  }
-
-  void _goToNextPage() {
-    if (_isExpanded || !_isPagingEnabled || _currentPage >= _pageCount - 1) {
-      return;
-    }
-    _fadeToPage(_currentPage + 1);
+    setState(() => _currentPage = pageIndex);
   }
 
   bool get _canToggleExpand =>
@@ -536,32 +498,12 @@ class _MediaTableSectionDesktopState<T>
     });
   }
 
-  Future<void> _fadeToPage(int targetPage) async {
-    if (_isPageFading ||
-        targetPage < 0 ||
-        targetPage >= _pageCount ||
-        targetPage == _currentPage) {
-      return;
-    }
-
-    setState(() {
-      _isPageFading = true;
-    });
-
-    await Future<void>.delayed(_desktopPageFadeDuration);
-    if (!mounted) {
-      return;
-    }
-
-    setState(() {
-      _currentPage = targetPage;
-      _isPageFading = false;
-    });
-  }
-
   // Playback actions
   void _onPlayAllTap() {
-    final List<MediaItem> playItems = _playableItemsFromIndex(0);
+    final playItems = playableItemsFrom<MediaItem>(
+      widget.items,
+      shouldStopAfterFirst: !_isTrackSection || widget.startsTrackRadio,
+    );
     if (playItems.isEmpty) {
       return;
     }
@@ -569,11 +511,9 @@ class _MediaTableSectionDesktopState<T>
     unawaited(() async {
       try {
         if (widget.startsTrackRadio && _isTrackSection) {
-          await widget.coreBridge.startRadio(<MediaItem>[playItems.first]);
+          await widget.coreBridge.startRadio(playItems);
         } else {
-          await widget.coreBridge.queuePlayMedia(
-            _isTrackSection ? playItems : <MediaItem>[playItems.first],
-          );
+          await widget.coreBridge.queuePlayMedia(playItems);
         }
       } catch (_) {
         // Ignore failures to keep header interactions responsive.
@@ -582,7 +522,7 @@ class _MediaTableSectionDesktopState<T>
   }
 
   void _onShuffleAllTap() {
-    final List<MediaItem> playItems = _playableItemsFromIndex(0);
+    final playItems = playableItemsFrom<MediaItem>(widget.items);
     if (playItems.isEmpty) {
       return;
     }
@@ -609,13 +549,13 @@ class _MediaTableSectionDesktopState<T>
     final colors = context.mashinColors;
     final bool hasTitle = widget.title.trim().isNotEmpty;
     final queueItemNumbers = T == QueueItem
-        ? _queueNumbers.numbersFor(widget.items.cast<QueueItem>())
+        ? _queueNumbers.numbersFor(widget.items as List<QueueItem>)
         : const <int>[];
 
     if (widget.maxItemsPerPage == 0) {
       final Widget rows = widget.shouldShowLoadingPlaceholder
           ? SliverFixedExtentList.builder(
-              itemExtent: _desktopRowExtent,
+              itemExtent: mediaTableRowExtent,
               itemCount: widget.skeletonRowCount,
               itemBuilder: (BuildContext context, int index) =>
                   _buildDesktopTypedSkeletonRow(isFirst: index == 0),
@@ -628,7 +568,7 @@ class _MediaTableSectionDesktopState<T>
               ),
             )
           : SliverFixedExtentList.builder(
-              itemExtent: _desktopRowExtent,
+              itemExtent: mediaTableRowExtent,
               itemCount: widget.items.length,
               itemBuilder: (BuildContext context, int index) => Listener(
                 onPointerDown: _handleSectionPointerDown,
@@ -830,7 +770,23 @@ class _MediaTableSectionDesktopState<T>
   }) {
     final bool useInternalScroll = constrainToHeight;
     final int visibleRowCount = _isExpanded ? widget.items.length : _chunkSize;
-    final double pagedContentHeight = visibleRowCount * _desktopRowExtent;
+    final double pagedContentHeight = visibleRowCount * mediaTableRowExtent;
+
+    if (!useInternalScroll &&
+        DesktopMediaSection.isContentDeferred(context) &&
+        (widget.shouldShowLoadingPlaceholder || widget.items.isNotEmpty)) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _buildDesktopTypedHeader(),
+          SizedBox(
+            height: widget.shouldShowLoadingPlaceholder
+                ? widget.skeletonRowCount * mediaTableRowExtent
+                : pagedContentHeight,
+          ),
+        ],
+      );
+    }
 
     if (widget.shouldShowLoadingPlaceholder) {
       final Widget body = ListView.builder(
@@ -843,7 +799,7 @@ class _MediaTableSectionDesktopState<T>
         addRepaintBoundaries: true,
         addSemanticIndexes: false,
         itemCount: widget.skeletonRowCount,
-        itemExtent: _desktopRowExtent,
+        itemExtent: mediaTableRowExtent,
         itemBuilder: (BuildContext context, int index) {
           return _buildDesktopTypedSkeletonRow(isFirst: index == 0);
         },
@@ -882,7 +838,7 @@ class _MediaTableSectionDesktopState<T>
       itemCount: _isExpanded
           ? widget.items.length
           : math.min(widget.items.length, _pageSize),
-      itemExtent: _desktopRowExtent,
+      itemExtent: mediaTableRowExtent,
       itemBuilder: (BuildContext context, int index) {
         final int itemIndex = index;
         final Widget row = _buildDesktopTypedRow(
@@ -922,17 +878,15 @@ class _MediaTableSectionDesktopState<T>
       isEnabled: !_isExpanded && _isPagingEnabled,
       child: _isExpanded
           ? expandedList
-          : AnimatedOpacity(
-              duration: _desktopPageFadeDuration,
-              curve: Curves.easeOut,
-              opacity: _isPageFading ? 0 : 1,
-              child: KeyedSubtree(
-                key: ValueKey<int>(_currentPage),
-                child: _buildDesktopPageList(
-                  pageIndex: _currentPage,
-                  useInternalScroll: useInternalScroll,
-                  queueItemNumbers: queueItemNumbers,
-                ),
+          : DesktopMediaPager(
+              transition: DesktopPageTransition.fade,
+              key: ValueKey(_pageSize),
+              pageIndex: _currentPage,
+              pageCount: _pageCount,
+              pageBuilder: (pageIndex) => _buildDesktopPageList(
+                pageIndex: pageIndex,
+                useInternalScroll: useInternalScroll,
+                queueItemNumbers: queueItemNumbers,
               ),
             ),
     );
@@ -961,7 +915,7 @@ class _MediaTableSectionDesktopState<T>
                 minHeight: 0,
                 maxHeight: double.infinity,
                 child: SizedBox(
-                  height: widget.items.length * _desktopRowExtent,
+                  height: pagedContentHeight,
                   child: _isExpanded ? expandedList : list,
                 ),
               ),
@@ -990,7 +944,7 @@ class _MediaTableSectionDesktopState<T>
       addRepaintBoundaries: true,
       addSemanticIndexes: false,
       itemCount: chunkItems.length,
-      itemExtent: _desktopRowExtent,
+      itemExtent: mediaTableRowExtent,
       itemBuilder: (BuildContext context, int index) {
         final int itemIndex = start + index;
         return _buildDesktopTypedRow(
@@ -1234,13 +1188,13 @@ class _MediaTableSectionDesktopState<T>
       children: <Widget>[
         IconButton(
           tooltip: 'Vorherige Seite',
-          onPressed: canGoBack ? _goToPreviousPage : null,
+          onPressed: canGoBack ? () => _goToPage(_currentPage - 1) : null,
           icon: const Icon(Icons.chevron_left_outlined),
           visualDensity: VisualDensity.compact,
         ),
         IconButton(
           tooltip: 'Nächste Seite',
-          onPressed: canGoNext ? _goToNextPage : null,
+          onPressed: canGoNext ? () => _goToPage(_currentPage + 1) : null,
           icon: const Icon(Icons.chevron_right_outlined),
           visualDensity: VisualDensity.compact,
         ),
@@ -1496,7 +1450,7 @@ Widget _buildDesktopTableRowTrack({
         _buildDesktopTableSizedCell(
           width: 48,
           child: MediaTableCover(
-            coverUrl: item.imageUriForSize(80),
+            item: item,
             fallbackIcon: Icons.music_note_outlined,
             size: 48,
             radius: 8,
@@ -1591,7 +1545,7 @@ Widget _buildDesktopTableRowAlbum({
       _buildDesktopTableSizedCell(
         width: 62,
         child: MediaTableCover(
-          coverUrl: item.imageUriForSize(80),
+          item: item,
           fallbackIcon: Icons.album_outlined,
           size: 48,
           radius: 8,
@@ -1679,7 +1633,7 @@ Widget _buildDesktopTableRowPlaylist({
       _buildDesktopTableSizedCell(
         width: 62,
         child: MediaTableCover(
-          coverUrl: item.imageUriForSize(80),
+          item: item,
           fallbackIcon: Icons.queue_music_outlined,
           size: 48,
           radius: 8,
@@ -1757,7 +1711,7 @@ Widget _buildDesktopTableRowArtist({
       _buildDesktopTableSizedCell(
         width: 62,
         child: MediaTableCover(
-          coverUrl: item.imageUriForSize(80),
+          item: item,
           fallbackIcon: Icons.person_outlined,
           size: 48,
           radius: 8,
@@ -1849,7 +1803,7 @@ Widget _buildDesktopTableRowQueue({
         _buildDesktopTableSizedCell(
           width: 48,
           child: MediaTableCover(
-            coverUrl: item.imageUriForSize(80),
+            queueItem: item,
             fallbackIcon: Icons.music_note_outlined,
             size: 48,
             radius: 8,
@@ -2319,7 +2273,7 @@ class _DesktopTableRowBaseState extends State<_DesktopTableRowBase> {
           behavior: HitTestBehavior.opaque,
           onDoubleTap: widget.onDoubleTap,
           child: Container(
-            height: 64,
+            height: mediaTableRowExtent,
             decoration: BoxDecoration(
               color: rowBackground,
               border: widget.isFirst
@@ -2412,7 +2366,7 @@ Widget _buildDesktopTableRowSkeletonBase({
       final colors = context.mashinColors;
 
       return Container(
-        height: 64,
+        height: mediaTableRowExtent,
         decoration: BoxDecoration(
           color: Colors.transparent,
           border: isFirst
@@ -3008,7 +2962,8 @@ class DesktopPlaybackIndicator extends StatelessWidget {
 }
 
 class MediaTableCover extends StatefulWidget {
-  final String? coverUrl;
+  final MediaItem? item;
+  final QueueItem? queueItem;
   final IconData fallbackIcon;
   final double size;
   final double radius;
@@ -3016,12 +2971,13 @@ class MediaTableCover extends StatefulWidget {
 
   const MediaTableCover({
     super.key,
-    required this.coverUrl,
+    this.item,
+    this.queueItem,
     required this.fallbackIcon,
     this.size = 48,
     this.radius = 8,
     this.onPlayTap,
-  });
+  }) : assert((item == null) != (queueItem == null));
 
   @override
   State<MediaTableCover> createState() => _MediaTableCoverState();
@@ -3052,8 +3008,6 @@ class _MediaTableCoverState extends State<MediaTableCover> {
   @override
   Widget build(BuildContext context) {
     final colors = context.mashinColors;
-    final String? trimmedCover = widget.coverUrl?.trim();
-    final bool hasCover = trimmedCover != null && trimmedCover.isNotEmpty;
     final bool showPlayOverlay = widget.onPlayTap != null;
 
     return MouseRegion(
@@ -3067,23 +3021,12 @@ class _MediaTableCoverState extends State<MediaTableCover> {
           child: Stack(
             fit: StackFit.expand,
             children: <Widget>[
-              Container(
-                color: colors.bgTertiary,
-                child: hasCover
-                    ? MediaImage(
-                        source: trimmedCover,
-                        fit: BoxFit.cover,
-                        fallback: Icon(
-                          widget.fallbackIcon,
-                          color: colors.textSecondary,
-                          size: widget.size * 0.5,
-                        ),
-                      )
-                    : Icon(
-                        widget.fallbackIcon,
-                        color: colors.textSecondary,
-                        size: widget.size * 0.5,
-                      ),
+              MediaArtwork(
+                item: widget.item,
+                queueItem: widget.queueItem,
+                fallbackIcon: widget.fallbackIcon,
+                size: widget.size,
+                radius: 0,
               ),
               if (showPlayOverlay)
                 IgnorePointer(

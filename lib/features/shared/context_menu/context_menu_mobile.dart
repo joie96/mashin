@@ -220,21 +220,41 @@ class _MobileContextMenuSheet extends StatefulWidget {
 
 class _MobileContextMenuSheetState extends State<_MobileContextMenuSheet> {
   final ScrollController _scrollController = ScrollController();
-  bool _isDragging = false;
+  final _isDragging = ValueNotifier(false);
+  final _dragOffset = ValueNotifier<double>(0);
   double? _nonScrollableDragPointerY;
-  double _dragOffset = 0;
-  Duration _dragOffsetAnimationDuration = Duration.zero;
 
-  void _updateDismissDrag(double delta) {
-    if (delta <= 0) {
-      return;
-    }
-    setState(() {
-      _dragOffsetAnimationDuration = Duration.zero;
-      _dragOffset = (_dragOffset + delta).clamp(0, widget.maxDragOffset);
-    });
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    _isDragging.dispose();
+    _dragOffset.dispose();
+    super.dispose();
   }
 
+  // Handle and content drags share the same displacement and release threshold.
+  void _updateDismissDrag(double delta) {
+    if (delta <= 0) return;
+    _isDragging.value = true;
+    _dragOffset.value = (_dragOffset.value + delta).clamp(
+      0,
+      widget.maxDragOffset,
+    );
+  }
+
+  void _finishDismissDrag(double velocity) {
+    if (!_isDragging.value) return;
+    _isDragging.value = false;
+    if (_dragOffset.value >=
+            MobileContextMenuPresenter._mobileDismissThreshold ||
+        velocity > 700) {
+      widget.onDismiss();
+      return;
+    }
+    _dragOffset.value = 0;
+  }
+
+  // Short menus cannot overscroll, so follow their pointer directly.
   void _handleContentPointerDown(PointerDownEvent event) {
     if (!_scrollController.hasClients ||
         _scrollController.position.maxScrollExtent >
@@ -254,9 +274,6 @@ class _MobileContextMenuSheetState extends State<_MobileContextMenuSheet> {
     _nonScrollableDragPointerY = event.position.dy;
     final double downwardDelta = event.position.dy - previousY;
     if (downwardDelta > 0) {
-      if (!_isDragging) {
-        setState(() => _isDragging = true);
-      }
       _updateDismissDrag(downwardDelta);
     }
   }
@@ -264,23 +281,6 @@ class _MobileContextMenuSheetState extends State<_MobileContextMenuSheet> {
   void _finishContentPointerDrag() {
     _nonScrollableDragPointerY = null;
     _finishDismissDrag(0);
-  }
-
-  void _finishDismissDrag(double velocity) {
-    if (!_isDragging) {
-      return;
-    }
-    setState(() => _isDragging = false);
-    if (_dragOffset >= MobileContextMenuPresenter._mobileDismissThreshold ||
-        velocity > 700) {
-      widget.onDismiss();
-      return;
-    }
-    setState(() {
-      _dragOffsetAnimationDuration =
-          MobileContextMenuPresenter._mobileDragResetDuration;
-      _dragOffset = 0;
-    });
   }
 
   bool _handleMenuScrollNotification(ScrollNotification notification) {
@@ -292,9 +292,6 @@ class _MobileContextMenuSheetState extends State<_MobileContextMenuSheet> {
       return false;
     }
     if (notification is OverscrollNotification && notification.overscroll < 0) {
-      if (!_isDragging) {
-        setState(() => _isDragging = true);
-      }
       _updateDismissDrag(-notification.overscroll);
     } else if (notification is ScrollEndNotification) {
       _finishDismissDrag(notification.dragDetails?.primaryVelocity ?? 0);
@@ -302,25 +299,21 @@ class _MobileContextMenuSheetState extends State<_MobileContextMenuSheet> {
     return false;
   }
 
-  @override
-  void dispose() {
-    _scrollController.dispose();
-    super.dispose();
-  }
-
+  // Keep the action list mounted unchanged while the sheet follows a drag.
   @override
   Widget build(BuildContext context) {
     final colors = context.mashinColors;
 
-    return AnimatedSlide(
-      duration: _dragOffsetAnimationDuration,
-      curve: Curves.easeOutCubic,
-      offset: Offset(0, _dragOffset / widget.maxDragOffset),
-      onEnd: () {
-        if (mounted && _dragOffsetAnimationDuration != Duration.zero) {
-          setState(() => _dragOffsetAnimationDuration = Duration.zero);
-        }
-      },
+    return ValueListenableBuilder<double>(
+      valueListenable: _dragOffset,
+      builder: (context, offset, child) => AnimatedSlide(
+        duration: offset == 0
+            ? MobileContextMenuPresenter._mobileDragResetDuration
+            : Duration.zero,
+        curve: Curves.easeOutCubic,
+        offset: Offset(0, offset / widget.maxDragOffset),
+        child: child,
+      ),
       child: Material(
         color: colors.bgSecondary,
         clipBehavior: Clip.antiAlias,
@@ -332,7 +325,7 @@ class _MobileContextMenuSheetState extends State<_MobileContextMenuSheet> {
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               GestureDetector(
-                onVerticalDragStart: (_) => setState(() => _isDragging = true),
+                onVerticalDragStart: (_) => _isDragging.value = true,
                 onVerticalDragUpdate: (DragUpdateDetails details) {
                   _updateDismissDrag(details.delta.dy);
                 },
@@ -343,7 +336,11 @@ class _MobileContextMenuSheetState extends State<_MobileContextMenuSheet> {
                 behavior: HitTestBehavior.opaque,
                 child: Padding(
                   padding: const EdgeInsets.only(top: 8, bottom: 0),
-                  child: MobileOverlayDragHandle(isDragging: _isDragging),
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: _isDragging,
+                    builder: (_, isDragging, _) =>
+                        MobileOverlayDragHandle(isDragging: isDragging),
+                  ),
                 ),
               ),
               Flexible(

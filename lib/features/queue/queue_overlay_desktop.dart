@@ -8,7 +8,10 @@ import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
 import '../shared/context_menu/context_menu_desktop.dart';
+import '../shared/context_menu/playlist_menu_actions.dart';
+import '../shared/context_menu/playlist_menu_button.dart';
 import '../core/core_userdata.dart';
+import '../shared/widgets/media_table_scroll_controller.dart';
 import '../shared/widgets/media_table_section_desktop.dart';
 import '../shared/widgets/media_image.dart';
 
@@ -53,10 +56,7 @@ class QueueOverlayDesktop extends StatefulWidget {
 }
 
 class _QueueOverlayDesktopState extends State<QueueOverlayDesktop> {
-  static const double _queueRowExtent = 64;
-  List<QueueItem> _selectedItems = const <QueueItem>[];
-  final ScrollController _queueScrollController = ScrollController();
-  int? _lastCurrentQueueIndex;
+  late final MediaTableScrollController _scrollController;
 
   String get trackTitle => widget.trackTitle;
   String get trackSubtitle => widget.trackSubtitle;
@@ -74,11 +74,15 @@ class _QueueOverlayDesktopState extends State<QueueOverlayDesktop> {
   ValueChanged<Artist>? get onOpenArtist => widget.onOpenArtist;
   ValueChanged<Album>? get onOpenAlbum => widget.onOpenAlbum;
 
+  // Playback cursor and favorite subscriptions.
   @override
   void initState() {
     super.initState();
     userDataController?.favoritesChanges.addListener(_onFavoritesChanged);
-    _scrollToCurrentItem();
+    _scrollController = MediaTableScrollController(
+      currentIndex: widget.currentQueueIndex,
+      itemCount: widget.queueItems.length,
+    );
   }
 
   @override
@@ -90,16 +94,16 @@ class _QueueOverlayDesktopState extends State<QueueOverlayDesktop> {
       );
       userDataController?.favoritesChanges.addListener(_onFavoritesChanged);
     }
-    if (oldWidget.currentQueueIndex != widget.currentQueueIndex ||
-        oldWidget.queueItems.length != widget.queueItems.length) {
-      _scrollToCurrentItem();
-    }
+    _scrollController.followCurrentRow(
+      currentIndex: widget.currentQueueIndex,
+      itemCount: widget.queueItems.length,
+    );
   }
 
   @override
   void dispose() {
     userDataController?.favoritesChanges.removeListener(_onFavoritesChanged);
-    _queueScrollController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -108,30 +112,7 @@ class _QueueOverlayDesktopState extends State<QueueOverlayDesktop> {
     setState(() {});
   }
 
-  void _scrollToCurrentItem() {
-    final int? index = widget.currentQueueIndex;
-    if (index == null ||
-        index < 0 ||
-        index >= widget.queueItems.length ||
-        index == _lastCurrentQueueIndex) {
-      return;
-    }
-    _lastCurrentQueueIndex = index;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_queueScrollController.hasClients) {
-        return;
-      }
-      final double target = (index * _queueRowExtent - _queueRowExtent)
-          .clamp(0, _queueScrollController.position.maxScrollExtent)
-          .toDouble();
-      _queueScrollController.animateTo(
-        target,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-      );
-    });
-  }
-
+  // Current track for playback controls.
   Track? get _currentTrack {
     final int? index = currentQueueIndex;
     if (index == null || index < 0 || index >= queueItems.length) {
@@ -141,29 +122,7 @@ class _QueueOverlayDesktopState extends State<QueueOverlayDesktop> {
     return mediaItem is Track ? mediaItem : null;
   }
 
-  Future<void> _showAddToPlaylistMenu(BuildContext context, Track track) {
-    final UserData? controller = userDataController;
-    if (controller == null) {
-      return Future<void>.value();
-    }
-    return const DesktopContextMenuPresenter().showContextMenu(
-      context: context,
-      actions: controller.playlists
-          .map(
-            (Playlist playlist) => ContextMenuAction(
-              label: playlist.name,
-              icon: Icons.playlist_play_outlined,
-              onSelected: () =>
-                  controller.addPlaylistTracks(playlist.itemId, <Track>[track]),
-            ),
-          )
-          .toList(growable: false),
-    );
-  }
-
-  List<QueueItem> _targetItems(QueueItem item) =>
-      _selectedItems.isEmpty ? <QueueItem>[item] : _selectedItems;
-
+  // Commands preserve the displayed order of selected queue items.
   Future<void> _moveTargetItemsNext(List<QueueItem> targets) async {
     final Set<String> targetIds = targets
         .map((QueueItem item) => item.queueItemId)
@@ -192,8 +151,8 @@ class _QueueOverlayDesktopState extends State<QueueOverlayDesktop> {
     }
   }
 
-  List<ContextMenuAction> _buildMenuActions(QueueItem item) {
-    final List<QueueItem> targets = _targetItems(item);
+  // The table resolves its selection when the menu opens.
+  List<ContextMenuAction> _buildMenuActions(List<QueueItem> targets) {
     final List<Track> tracks = targets
         .map((QueueItem queueItem) => queueItem.mediaItem)
         .whereType<Track>()
@@ -259,16 +218,11 @@ class _QueueOverlayDesktopState extends State<QueueOverlayDesktop> {
         ContextMenuAction.submenu(
           label: 'Zu Wiedergabeliste hinzufügen',
           icon: Icons.playlist_add_outlined,
-          children: controller.playlists
-              .map(
-                (Playlist playlist) => ContextMenuAction(
-                  label: playlist.name,
-                  icon: Icons.playlist_play_outlined,
-                  onSelected: () =>
-                      controller.addPlaylistTracks(playlist.itemId, tracks),
-                ),
-              )
-              .toList(growable: false),
+          children: PlaylistMenuActions(
+            playlists: controller.playlists,
+            tracks: tracks,
+            addPlaylistTracks: controller.addPlaylistTracks,
+          ),
         ),
       ],
       if (tracks.isNotEmpty && controller != null) ...<ContextMenuAction>[
@@ -289,7 +243,7 @@ class _QueueOverlayDesktopState extends State<QueueOverlayDesktop> {
 
   Future<void> _showMenu(
     BuildContext context,
-    QueueItem item, {
+    List<QueueItem> targets, {
     BuildContext? anchorContext,
     Offset? globalPosition,
   }) {
@@ -297,7 +251,7 @@ class _QueueOverlayDesktopState extends State<QueueOverlayDesktop> {
       context: context,
       anchorContext: anchorContext,
       globalPosition: globalPosition,
-      actions: _buildMenuActions(item),
+      actions: _buildMenuActions(targets),
     );
   }
 
@@ -368,18 +322,15 @@ class _QueueOverlayDesktopState extends State<QueueOverlayDesktop> {
                         },
                       ),
                       const SizedBox(width: 22),
-                      Builder(
-                        builder: (BuildContext context) {
-                          final Track? track = _currentTrack;
-                          final bool hasPlaylists =
-                              userDataController?.playlists.isNotEmpty ?? false;
-                          return _TrackActionIcon(
-                            icon: Icons.add_outlined,
-                            onPressed: track == null || !hasPlaylists
-                                ? null
-                                : () => _showAddToPlaylistMenu(context, track),
-                          );
-                        },
+                      PlaylistMenuButton(
+                        track: _currentTrack,
+                        userDataController: userDataController,
+                        showMenu:
+                            const DesktopContextMenuPresenter().showContextMenu,
+                        builder: (onPressed) => _TrackActionIcon(
+                          icon: Icons.add_outlined,
+                          onPressed: onPressed,
+                        ),
                       ),
                     ],
                   ),
@@ -463,7 +414,7 @@ class _QueueOverlayDesktopState extends State<QueueOverlayDesktop> {
                 const SizedBox(height: 16),
                 Expanded(
                   child: CustomScrollView(
-                    controller: _queueScrollController,
+                    controller: _scrollController,
                     slivers: <Widget>[
                       MediaTableSectionDesktop<QueueItem>(
                         title: ' ',
@@ -492,28 +443,20 @@ class _QueueOverlayDesktopState extends State<QueueOverlayDesktop> {
                                   );
                                 }
                               },
-                        onSelectionChanged: (List<QueueItem> items) {
-                          setState(() {
-                            _selectedItems = items;
-                          });
-                        },
                         onRowMoreAnchorTap:
                             (
                               QueueItem item,
                               int _,
                               BuildContext anchorContext,
-                            ) => _showMenu(
-                              context,
+                            ) => _showMenu(context, [
                               item,
-                              anchorContext: anchorContext,
+                            ], anchorContext: anchorContext),
+                        onRowSelectionContextMenu: (items, globalPosition) =>
+                            _showMenu(
+                              context,
+                              items,
+                              globalPosition: globalPosition,
                             ),
-                        onRowContextMenu:
-                            (QueueItem item, int _, Offset globalPosition) =>
-                                _showMenu(
-                                  context,
-                                  item,
-                                  globalPosition: globalPosition,
-                                ),
                         onArtistTap: onOpenArtist,
                         onAlbumTap: onOpenAlbum,
                       ),

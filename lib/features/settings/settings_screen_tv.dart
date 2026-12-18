@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../shared/widgets/page_load_status.dart';
 import 'package:flutter/services.dart';
 
+import '../../app/theme/app_theme.dart';
 import '../../app/updates/app_update_service.dart';
 import '../core/core_bridge.dart';
 import '../core/core_models.dart';

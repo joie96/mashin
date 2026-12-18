@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../../app/theme/app_theme.dart';
 import 'context_menu_controller.dart';
+import 'playlist_menu_actions.dart';
 
 class _DesktopCustomMenuLayout extends SingleChildLayoutDelegate {
   _DesktopCustomMenuLayout({required this.anchorCenter, required this.width});
@@ -54,6 +55,7 @@ class DesktopContextMenuPresenter implements ContextMenuPresenter {
   static const double _desktopMenuItemHeight = 48;
   static const double _desktopMenuSeparatorHeight = 9;
   static const double _desktopMenuVerticalPadding = 8;
+  static const double _desktopMenuBorderWidth = 1;
   static const double _desktopMenuViewportInset = 8;
   static const double _desktopMenuAnchorGap = 4;
   static const Duration _desktopMenuTransitionDuration = Duration(
@@ -75,7 +77,11 @@ class DesktopContextMenuPresenter implements ContextMenuPresenter {
   }
 
   static double _measureMenuHeight(List<ContextMenuAction> actions) {
-    double height = _desktopMenuVerticalPadding * 2;
+    double height = (_desktopMenuVerticalPadding + _desktopMenuBorderWidth) * 2;
+    // Playlist targets have no separators. Measuring must not resolve the list.
+    if (actions is PlaylistMenuActions) {
+      return height + actions.length * _desktopMenuItemHeight;
+    }
     for (final ContextMenuAction action in actions) {
       height += action.isSeparator
           ? _desktopMenuSeparatorHeight
@@ -136,7 +142,10 @@ class DesktopContextMenuPresenter implements ContextMenuPresenter {
             ).overlay!.context.findRenderObject()!
             as RenderBox;
 
-    final double menuHeight = _measureMenuHeight(actions);
+    final double menuHeight = math.min(
+      _measureMenuHeight(actions),
+      overlayBox.size.height - 2 * _desktopMenuViewportInset,
+    );
     double left;
     double top;
 
@@ -199,6 +208,7 @@ class DesktopContextMenuPresenter implements ContextMenuPresenter {
                   left: left,
                   top: top,
                   width: _desktopMenuWidth,
+                  height: menuHeight,
                   child: _DesktopContextMenu(
                     actions: actions,
                     onSelected: (ContextMenuAction action) {
@@ -260,29 +270,30 @@ class _DesktopContextMenuState extends State<_DesktopContextMenu> {
           ),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: colors.border),
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: widget.actions
-                  .asMap()
-                  .entries
-                  .map((entry) {
-                    final int index = entry.key;
-                    final ContextMenuAction action = entry.value;
-                    final Key key = ValueKey<int>(index);
-                    return action.isSeparator
-                        ? _DesktopContextMenuSeparator(key: key)
-                        : _DesktopContextMenuActionTile(
-                            key: key,
-                            action: action,
-                            onSelected: widget.onSelected,
-                            submenuController: _submenuController,
-                          );
-                  })
-                  .toList(growable: false),
+            border: Border.all(
+              color: colors.border,
+              width: DesktopContextMenuPresenter._desktopMenuBorderWidth,
             ),
+          ),
+          child: ListView.builder(
+            primary: false,
+            padding: EdgeInsets.zero,
+            itemCount: widget.actions.length,
+            itemExtent: widget.actions is PlaylistMenuActions
+                ? DesktopContextMenuPresenter._desktopMenuItemHeight
+                : null,
+            itemBuilder: (_, index) {
+              final action = widget.actions[index];
+              final key = ValueKey<int>(index);
+              return action.isSeparator
+                  ? _DesktopContextMenuSeparator(key: key)
+                  : _DesktopContextMenuActionTile(
+                      key: key,
+                      action: action,
+                      onSelected: widget.onSelected,
+                      submenuController: _submenuController,
+                    );
+            },
           ),
         ),
       ),

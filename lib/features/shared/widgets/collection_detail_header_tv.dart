@@ -8,10 +8,8 @@ import '../../core/core_models.dart';
 import '../context_menu/context_menu_controller.dart';
 import '../context_menu/context_menu_tv.dart';
 import '../detail_provider_selection.dart';
-import 'media_image.dart';
 import 'media_item_provider_icon.dart';
 import 'media_section_tv.dart';
-import 'tv_action_button_style.dart';
 
 class CollectionDetailHeaderTv extends StatelessWidget {
   const CollectionDetailHeaderTv({
@@ -41,7 +39,7 @@ class CollectionDetailHeaderTv extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.mashinColors;
     final textTheme = Theme.of(context).textTheme;
-    final source = item.imageUriForSize(512);
+    final buildCover = tvCoverBuilder(item, 512);
     final fallback = ColoredBox(
       color: colors.bgTertiary,
       child: Icon(
@@ -60,15 +58,7 @@ class CollectionDetailHeaderTv extends StatelessWidget {
             dimension: 180,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(6),
-              child:
-                  artwork ??
-                  (source == null
-                      ? fallback
-                      : MediaImage(
-                          source: source,
-                          fit: BoxFit.cover,
-                          fallback: fallback,
-                        )),
+              child: artwork ?? buildCover?.call(fallback) ?? fallback,
             ),
           ),
           Expanded(
@@ -143,22 +133,20 @@ class CollectionDetailHeaderTv extends StatelessWidget {
         ],
       ),
     );
-    if (source == null) return content;
+    if (buildCover == null) return content;
     return ClipRect(
       child: Stack(
         children: [
           Positioned.fill(
             child: ExcludeSemantics(
-              child: ImageFiltered(
-                imageFilter: ui.ImageFilter.blur(
-                  sigmaX: 18,
-                  sigmaY: 18,
-                  tileMode: TileMode.clamp,
-                ),
-                child: MediaImage(
-                  source: source,
-                  fit: BoxFit.cover,
-                  fallback: const SizedBox.expand(),
+              child: RepaintBoundary(
+                child: ImageFiltered(
+                  imageFilter: ui.ImageFilter.blur(
+                    sigmaX: 18,
+                    sigmaY: 18,
+                    tileMode: TileMode.clamp,
+                  ),
+                  child: buildCover(const SizedBox.expand()),
                 ),
               ),
             ),

@@ -89,13 +89,31 @@ class SearchController extends ChangeNotifier {
 
   void resetResults() => _clearResults();
 
+  // Source tracks and album-enriched tracks share the same favorite state.
   void refreshFavoriteStatuses() {
-    _sourceTracks = _withFavoriteStatuses(_sourceTracks);
-    _tracks = _withFavoriteStatuses(_tracks);
-    _albums = _withFavoriteStatuses(_albums);
-    _playlists = _withFavoriteStatuses(_playlists);
-    _artists = _withFavoriteStatuses(_artists);
-    _notifyListenersIfAlive();
+    if (_isDisposed || userDataController == null) return;
+    final tracks = _withFavoriteStatuses(_tracks);
+    _sourceTracks = identical(_sourceTracks, _tracks)
+        ? tracks
+        : _withFavoriteStatuses(_sourceTracks);
+    final albums = _withFavoriteStatuses(_albums);
+    final playlists = _withFavoriteStatuses(_playlists);
+    final artists = _withFavoriteStatuses(_artists);
+    final changed = [
+      if (!identical(_tracks, tracks)) MediaType.track,
+      if (!identical(_albums, albums)) MediaType.album,
+      if (!identical(_playlists, playlists)) MediaType.playlist,
+      if (!identical(_artists, artists)) MediaType.artist,
+    ];
+    if (changed.isEmpty) return;
+    _tracks = tracks;
+    _albums = albums;
+    _playlists = playlists;
+    _artists = artists;
+    for (final type in changed) {
+      _sectionChanges[type]!.notifyListeners();
+    }
+    notifyListeners();
   }
 
   // Current result snapshots.
@@ -488,13 +506,6 @@ class SearchController extends ChangeNotifier {
     notifyListeners();
   }
 
-  List<T> _withFavoriteStatuses<T extends MediaItem>(List<T> items) {
-    final UserData? controller = userDataController;
-    if (controller == null) {
-      return items;
-    }
-    return items
-        .map((T item) => controller.withFavoriteStatus(item))
-        .toList(growable: false);
-  }
+  List<T> _withFavoriteStatuses<T extends MediaItem>(List<T> items) =>
+      userDataController?.withFavoriteStatuses(items) ?? items;
 }

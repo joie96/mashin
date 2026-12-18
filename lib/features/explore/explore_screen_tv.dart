@@ -12,6 +12,13 @@ import '../shared/widgets/media_slide_section_tv.dart';
 import '../shared/widgets/session_media_tile_tv.dart';
 import 'explore_controller.dart';
 
+typedef _ExploreShelf = ({Widget section, TvShelfTiles tiles});
+typedef _ExploreContent = (
+  String folderId,
+  String title,
+  List<MediaItem> items,
+);
+
 class ExploreScreenTv extends StatefulWidget {
   const ExploreScreenTv({super.key, required this.session});
   final AppSessionController session;
@@ -21,10 +28,18 @@ class ExploreScreenTv extends StatefulWidget {
 }
 
 class _ExploreScreenTvState extends State<ExploreScreenTv> {
+  var _shelves = <_ExploreContent, _ExploreShelf>{};
   late final _controller = ExploreController(
     coreBridge: widget.session.coreBridge,
     userDataController: widget.session.userDataController,
   )..load(refresh: false);
+
+  // A new session can change the actions attached to otherwise identical items.
+  @override
+  void didUpdateWidget(ExploreScreenTv oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.session != oldWidget.session) _shelves.clear();
+  }
 
   @override
   void dispose() {
@@ -44,14 +59,14 @@ class _ExploreScreenTvState extends State<ExploreScreenTv> {
         widget.session.coreBridge,
         userDataController: widget.session.userDataController,
       );
-      ({Widget section, TvShelfTiles tiles}) shelf<T extends MediaItem>(
-        String folderId,
-        String title,
-      ) {
-        final items = TvShelfTiles(
-          _controller.itemsForFolder<T>(folderId),
-          tile,
-        );
+      // A folder update leaves other immutable controller lists unchanged.
+      final next = <_ExploreContent, _ExploreShelf>{};
+      _ExploreShelf shelf<T extends MediaItem>(String folderId, String title) {
+        final media = _controller.itemsForFolder<T>(folderId);
+        final key = (folderId, title, media);
+        final existing = _shelves[key];
+        if (existing != null) return next[key] = existing;
+        final items = TvShelfTiles(media, tile);
         final section = switch (folderId) {
           'global_top_tracks' ||
           'de_top_tracks' => MediaSlideSectionTv(title: title, items: items),
@@ -66,7 +81,7 @@ class _ExploreScreenTvState extends State<ExploreScreenTv> {
             maxDetailLines: T == Album ? 2 : 0,
           ),
         };
-        return (section: section, tiles: items);
+        return next[key] = (section: section, tiles: items);
       }
 
       final shelves = [
@@ -96,6 +111,7 @@ class _ExploreScreenTvState extends State<ExploreScreenTv> {
         ))
           shelf<Album>(folder.itemId, folder.title),
       ];
+      _shelves = next;
       final openingIndex = shelves.indexWhere(
         (shelf) => shelf.tiles.isNotEmpty,
       );

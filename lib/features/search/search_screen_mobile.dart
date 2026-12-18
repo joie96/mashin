@@ -9,6 +9,7 @@ import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
 import '../shared/context_menu/context_menu_mobile.dart';
+import '../shared/context_menu/playlist_menu_actions.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_row_section_mobile.dart';
 import '../shared/widgets/media_table_section_mobile.dart';
@@ -40,12 +41,15 @@ class SearchScreenMobile extends StatefulWidget {
 class _SearchScreenMobileState extends State<SearchScreenMobile> {
   final TextEditingController _queryController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
+  final _hasQueryText = ValueNotifier(false);
 
   late final feature_search.SearchController _controller;
 
+  // Input and search session lifecycle.
   @override
   void initState() {
     super.initState();
+    _queryController.addListener(_syncQueryActions);
     _controller = feature_search.SearchController(
       coreBridge: widget.coreBridge,
       userDataController: widget.userDataController,
@@ -59,15 +63,10 @@ class _SearchScreenMobileState extends State<SearchScreenMobile> {
     });
   }
 
-  void _onControllerChanged() {
-    if (mounted) {
-      setState(() {});
-    }
-  }
-
   @override
   void dispose() {
     _queryController.dispose();
+    _hasQueryText.dispose();
     _searchFocusNode.dispose();
     _controller.requestChanges.removeListener(_onControllerChanged);
     _controller.dispose();
@@ -75,6 +74,27 @@ class _SearchScreenMobileState extends State<SearchScreenMobile> {
       _onUserDataChanged,
     );
     super.dispose();
+  }
+
+  // Explicit search and clear commands.
+  void _submitSearch() {
+    unawaited(_controller.runSearch(_queryController.text.trim()));
+  }
+
+  void _clearSearch() {
+    _queryController.clear();
+    _controller.resetResults();
+  }
+
+  // Selection and composing ranges can change without affecting the actions.
+  void _syncQueryActions() {
+    _hasQueryText.value = _queryController.text.isNotEmpty;
+  }
+
+  void _onControllerChanged() {
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   void _onUserDataChanged() {
@@ -193,16 +213,11 @@ class _SearchScreenMobileState extends State<SearchScreenMobile> {
           ContextMenuAction.submenu(
             label: 'Zu Wiedergabeliste hinzufügen',
             icon: Icons.playlist_add_outlined,
-            children: userData.playlists
-                .map(
-                  (Playlist playlist) => ContextMenuAction(
-                    label: playlist.name,
-                    icon: Icons.playlist_play_outlined,
-                    onSelected: () =>
-                        userData.addPlaylistTracks(playlist.itemId, tracks),
-                  ),
-                )
-                .toList(growable: false),
+            children: PlaylistMenuActions(
+              playlists: userData.playlists,
+              tracks: tracks,
+              addPlaylistTracks: userData.addPlaylistTracks,
+            ),
           ),
         );
     }
@@ -249,35 +264,7 @@ class _SearchScreenMobileState extends State<SearchScreenMobile> {
           ),
         ),
         const SizedBox(height: 20),
-        TextField(
-          controller: _queryController,
-          focusNode: _searchFocusNode,
-          textInputAction: TextInputAction.search,
-          decoration: InputDecoration(
-            hintText: 'Tracks, Alben, Playlists, Artists',
-            prefixIcon: const Icon(Icons.search_outlined),
-            suffixIcon: _queryController.text.isEmpty
-                ? null
-                : Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      IconButton(
-                        tooltip: 'Suchen',
-                        onPressed: _submitSearch,
-                        icon: const Icon(Icons.search_outlined),
-                      ),
-                      IconButton(
-                        tooltip: 'Leeren',
-                        onPressed: _clearSearch,
-                        icon: const Icon(Icons.close_outlined),
-                      ),
-                    ],
-                  ),
-          ),
-          onChanged: (_) => setState(() {}),
-          onSubmitted: (_) => _submitSearch(),
-          onTapOutside: (_) => FocusScope.of(context).unfocus(),
-        ),
+        _buildSearchField(),
         const SizedBox(height: 20),
         if (!_controller.hasSearchRequest)
           Container(
@@ -367,19 +354,41 @@ class _SearchScreenMobileState extends State<SearchScreenMobile> {
     );
   }
 
-  void _submitSearch() {
-    unawaited(_controller.runSearch(_queryController.text.trim()));
-  }
+  // Changing the draft leaves all previously submitted result sections mounted.
+  Widget _buildSearchField() => ValueListenableBuilder<bool>(
+    valueListenable: _hasQueryText,
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: 'Suchen',
+          onPressed: _submitSearch,
+          icon: const Icon(Icons.search_outlined),
+        ),
+        IconButton(
+          tooltip: 'Leeren',
+          onPressed: _clearSearch,
+          icon: const Icon(Icons.close_outlined),
+        ),
+      ],
+    ),
+    builder: (context, hasQueryText, actions) => TextField(
+      controller: _queryController,
+      focusNode: _searchFocusNode,
+      textInputAction: TextInputAction.search,
+      decoration: InputDecoration(
+        hintText: 'Tracks, Alben, Playlists, Artists',
+        prefixIcon: const Icon(Icons.search_outlined),
+        suffixIcon: hasQueryText ? actions : null,
+      ),
+      onSubmitted: (_) => _submitSearch(),
+      onTapOutside: (_) => FocusScope.of(context).unfocus(),
+    ),
+  );
 
   Widget _resultSection(MediaType type, Widget Function() builder) =>
       ListenableBuilder(
         listenable: _controller.sectionChanges(type),
         builder: (context, child) => builder(),
       );
-
-  void _clearSearch() {
-    _queryController.clear();
-    _controller.resetResults();
-    setState(() {});
-  }
 }

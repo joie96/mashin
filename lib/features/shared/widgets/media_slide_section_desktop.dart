@@ -107,10 +107,8 @@ class _MediaSlideSectionDesktopState<T>
       return;
     }
 
-    final MediaItem? item = resolvePlayableMediaItem(
-      widget.items[_currentIndex],
-    );
-    if (item == null || !isValidPlayable(item)) {
+    final MediaItem? item = mediaItemForPlayback(widget.items[_currentIndex]);
+    if (item == null || !canStartPlayback(item)) {
       return;
     }
 
@@ -120,7 +118,12 @@ class _MediaSlideSectionDesktopState<T>
           await bridge.startRadio(<MediaItem>[item]);
         } else {
           await bridge.queuePlayMedia(
-            item is Track ? _playableTracksFromIndex(_currentIndex) : [item],
+            item is Track
+                ? playableItemsFrom<Track>(
+                    widget.items,
+                    startIndex: _currentIndex,
+                  )
+                : [item],
           );
         }
       } catch (_) {
@@ -131,31 +134,16 @@ class _MediaSlideSectionDesktopState<T>
 
   bool get _isTrackSection => T == Track;
 
-  List<Track> _playableTracksFromIndex(int index) =>
-      playbackOrderFrom(widget.items, index)
-          .map(resolvePlayableMediaItem)
-          .whereType<Track>()
-          .where(isValidPlayable)
-          .toList();
-
-  List<MediaItem> _playableItems() {
-    final List<MediaItem> playItems = <MediaItem>[];
-    for (final T item in widget.items) {
-      final MediaItem? mediaItem = resolvePlayableMediaItem(item);
-      if (mediaItem != null && isValidPlayable(mediaItem)) {
-        playItems.add(mediaItem);
-      }
-    }
-    return playItems;
-  }
-
   void _playAll() {
     final MashinCoreBridgeApi? bridge = widget.coreBridge;
     if (bridge == null) {
       return;
     }
 
-    final List<MediaItem> playItems = _playableItems();
+    final playItems = playableItemsFrom<MediaItem>(
+      widget.items,
+      shouldStopAfterFirst: !_isTrackSection || widget.startsTrackRadio,
+    );
     if (playItems.isEmpty) {
       return;
     }
@@ -163,11 +151,9 @@ class _MediaSlideSectionDesktopState<T>
     unawaited(() async {
       try {
         if (widget.startsTrackRadio && _isTrackSection) {
-          await bridge.startRadio(<MediaItem>[playItems.first]);
+          await bridge.startRadio(playItems);
         } else {
-          await bridge.queuePlayMedia(
-            _isTrackSection ? playItems : <MediaItem>[playItems.first],
-          );
+          await bridge.queuePlayMedia(playItems);
         }
       } catch (_) {
         // Keep header interactions responsive when playback rejects an item.
@@ -181,7 +167,7 @@ class _MediaSlideSectionDesktopState<T>
       return;
     }
 
-    final List<MediaItem> playItems = _playableItems();
+    final playItems = playableItemsFrom<MediaItem>(widget.items);
     if (playItems.isEmpty) {
       return;
     }
@@ -240,8 +226,14 @@ class _MediaSlideSectionDesktopState<T>
   Widget build(BuildContext context) {
     final colors = context.mashinColors;
     final bool hasTitle = widget.title.trim().isNotEmpty;
+    final canPlayCurrent = widget.items.isEmpty
+        ? null
+        : mediaItemForPlayback(widget.items[_currentIndex])?.canPlay;
     final bool hasPlayableContent =
-        !widget.shouldShowLoadingPlaceholder && _playableItems().isNotEmpty;
+        hasTitle &&
+        widget.coreBridge != null &&
+        !widget.shouldShowLoadingPlaceholder &&
+        widget.items.any(canStartPlayback);
 
     return MediaPageImagePreload(
       items: widget.items,
@@ -349,13 +341,7 @@ class _MediaSlideSectionDesktopState<T>
                       key: ValueKey<int>(_currentIndex),
                       onPointerDown: _openContextMenu,
                       child: Opacity(
-                        opacity:
-                            resolvePlayableMediaItem(
-                                  widget.items[_currentIndex],
-                                )?.canPlay ==
-                                false
-                            ? 0.35
-                            : 1,
+                        opacity: canPlayCurrent == false ? 0.35 : 1,
                         child: _DesktopSlideCard<T>(
                           item: widget.items[_currentIndex],
                           index: _currentIndex,
@@ -365,11 +351,7 @@ class _MediaSlideSectionDesktopState<T>
                             widget.items[_currentIndex],
                             _currentIndex,
                           ),
-                          onPlayTap:
-                              resolvePlayableMediaItem(
-                                    widget.items[_currentIndex],
-                                  )?.canPlay ==
-                                  true
+                          onPlayTap: canPlayCurrent == true
                               ? _playCurrent
                               : null,
                           onFavoriteTap: widget.onRowFavoriteTap == null
@@ -799,22 +781,6 @@ MediaSlideItemData resolveMediaSlideItemData(Object? item) {
     artists: const <Artist>[],
     album: null,
   );
-}
-
-MediaItem? resolvePlayableMediaItem(Object? item) {
-  if (item is QueueItem) {
-    return item.mediaItem;
-  }
-  if (item is MediaItem) {
-    return item;
-  }
-  return null;
-}
-
-bool isValidPlayable(MediaItem item) {
-  return item.canPlay &&
-      item.itemId.trim().isNotEmpty &&
-      item.provider.trim().isNotEmpty;
 }
 
 String _albumSubtitle(Album album) {

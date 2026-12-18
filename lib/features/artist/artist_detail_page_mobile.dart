@@ -10,6 +10,7 @@ import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
 import '../shared/context_menu/context_menu_mobile.dart';
+import '../shared/context_menu/playlist_menu_actions.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_row_section_mobile.dart';
 import '../shared/widgets/media_table_section_mobile.dart';
@@ -89,16 +90,11 @@ class _ArtistDetailPageMobileState extends State<ArtistDetailPageMobile>
       return const <ContextMenuAction>[];
     }
 
-    return controller.playlists
-        .map(
-          (Playlist playlist) => ContextMenuAction(
-            label: playlist.name,
-            icon: Icons.playlist_play_outlined,
-            onSelected: () =>
-                controller.addPlaylistTracks(playlist.itemId, tracks),
-          ),
-        )
-        .toList(growable: false);
+    return PlaylistMenuActions(
+      playlists: controller.playlists,
+      tracks: tracks,
+      addPlaylistTracks: controller.addPlaylistTracks,
+    );
   }
 
   List<ContextMenuAction> _buildItemMenuActions(

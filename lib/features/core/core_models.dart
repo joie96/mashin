@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection' show UnmodifiableListView;
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -627,7 +628,11 @@ bool _hasSameModelValue(Object? previous, Object? incoming) {
   return false;
 }
 
-Map<String, dynamic> createMusicAssistantMediaItemPayload(MediaItem mediaItem) {
+// Serialize in the chosen provider order without rebuilding the mapping payload.
+Map<String, dynamic> createMusicAssistantMediaItemPayload(
+  MediaItem mediaItem, {
+  List<ProviderMapping>? providerMappings,
+}) {
   final payload = <String, dynamic>{
     'item_id': mediaItem.itemId,
     'provider': mediaItem.provider,
@@ -639,7 +644,7 @@ Map<String, dynamic> createMusicAssistantMediaItemPayload(MediaItem mediaItem) {
     'is_playable': mediaItem.isPlayable,
     'available': mediaItem.available,
     'media_type': mediaTypeToJson(mediaItem.mediaType),
-    'provider_mappings': mediaItem.providerMappings
+    'provider_mappings': (providerMappings ?? mediaItem.providerMappings)
         .map(
           (mapping) => <String, dynamic>{
             'item_id': mapping.itemId,
@@ -944,8 +949,16 @@ class ImageRequest {
     };
   }
 
+  // Base64 payloads already match the native format. Inspect only the header
+  // so serializing an embedded cover does not parse the entire image again.
   String _normalizedImagePath() {
     if (!image.path.startsWith('data:image/')) return image.path;
+    const marker = ';base64';
+    final comma = image.path.indexOf(',');
+    if (comma >= marker.length &&
+        image.path.startsWith(marker, comma - marker.length)) {
+      return image.path;
+    }
     try {
       final data = UriData.parse(image.path);
       return data.isBase64
@@ -2069,9 +2082,31 @@ class QueueItem {
   }
 }
 
+/// Native snapshots own their items. A mode change can share the snapshot
+/// across overlays without scanning it again or retaining an older queue.
+final class _QueueSnapshotItems extends UnmodifiableListView<QueueItem> {
+  _QueueSnapshotItems(Iterable<QueueItem> items)
+    : super(items.toList(growable: false));
+
+  late final int totalDurationSeconds = _queueDurationSeconds(this);
+  List<int>? itemNumbers;
+}
+
+int _queueDurationSeconds(List<QueueItem> items) {
+  var total = 0;
+  for (final item in items) {
+    final duration = item.duration ?? 0;
+    if (duration > 0) total += duration;
+  }
+  return total;
+}
+
 extension QueueItemNumbering on List<QueueItem> {
   // Derive labels from this snapshot without changing its playback order.
   List<int> get normalizedItemNumbers {
+    if (_isInPlaybackOrder) {
+      return List<int>.generate(length, (index) => index + 1);
+    }
     final orderedIndexes = List<int>.generate(length, (index) => index);
     orderedIndexes.sort((firstIndex, secondIndex) {
       final comparison = (this[firstIndex].sortIndex ?? firstIndex).compareTo(
@@ -2085,20 +2120,39 @@ extension QueueItemNumbering on List<QueueItem> {
     }
     return numbers;
   }
+
+  // Equal sort keys already have the required snapshot order.
+  bool get _isInPlaybackOrder {
+    if (length < 2) return true;
+    var previous = first.sortIndex ?? 0;
+    for (var index = 1; index < length; index++) {
+      final current = this[index].sortIndex ?? index;
+      if (current < previous) return false;
+      previous = current;
+    }
+    return true;
+  }
 }
 
 class QueueItemNumberCache {
   List<int> _sortKeys = const [];
   List<int> _numbers = const [];
 
+  // Only owned snapshots can bypass comparison. Other lists may change in place.
   List<int> numbersFor(List<QueueItem> items) {
-    if (_hasSameOrder(items)) return _numbers;
-    _sortKeys = List<int>.generate(
-      items.length,
-      (index) => items[index].sortIndex ?? index,
-      growable: false,
-    );
-    return _numbers = List<int>.unmodifiable(items.normalizedItemNumbers);
+    if (items is _QueueSnapshotItems && items.itemNumbers != null) {
+      return items.itemNumbers!;
+    }
+    if (!_hasSameOrder(items)) {
+      _sortKeys = List<int>.generate(
+        items.length,
+        (index) => items[index].sortIndex ?? index,
+        growable: false,
+      );
+      _numbers = List<int>.unmodifiable(items.normalizedItemNumbers);
+    }
+    if (items is _QueueSnapshotItems) items.itemNumbers = _numbers;
+    return _numbers;
   }
 
   bool _hasSameOrder(List<QueueItem> items) {
@@ -2429,15 +2483,23 @@ class ProviderManifest {
 class ProviderManifestRegistry {
   static final ValueNotifier<int> changes = ValueNotifier<int>(0);
   static Future<String?> Function(String)? _loadIcon;
-  static String Function(ImageRequest)? cachedIconSource;
+  static String Function(ImageRequest)? _createIconSource;
+  static Expando<String> _iconSources = Expando<String>();
   static final Map<String, ProviderManifest> _byDomain =
       <String, ProviderManifest>{};
 
   // Session metadata lifecycle and registration.
   static void clear() {
     _loadIcon = null;
+    _iconSources = Expando<String>();
     _byDomain.clear();
     changes.value++;
+  }
+
+  // Encoded image sources carry a session ID, even for unchanged manifests.
+  static void configureIconSource(String Function(ImageRequest)? createSource) {
+    _createIconSource = createSource;
+    _iconSources = Expando<String>();
   }
 
   static void configureIconLoader(Future<String?> Function(String) loadIcon) {
@@ -2469,8 +2531,9 @@ class ProviderManifestRegistry {
     if (next.length == _byDomain.length &&
         next.entries.every(
           (entry) => _sameManifest(_byDomain[entry.key], entry.value),
-        ))
+        )) {
       return;
+    }
     _byDomain
       ..clear()
       ..addAll(next);
@@ -2521,22 +2584,37 @@ class ProviderManifestRegistry {
 
   static String? iconSourceForProvider(String providerOrDomain) {
     final manifest = getByProvider(providerOrDomain);
-    final data = manifest?.preferredIconData;
     if (manifest == null) return null;
+    final source = _iconSources[manifest];
+    if (source != null) return source;
+    final data = manifest.preferredIconData;
     if (data == null || data.trim().isEmpty) {
-      return manifest.hasDefaultIcon && cachedIconSource != null
-          ? _iconSource(manifest.domain, 'default', '')
-          : null;
+      if (!manifest.hasDefaultIcon || _createIconSource == null) return null;
+      return _iconSources[manifest] = _iconSource(
+        manifest.domain,
+        'default',
+        '',
+      );
     }
-    return _iconSource(
+    return _iconSources[manifest] = _iconSource(
       manifest.domain,
       manifest.iconSvg != null ? 'icon_svg' : 'icon',
       data,
     );
   }
 
+  static Future<String?> getProviderIconData(String providerOrDomain) async {
+    final source = iconSourceForProvider(providerOrDomain);
+    if (source != null) return source;
+    final manifest = getByProvider(providerOrDomain);
+    if (manifest == null || !manifest.hasDefaultIcon) return null;
+    final data = await _loadIcon?.call(_providerDomain(providerOrDomain));
+    return data == null ? null : _iconSource(manifest.domain, 'default', data);
+  }
+
+  // Provider icon requests use the same size and role for every visible row.
   static String _iconSource(String provider, String role, String data) =>
-      cachedIconSource?.call(
+      _createIconSource?.call(
         ImageRequest(
           image: MediaItemImage(
             type: role,
@@ -2549,24 +2627,6 @@ class ProviderManifestRegistry {
         ),
       ) ??
       data;
-
-  static Future<String?> getProviderIconData(String providerOrDomain) async {
-    final manifest = getByProvider(providerOrDomain);
-    final inline = manifest?.preferredIconData?.trim();
-    if (inline != null && inline.isNotEmpty) {
-      return _iconSource(
-        manifest!.domain,
-        manifest.iconSvg != null ? 'icon_svg' : 'icon',
-        inline,
-      );
-    }
-    if (manifest?.hasDefaultIcon != true) return null;
-    if (cachedIconSource != null) {
-      return _iconSource(manifest!.domain, 'default', '');
-    }
-    final data = await _loadIcon?.call(_providerDomain(providerOrDomain));
-    return data == null ? null : _iconSource(manifest!.domain, 'default', data);
-  }
 
   static String _providerDomain(String providerOrDomain) {
     final value = providerOrDomain.trim().toLowerCase();
@@ -2962,10 +3022,11 @@ class Queue {
     return Queue(
       queueId: (json['queueId'] as String?)?.trim() ?? '',
       items: itemsJson is List
-          ? itemsJson
-                .whereType<Map<String, dynamic>>()
-                .map(QueueItem.fromJson)
-                .toList(growable: false)
+          ? _QueueSnapshotItems(
+              itemsJson.whereType<Map<String, dynamic>>().map(
+                QueueItem.fromJson,
+              ),
+            )
           : const <QueueItem>[],
       currentIndex: (json['currentIndex'] as num?)?.toInt(),
       shuffleEnabled: json['shuffleEnabled'] == true,
@@ -2977,6 +3038,11 @@ class Queue {
       autoplayEnabled: json['autoplayEnabled'] == true,
     );
   }
+
+  int get totalDurationSeconds => switch (items) {
+    _QueueSnapshotItems snapshot => snapshot.totalDurationSeconds,
+    _ => _queueDurationSeconds(items),
+  };
 }
 
 class PlayerState {

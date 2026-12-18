@@ -2928,6 +2928,95 @@ void main() {
     );
   });
 
+  testWidgets('TV playlist artwork keeps embedded covers out of image URLs', (
+    tester,
+  ) async {
+    final cover = MediaItemImage(
+      type: 'thumb',
+      path: 'data:image/jpeg;base64,${'A' * 131072}',
+      provider: 'builtin',
+      remotelyAccessible: false,
+    );
+    final playlist = Playlist(
+      itemId: '44',
+      provider: 'library',
+      name: 'Mix',
+      isEditable: true,
+      uri: 'library://playlist/44',
+      metadata: MediaItemMetadata(genres: const [], images: [cover]),
+    );
+    final reads = <ImageRequest>[];
+    MediaImage.configureImageLoader((request, _) async {
+      reads.add(request);
+      return const ImageReadSnapshot();
+    });
+    addTearDown(() => MediaImage.configureImageLoader(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: Row(
+          children: [
+            for (final size in [256, 512])
+              SizedBox.square(
+                dimension: 128,
+                child: tvCoverBuilder(playlist, size)!(const SizedBox.shrink()),
+              ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(reads.map((request) => request.size), unorderedEquals([256, 512]));
+    for (final request in reads) {
+      expect(request.image, same(cover));
+      expect(request.ownerUri, playlist.uri);
+    }
+  });
+
+  testWidgets('TV playlist grid keeps distant rows lazy and reachable', (
+    tester,
+  ) async {
+    final session = _TvSession()..coreBridge.playlistCount = 300;
+    await _launch(tester, const Size(960, 540), session: session);
+    await tester.tap(_navigation(TvDestination.playlists));
+    await tester.pumpAndSettle();
+    expect(find.text('Server-Playlist 300'), findsNothing);
+    expect(find.byType(TvMediaCard).evaluate().length, lessThan(35));
+    expect(
+      Focus.of(tester.element(find.text('Server-Playlist 01'))).hasPrimaryFocus,
+      isTrue,
+    );
+    final visible = find.widgetWithText(TvMediaCard, 'Server-Playlist 06');
+    final beforeScroll = tester.widget(visible);
+    for (var index = 0; index < 12; index++) {
+      await _press(tester, LogicalKeyboardKey.arrowDown);
+      if (index == 1) expect(tester.widget(visible), same(beforeScroll));
+    }
+    final tile = find.text(session.userDataController.playlists[60].name);
+    expect(tile.hitTestable(), findsOneWidget);
+    expect(Focus.of(tester.element(tile)).hasPrimaryFocus, isTrue);
+    expect(find.byType(TvMediaCard).evaluate().length, lessThan(40));
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(Focus.of(tester.element(tile)).hasPrimaryFocus, isTrue);
+    for (var index = 0; index < 12; index++) {
+      await _press(tester, LogicalKeyboardKey.arrowUp);
+    }
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    await tester.tap(_navigation(TvDestination.playlists));
+    await tester.pumpAndSettle();
+    final first = find.text('Server-Playlist 01').hitTestable();
+    expect(first, findsOneWidget);
+    expect(Focus.of(tester.element(first)).hasPrimaryFocus, isTrue);
+    for (var index = 0; index < 6; index++) {
+      await _press(tester, LogicalKeyboardKey.arrowDown);
+    }
+    expect(first, findsNothing);
+    await tester.tap(_navigation(TvDestination.playlists));
+    await tester.pumpAndSettle();
+    expect(Focus.of(tester.element(first)).hasPrimaryFocus, isTrue);
+  });
+
   testWidgets('TV playlists wrap and scroll with directional focus', (
     tester,
   ) async {
@@ -3156,6 +3245,36 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
     expect(measureFrame(), collapsed);
     expect(railEntryBuilds, closingEntryBuilds);
+  });
+
+  testWidgets('TV destinations reuse pages until the parent changes', (
+    tester,
+  ) async {
+    final builds = <TvDestination>[];
+    Widget host(String version) => MaterialApp(
+      theme: AppTheme.dark(),
+      home: TvShell(
+        buildPage: (destination) {
+          builds.add(destination);
+          return TvPage(
+            title: '$version ${destination.label}',
+            sections: const [],
+            isContentReadOnly: true,
+          );
+        },
+      ),
+    );
+    await tester.pumpWidget(host('First'));
+    await tester.pumpAndSettle();
+    for (final destination in [TvDestination.explore, TvDestination.home]) {
+      await tester.tap(_navigation(destination));
+      await tester.pumpAndSettle();
+      expect(find.text('First ${destination.label}'), findsOneWidget);
+    }
+    expect(builds, [TvDestination.home, TvDestination.explore]);
+    await tester.pumpWidget(host('Updated'));
+    await tester.pumpAndSettle();
+    expect(find.text('Updated Home'), findsOneWidget);
   });
 
   testWidgets('TV rail repeats stay in order and right restores page focus', (

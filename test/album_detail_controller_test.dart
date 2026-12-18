@@ -1,9 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mashin/app/session/preferred_provider_controller.dart';
+import 'package:mashin/app/theme/app_theme.dart';
 import 'package:mashin/features/album/album_detail_controller.dart';
+import 'package:mashin/features/album/album_detail_page_mobile.dart';
 import 'package:mashin/features/core/core_bridge.dart';
+import 'package:mashin/features/core/core_events.dart';
 import 'package:mashin/features/core/core_models.dart';
 
 void main() {
@@ -14,6 +18,52 @@ void main() {
     );
   });
   tearDown(PreferredProviderController.instance.reset);
+
+  testWidgets('a long mobile album mounts related sections near the end', (
+    tester,
+  ) async {
+    final bridge = _AlbumBridge(shouldDelayTracks: true);
+    final events = MashinCoreBridgeEvents(coreBridge: bridge);
+    addTearDown(events.dispose);
+    addTearDown(bridge.updates.close);
+    bridge.metadata.complete(
+      Album.fromJson({'item_id': '44', 'provider': 'library', 'name': 'Mix'}),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: AlbumDetailPageMobile(
+            coreBridge: bridge,
+            coreEvents: events,
+            itemId: '44',
+            providerInstanceIdOrDomain: 'library',
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    bridge.pendingTracks.values.single.complete([
+      for (var index = 0; index < 60; index++)
+        Track.fromJson({
+          'item_id': '$index',
+          'provider': 'library',
+          'name': 'Track $index',
+        }),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('Track 0'), findsOneWidget);
+    expect(find.text('Weitere Alben', skipOffstage: false), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('Weitere Alben'),
+      500,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Weitere Alben'), findsOneWidget);
+    expect(find.textContaining('Ähnliche'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   test('cached artist mapping starts albums before artist refresh', () async {
     final bridge = _AlbumBridge(

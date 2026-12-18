@@ -34,6 +34,9 @@ class PlaylistsPageMobile extends StatefulWidget {
 
 class _PlaylistsPageMobileState extends State<PlaylistsPageMobile> {
   late final PlaylistsController _controller;
+  late List<Playlist> _displayedPlaylists;
+
+  // Page and controller lifecycle.
 
   @override
   void initState() {
@@ -42,6 +45,7 @@ class _PlaylistsPageMobileState extends State<PlaylistsPageMobile> {
       coreBridge: widget.coreBridge,
       userDataController: widget.userDataController,
     )..addListener(_onControllerChanged);
+    _displayedPlaylists = _controller.playlists;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_controller.load());
     });
@@ -55,14 +59,10 @@ class _PlaylistsPageMobileState extends State<PlaylistsPageMobile> {
     super.dispose();
   }
 
-  void _onControllerChanged() {
-    if (mounted) {
-      setState(() {});
-    }
-  }
-
+  // Playlist commands and selection menus.
   List<ContextMenuAction> _buildMenuActions(List<Playlist> playlists) {
-    final List<Track> tracks = _controller.tracksFor(playlists);
+    final hasTracks = _controller.hasTracks(playlists);
+    late final tracks = _controller.tracksFor(playlists);
     final bool isSingleEditable =
         playlists.length == 1 && playlists.single.isEditable;
     final bool areAllEditable = playlists.every(
@@ -72,32 +72,32 @@ class _PlaylistsPageMobileState extends State<PlaylistsPageMobile> {
       ContextMenuAction(
         label: 'Abspielen',
         icon: Icons.play_arrow,
-        isEnabled: tracks.isNotEmpty,
+        isEnabled: hasTracks,
         onSelected: () => _controller.play(tracks),
       ),
       ContextMenuAction(
         label: 'Zufällig abspielen',
         icon: Icons.shuffle_outlined,
-        isEnabled: tracks.isNotEmpty,
+        isEnabled: hasTracks,
         onSelected: () => _controller.shuffle(tracks),
       ),
       ContextMenuAction(
         label: 'Radio starten',
         icon: Icons.radio_outlined,
-        isEnabled: tracks.isNotEmpty,
+        isEnabled: hasTracks,
         onSelected: () => widget.coreBridge.startRadio(playlists),
       ),
       ContextMenuAction(
         label: 'Als Nächstes spielen',
         icon: Icons.keyboard_return,
         iconQuarterTurns: 2,
-        isEnabled: tracks.isNotEmpty,
+        isEnabled: hasTracks,
         onSelected: () => _controller.playNext(tracks),
       ),
       ContextMenuAction(
         label: 'Als Letztes spielen',
         icon: Icons.last_page,
-        isEnabled: tracks.isNotEmpty,
+        isEnabled: hasTracks,
         onSelected: () => _controller.playLast(tracks),
       ),
       const ContextMenuAction.separator(),
@@ -163,6 +163,15 @@ class _PlaylistsPageMobileState extends State<PlaylistsPageMobile> {
     }
   }
 
+  // With rows on screen, status changes only affect the header.
+  void _onControllerChanged() {
+    final playlists = _controller.playlists;
+    if (playlists.isEmpty || !identical(playlists, _displayedPlaylists)) {
+      setState(() => _displayedPlaylists = playlists);
+    }
+  }
+
+  // Overview and individual playlist summaries.
   @override
   Widget build(BuildContext context) {
     return CustomScrollView(
@@ -180,9 +189,12 @@ class _PlaylistsPageMobileState extends State<PlaylistsPageMobile> {
                     ),
                   ),
                 ),
-                PageLoadStatus(
-                  isLoading: _controller.isLoading,
-                  hasLoadError: _controller.hasPageLoadError,
+                ListenableBuilder(
+                  listenable: _controller,
+                  builder: (context, _) => PageLoadStatus(
+                    isLoading: _controller.isLoading,
+                    hasLoadError: _controller.hasPageLoadError,
+                  ),
                 ),
                 IconButton(
                   tooltip: 'Wiedergabeliste erstellen',
@@ -203,8 +215,8 @@ class _PlaylistsPageMobileState extends State<PlaylistsPageMobile> {
         SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           sliver: MediaTableSectionMobile<Playlist>(
-            title: ' ',
-            items: _controller.playlists,
+            title: '',
+            items: _displayedPlaylists,
             isLoading: _controller.isLoading,
             emptyText: _controller.hasLoadError
                 ? 'Wiedergabelisten konnten nicht geladen werden.'
@@ -212,10 +224,7 @@ class _PlaylistsPageMobileState extends State<PlaylistsPageMobile> {
             maxItemsPerPage: 0,
             coreBridge: widget.coreBridge,
             coreEvents: widget.coreEvents,
-            playlistSubtitleBuilder: (Playlist playlist) {
-              final summary = _controller.summaryFor(playlist);
-              return '${summary.trackCount} Titel • ${_formatPlaylistDuration(summary.totalSeconds)}';
-            },
+            playlistSubtitleBuilder: _buildPlaylistSubtitle,
             onRowTap: (Playlist playlist, int _) =>
                 widget.onOpenPlaylist(playlist),
             onSelectionMenuTap: (List<Playlist> playlists) =>
@@ -224,6 +233,21 @@ class _PlaylistsPageMobileState extends State<PlaylistsPageMobile> {
         ),
         const SliverToBoxAdapter(child: SizedBox(height: 24)),
       ],
+    );
+  }
+
+  Widget _buildPlaylistSubtitle(Playlist playlist, TextStyle style) {
+    return ListenableBuilder(
+      listenable: widget.userDataController.playlistChanges(playlist.itemId),
+      builder: (context, _) {
+        final summary = _controller.summaryFor(playlist);
+        return Text(
+          '${summary.trackCount} Titel • ${_formatPlaylistDuration(summary.totalSeconds)}',
+          style: style,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        );
+      },
     );
   }
 }

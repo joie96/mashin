@@ -1,3 +1,5 @@
+import '../shared/detail_page_lifecycle.dart';
+import '../shared/widgets/desktop_media_sections.dart';
 import '../shared/widgets/media_section_header.dart';
 import '../shared/widgets/detail_provider_switcher_desktop.dart';
 import 'dart:async';
@@ -11,6 +13,7 @@ import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
 import '../shared/context_menu/context_menu_desktop.dart';
+import '../shared/context_menu/playlist_menu_actions.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_link_text.dart';
 import '../shared/widgets/media_row_section_desktop.dart';
@@ -18,7 +21,6 @@ import '../shared/widgets/media_table_section_desktop.dart';
 import '../shared/widgets/media_image.dart';
 import '../shared/widgets/page_load_status_desktop.dart';
 import 'album_detail_controller.dart';
-import '../shared/detail_page_lifecycle.dart';
 
 class AlbumDetailPageDesktop extends StatefulWidget {
   const AlbumDetailPageDesktop({
@@ -82,16 +84,11 @@ class _AlbumDetailPageDesktopState extends State<AlbumDetailPageDesktop>
       return const <ContextMenuAction>[];
     }
 
-    return controller.playlists
-        .map(
-          (Playlist playlist) => ContextMenuAction(
-            label: playlist.name,
-            icon: Icons.playlist_play_outlined,
-            onSelected: () =>
-                controller.addPlaylistTracks(playlist.itemId, tracks),
-          ),
-        )
-        .toList(growable: false);
+    return PlaylistMenuActions(
+      playlists: controller.playlists,
+      tracks: tracks,
+      addPlaylistTracks: controller.addPlaylistTracks,
+    );
   }
 
   List<ContextMenuAction> _buildItemMenuActions(
@@ -327,10 +324,11 @@ class _AlbumDetailPageDesktopState extends State<AlbumDetailPageDesktop>
               },
             ),
           ),
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
-            sliver: SliverToBoxAdapter(
-              child: ListenableBuilder(
+          DesktopMediaSections(
+            padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
+            spacing: 24,
+            sections: [
+              ListenableBuilder(
                 listenable: _controller.tracksListenable,
                 builder: (BuildContext context, Widget? child) =>
                     MediaTableSectionDesktop<Track>(
@@ -361,12 +359,7 @@ class _AlbumDetailPageDesktopState extends State<AlbumDetailPageDesktop>
                       onAlbumTap: widget.onOpenAlbum,
                     ),
               ),
-            ),
-          ),
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(24, 24, 24, 0),
-            sliver: SliverToBoxAdapter(
-              child: ListenableBuilder(
+              ListenableBuilder(
                 listenable: _controller.relatedListenable,
                 builder: (BuildContext context, Widget? child) =>
                     MediaRowSectionDesktop<Album>(
@@ -389,12 +382,7 @@ class _AlbumDetailPageDesktopState extends State<AlbumDetailPageDesktop>
                       onAlbumTap: widget.onOpenAlbum,
                     ),
               ),
-            ),
-          ),
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
-            sliver: SliverToBoxAdapter(
-              child: ListenableBuilder(
+              ListenableBuilder(
                 listenable: _controller.relatedListenable,
                 builder: (BuildContext context, Widget? child) =>
                     MediaRowSectionDesktop<Artist>(
@@ -416,7 +404,7 @@ class _AlbumDetailPageDesktopState extends State<AlbumDetailPageDesktop>
                       onArtistTap: widget.onOpenArtist,
                     ),
               ),
-            ),
+            ],
           ),
         ],
       ),

@@ -7,9 +7,9 @@ import '../../core/core_models.dart';
 import '../../core/core_userdata.dart';
 import '../../playlist/playlist_detail_page_tv.dart';
 import '../context_menu/context_menu_controller.dart';
+import '../context_menu/playlist_menu_actions.dart';
 import '../selection/tv_section_selection.dart';
 import 'media_formatting.dart';
-import 'media_image.dart';
 import 'media_item_provider_icon.dart';
 import 'media_section_tv.dart';
 
@@ -19,7 +19,7 @@ TvMediaTile Function(MediaItem) sessionMediaTileBuilder(
   UserData? userDataController,
   TvSelectionActions? buildAdditionalSelectionActions,
 }) => (item) {
-  final source = item.imageUriForSize(256);
+  final buildCover = tvCoverBuilder(item, 256);
   final (subtitle, tertiary) = _mediaDetails(item);
   TvMediaTile buildDetailTile(BuildContext detailContext, MediaItem media) =>
       sessionMediaTileBuilder(
@@ -81,13 +81,7 @@ TvMediaTile Function(MediaItem) sessionMediaTileBuilder(
       _ => null,
     },
     isCircular: item is Artist,
-    artwork: source == null
-        ? null
-        : MediaImage(
-            source: source,
-            fit: BoxFit.cover,
-            fallback: const Icon(Icons.music_note_outlined),
-          ),
+    artwork: buildCover?.call(const Icon(Icons.music_note_outlined)),
     onOpen: () => openMedia(item),
   );
 };
@@ -163,9 +157,7 @@ List<ContextMenuAction> tvMediaContextActions(
     _ => null,
   };
   final tracks = items.whereType<Track>().toList();
-  final editablePlaylists = userData?.playlists.where(
-    (playlist) => playlist.isEditable,
-  );
+  final editablePlaylists = userData?.editablePlaylists;
   final isFavorite = userData != null && items.every(userData.isFavorite);
   return [
     if (artist != null || album != null || selected is Playlist)
@@ -194,15 +186,11 @@ List<ContextMenuAction> tvMediaContextActions(
         ContextMenuAction.submenu(
           label: 'Zu Wiedergabeliste hinzufügen',
           icon: Icons.playlist_add_outlined,
-          children: [
-            for (final playlist in editablePlaylists)
-              ContextMenuAction(
-                label: playlist.name,
-                icon: Icons.playlist_play_outlined,
-                onSelected: () =>
-                    userData.addPlaylistTracks(playlist.itemId, tracks),
-              ),
-          ],
+          children: PlaylistMenuActions(
+            playlists: editablePlaylists,
+            tracks: tracks,
+            addPlaylistTracks: userData.addPlaylistTracks,
+          ),
         ),
       ContextMenuAction(
         label: isFavorite

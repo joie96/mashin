@@ -7,7 +7,6 @@ import '../../features/core/core_models.dart';
 import '../../features/core/core_userdata.dart';
 import '../../features/shared/context_menu/context_menu_controller.dart';
 import '../../features/shared/selection/selection_controller.dart';
-import '../../features/shared/widgets/tv_action_button_style.dart';
 import '../navigation/app_router.dart';
 import '../session/app_session_controller.dart';
 import '../theme/app_theme.dart';
@@ -34,7 +33,6 @@ abstract class SessionShellState<Shell extends SessionShell>
       SelectionController.instance;
   bool isQueueOverlayOpen = false;
   bool _isNavigationRefreshScheduled = false;
-  UserData? _observedUserData;
 
   MashinCoreBridgeEvents get coreEvents => widget.session.coreEvents;
   MashinCoreBridgeApi get coreBridge => widget.session.coreBridge;
@@ -52,28 +50,34 @@ abstract class SessionShellState<Shell extends SessionShell>
     return items[index];
   }
 
-  String get currentTrackTitle {
-    final mediaItem = coreEvents.mediaSessionState.displayedMedia;
+  String get currentTrackTitle => trackTitleFor(
+    coreEvents.mediaSessionState.displayedMedia,
+    queueName: coreEvents.mediaSessionState.playerState.requestedMedia == null
+        ? currentQueueItem?.name
+        : null,
+  );
+
+  String get currentTrackSubtitle =>
+      trackSubtitleFor(coreEvents.mediaSessionState.displayedMedia);
+
+  // The compact player's neighbours use the same labels as the current track.
+  String trackTitleFor(MediaItem? mediaItem, {String? queueName}) {
     if (mediaItem == null) {
       return 'Kein Track aktiv';
     }
 
     final mediaName = mediaItem.name.trim();
-    final queueName =
-        coreEvents.mediaSessionState.playerState.requestedMedia == null
-        ? currentQueueItem?.name.trim() ?? ''
-        : '';
+    final fallback = queueName?.trim() ?? '';
     if (mediaName.isNotEmpty) {
       return mediaName;
     }
-    if (queueName.isNotEmpty) {
-      return queueName;
+    if (fallback.isNotEmpty) {
+      return fallback;
     }
     return 'Unbekannter Titel';
   }
 
-  String get currentTrackSubtitle {
-    final mediaItem = coreEvents.mediaSessionState.displayedMedia;
+  String trackSubtitleFor(MediaItem? mediaItem) {
     if (mediaItem == null) {
       return 'Wähle einen Titel zum Starten';
     }
@@ -91,6 +95,7 @@ abstract class SessionShellState<Shell extends SessionShell>
     return 'Unbekannte:r Interpret:in';
   }
 
+  // Playback metadata and progress use the confirmed queue unless a selection is pending.
   Track? get currentTrack {
     final MediaItem? mediaItem = coreEvents.mediaSessionState.displayedMedia;
     return mediaItem is Track ? mediaItem : null;
@@ -143,14 +148,8 @@ abstract class SessionShellState<Shell extends SessionShell>
   String get queueTrackCountText => '$_queueTrackCount Tracks';
 
   String get queueTotalDurationText {
-    int totalSeconds = 0;
-    for (final item in coreEvents.mediaSessionState.queue.items) {
-      final int duration = item.duration ?? 0;
-      if (duration > 0) {
-        totalSeconds += duration;
-      }
-    }
-
+    final totalSeconds =
+        coreEvents.mediaSessionState.queue.totalDurationSeconds;
     final int hours = totalSeconds ~/ 3600;
     final int minutes = (totalSeconds % 3600) ~/ 60;
     final int seconds = totalSeconds % 60;
@@ -167,7 +166,6 @@ abstract class SessionShellState<Shell extends SessionShell>
     super.initState();
     widget.session.addListener(_onSessionChanged);
     widget.navigationObserver.addListener(_onNavigationChanged);
-    _observeUserData();
   }
 
   @override
@@ -177,12 +175,10 @@ abstract class SessionShellState<Shell extends SessionShell>
       oldWidget.session.removeListener(_onSessionChanged);
       widget.session.addListener(_onSessionChanged);
     }
-    _observeUserData();
   }
 
   @override
   void dispose() {
-    _observedUserData?.playlistsChanges.removeListener(_onUserDataChanged);
     widget.session.removeListener(_onSessionChanged);
     widget.navigationObserver.removeListener(_onNavigationChanged);
     super.dispose();
@@ -346,20 +342,6 @@ abstract class SessionShellState<Shell extends SessionShell>
     if (!mounted) {
       return;
     }
-    _observeUserData();
-    setState(() {});
-  }
-
-  void _observeUserData() {
-    final UserData? controller = userDataController;
-    if (identical(controller, _observedUserData)) return;
-    _observedUserData?.playlistsChanges.removeListener(_onUserDataChanged);
-    _observedUserData = controller;
-    controller?.playlistsChanges.addListener(_onUserDataChanged);
-  }
-
-  void _onUserDataChanged() {
-    if (!mounted) return;
     setState(() {});
   }
 

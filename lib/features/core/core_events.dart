@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -41,7 +40,6 @@ class MashinCoreBridgeEvents extends ChangeNotifier {
   final _repeat = _PendingMode<RepeatMode>((queue) => queue.repeatMode);
   bool _isStarted = false;
   bool _isDisposed = false;
-  String? _requestedMediaPresentation;
   final ChangeNotifier _playbackProgressChanges = ChangeNotifier();
   final ChangeNotifier _queueChanges = ChangeNotifier();
   final ChangeNotifier _currentMediaChanges = ChangeNotifier();
@@ -84,7 +82,6 @@ class MashinCoreBridgeEvents extends ChangeNotifier {
     ]);
     if (_isDisposed) return;
     _mediaSessionState = const MediaSessionState();
-    _requestedMediaPresentation = null;
     _playbackProgressChanges.notifyListeners();
     _queueChanges.notifyListeners();
     _currentMediaChanges.notifyListeners();
@@ -204,33 +201,32 @@ class MashinCoreBridgeEvents extends ChangeNotifier {
     if (_isDisposed) return;
     final previousState = _mediaSessionState.playerState;
     final previousMedia = _mediaSessionState.displayedMedia;
-    final requestedMedia = playerState.requestedMedia;
-    final requestedPresentation = requestedMedia == null
-        ? null
-        : jsonEncode(createMusicAssistantMediaItemPayload(requestedMedia));
+    final hasRequestedMediaChanged = !hasSameMediaContent(
+      previousState.requestedMedia,
+      playerState.requestedMedia,
+    );
     final hasPresentationChanged =
+        hasRequestedMediaChanged ||
         (
-          previousState.activeMode,
-          previousState.connectionState,
-          previousState.playbackState,
-          previousState.currentQueueItemId,
-          previousState.currentIndex,
-          previousState.durationMillis,
-          previousState.volume,
-          previousState.muted,
-          _requestedMediaPresentation,
-        ) !=
-        (
-          playerState.activeMode,
-          playerState.connectionState,
-          playerState.playbackState,
-          playerState.currentQueueItemId,
-          playerState.currentIndex,
-          playerState.durationMillis,
-          playerState.volume,
-          playerState.muted,
-          requestedPresentation,
-        );
+              previousState.activeMode,
+              previousState.connectionState,
+              previousState.playbackState,
+              previousState.currentQueueItemId,
+              previousState.currentIndex,
+              previousState.durationMillis,
+              previousState.volume,
+              previousState.muted,
+            ) !=
+            (
+              playerState.activeMode,
+              playerState.connectionState,
+              playerState.playbackState,
+              playerState.currentQueueItemId,
+              playerState.currentIndex,
+              playerState.durationMillis,
+              playerState.volume,
+              playerState.muted,
+            );
     final hasProgressChanged =
         (
           previousState.positionMillis,
@@ -242,15 +238,15 @@ class MashinCoreBridgeEvents extends ChangeNotifier {
           playerState.bufferedPositionMillis,
           playerState.durationMillis,
         );
-    _requestedMediaPresentation = requestedPresentation;
     _mediaSessionState = MediaSessionState(
       queue: _mediaSessionState.queue,
       playerState: playerState,
     );
-    if (!_hasSameMediaIdentity(
-      previousMedia,
-      _mediaSessionState.displayedMedia,
-    )) {
+    if (hasRequestedMediaChanged &&
+        !_hasSameMediaIdentity(
+          previousMedia,
+          _mediaSessionState.displayedMedia,
+        )) {
       _currentMediaChanges.notifyListeners();
     }
     if (hasPresentationChanged) _notifyListeners();

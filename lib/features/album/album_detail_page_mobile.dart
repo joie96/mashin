@@ -10,6 +10,7 @@ import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
 import '../shared/context_menu/context_menu_mobile.dart';
+import '../shared/context_menu/playlist_menu_actions.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_row_section_mobile.dart';
 import '../shared/widgets/media_table_section_mobile.dart';
@@ -82,16 +83,11 @@ class _AlbumDetailPageMobileState extends State<AlbumDetailPageMobile>
     if (controller == null || tracks.isEmpty) {
       return const <ContextMenuAction>[];
     }
-    return controller.playlists
-        .map(
-          (Playlist playlist) => ContextMenuAction(
-            label: playlist.name,
-            icon: Icons.playlist_play_outlined,
-            onSelected: () =>
-                controller.addPlaylistTracks(playlist.itemId, tracks),
-          ),
-        )
-        .toList(growable: false);
+    return PlaylistMenuActions(
+      playlists: controller.playlists,
+      tracks: tracks,
+      addPlaylistTracks: controller.addPlaylistTracks,
+    );
   }
 
   List<ContextMenuAction> _buildItemMenuActions(
@@ -461,38 +457,40 @@ class _AlbumDetailPageMobileState extends State<AlbumDetailPageMobile>
                   unawaited(_showSelectionMenu(items)),
             ),
           ),
-          const SliverToBoxAdapter(child: SizedBox(height: 16)),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: MediaRowSectionMobile<Album>(
-                title: 'Weitere Alben',
-                isLoading: _controller.isLoadingOtherAlbums,
-                items: _controller.otherAlbums,
-                emptyText: 'Keine weiteren Alben gefunden.',
-                coreBridge: widget.coreBridge,
-                coreEvents: widget.coreEvents,
-                onItemTap: widget.onOpenAlbum,
-                onSelectionMenuTap: (List<Album> items) =>
-                    unawaited(_showSelectionMenu(items)),
-              ),
-            ),
-          ),
-          const SliverToBoxAdapter(child: SizedBox(height: 16)),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: MediaRowSectionMobile<Artist>(
-                title: 'Ähnliche Interpreten',
-                isLoading: _controller.isLoadingSimilarArtists,
-                items: _controller.similarArtists,
-                emptyText: 'Keine ähnlichen Interpreten gefunden.',
-                coreBridge: widget.coreBridge,
-                coreEvents: widget.coreEvents,
-                onItemTap: widget.onOpenArtist,
-                onSelectionMenuTap: (List<Artist> items) =>
-                    unawaited(_showSelectionMenu(items)),
-              ),
+          // The leading gap lets the sliver estimate its extent without
+          // mounting a horizontal carousel below a long track list.
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverList.list(
+              addSemanticIndexes: false,
+              children: [
+                const SizedBox(height: 16),
+                MediaRowSectionMobile<Album>(
+                  key: const PageStorageKey('relatedAlbums'),
+                  title: 'Weitere Alben',
+                  isLoading: _controller.isLoadingOtherAlbums,
+                  items: _controller.otherAlbums,
+                  emptyText: 'Keine weiteren Alben gefunden.',
+                  coreBridge: widget.coreBridge,
+                  coreEvents: widget.coreEvents,
+                  onItemTap: widget.onOpenAlbum,
+                  onSelectionMenuTap: (List<Album> items) =>
+                      unawaited(_showSelectionMenu(items)),
+                ),
+                const SizedBox(height: 16),
+                MediaRowSectionMobile<Artist>(
+                  key: const PageStorageKey('relatedArtists'),
+                  title: 'Ähnliche Interpreten',
+                  isLoading: _controller.isLoadingSimilarArtists,
+                  items: _controller.similarArtists,
+                  emptyText: 'Keine ähnlichen Interpreten gefunden.',
+                  coreBridge: widget.coreBridge,
+                  coreEvents: widget.coreEvents,
+                  onItemTap: widget.onOpenArtist,
+                  onSelectionMenuTap: (List<Artist> items) =>
+                      unawaited(_showSelectionMenu(items)),
+                ),
+              ],
             ),
           ),
           const SliverToBoxAdapter(child: SizedBox(height: 12)),

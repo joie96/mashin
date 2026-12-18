@@ -14,6 +14,7 @@ import 'package:mashin/features/album/album_detail_controller.dart';
 import 'package:mashin/features/playlist/playlist_detail_controller.dart';
 import 'package:mashin/features/home/home_controller.dart';
 import 'package:mashin/features/explore/explore_controller.dart';
+import 'package:mashin/features/shared/item_provider_selection.dart';
 import 'package:mashin/features/shared/widgets/media_table_section_desktop.dart';
 
 class _CatalogEventBridge extends _UnusedCoreBridge {
@@ -376,20 +377,24 @@ void main() {
         folder(order[0], 'Exploration'),
         folder(order[1], 'Top'),
       ], order);
-      final exploration = explore.weeklyExploration;
+      List<Track> explorationTracks() =>
+          explore.itemsForFolder<Track>(order[0]);
+      List<Track> topTracks() => explore.itemsForFolder<Track>(order[1]);
+      expect(explore.itemsForFolder<Album>(order[0]), isEmpty);
+      final exploration = explorationTracks();
       expect(exploration.single.name, 'Exploration');
       publish(1, 2, [folder(order[1], 'Changed')], order);
-      expect(explore.weeklyTracks.single.name, 'Changed');
-      expect(explore.weeklyExploration, same(exploration));
+      expect(topTracks().single.name, 'Changed');
+      expect(explorationTracks(), same(exploration));
       publish(1, 2, [folder(order[1], 'Duplicate')], order);
-      expect(explore.weeklyTracks.single.name, 'Changed');
+      expect(topTracks().single.name, 'Changed');
       publish(1, 3, [], [order[0]]);
-      expect(explore.weeklyTracks, isEmpty);
+      expect(topTracks(), isEmpty);
       publish(2, 1, [folder(order[0], 'New read')], [order[0]]);
       publish(1, 4, [folder(order[0], 'Stale')], [order[0]]);
-      expect(explore.weeklyExploration.single.name, 'New read');
+      expect(explorationTracks().single.name, 'New read');
       publish(2, 3, [folder(order[0], 'Gap')], [order[0]]);
-      expect(explore.weeklyExploration.single.name, 'New read');
+      expect(explorationTracks().single.name, 'New read');
       bridge.recommendationResult = RecommendationSnapshot.fromJson({
         'revision': 3,
         'is_loading': false,
@@ -399,7 +404,10 @@ void main() {
       gate.complete();
       await loading;
       expect(bridge.refreshes, [true, false]);
-      expect(explore.weeklyExploration.single.name, 'Recovered');
+      expect(
+        explore.itemsForFolder<Track>('user_exploration_weekly').single.name,
+        'Recovered',
+      );
     },
   );
 
@@ -444,6 +452,81 @@ void main() {
       gate.complete();
       await mutation;
       expect(userData.isFavorite(track), isFalse);
+    },
+  );
+
+  test(
+    'pending favorite lists retain order and deduplicate only matching aliases',
+    () async {
+      final bridge = _PendingUserDataBridge();
+      final userData = UserData(coreBridge: bridge);
+      addTearDown(() async {
+        userData.dispose();
+        await bridge.updates.close();
+      });
+      bridge.initial.complete(
+        bridge.createSnapshot(hasItems: false, revision: 1),
+      );
+      await userData.loadLibraryData();
+      final gate = Completer<void>();
+      bridge.mutation = () => gate.future;
+      final track = Track.fromJson(
+        _mediaJson('track')..['uri'] = 'library://track/one',
+      );
+      final mapped = Track.fromJson({
+        'provider': 'source--one',
+        'item_id': 'source-id',
+        'name': 'Alias',
+      });
+      final byUri = Track.fromJson({
+        'provider': 'other',
+        'item_id': 'unrelated',
+        'uri': track.uri,
+        'name': 'Same URI',
+      });
+      final other = Track.fromJson({
+        'provider': 'source--two',
+        'item_id': 'source-id',
+        'name': 'Other instance',
+      });
+      final album = Album.fromJson(_mediaJson('album')..['uri'] = track.uri);
+      final command = userData.setFavorite([
+        track,
+        mapped,
+        byUri,
+        other,
+        album,
+      ], true);
+      final pending = userData.favoriteTracks;
+      expect(pending.map((item) => item.name), [track.name, other.name]);
+      expect(userData.favoriteTracks, same(pending));
+      expect(userData.favoriteAlbums.single.itemId, album.itemId);
+      expect(userData.withFavoriteStatuses(pending), same(pending));
+      expect(userData.withFavoriteStatuses([mapped]).single.favorite, isTrue);
+      expect(() => pending.clear(), throwsUnsupportedError);
+
+      // A native update may arrive before the write completes.
+      bridge.updates.add({
+        'type': 'user_data_favorites_changed',
+        'snapshot': {
+          ...bridge.createSnapshot(revision: 2),
+          'favorites': {
+            'tracks': [
+              {'provider': 'independent', 'item_id': 'new', 'name': 'New'},
+            ],
+          },
+        },
+      });
+      expect(userData.favoriteTracks.map((item) => item.name), [
+        'New',
+        track.name,
+        other.name,
+      ]);
+      gate.complete();
+      await command;
+      expect(userData.favoriteTracks.single.name, 'New');
+      expect(userData.favoriteAlbums, isEmpty);
+      expect(userData.isFavorite(mapped), isFalse);
     },
   );
 
@@ -911,6 +994,7 @@ void main() {
       ('playlistTracks', <String, Object?>{'allowDynamicTracks': true}),
       ('playlistTracks', <String, Object?>{'forceRefresh': true}),
       ('mediaArtwork', <String, Object?>{}),
+      ('readImage', <String, Object?>{}),
       ('recommendations', <String, Object?>{}),
       ('searchMedia', <String, Object?>{'limit': 101}),
     ]) {
@@ -920,6 +1004,8 @@ void main() {
         (value) => value as String,
       );
       expect(delivery.canCompleteFromCatalog, isFalse);
+      final terminal = Future.value('confirmed');
+      expect(delivery.resolve(terminal), same(terminal));
       expect(delivery.decodeLatest('confirmed'), 'confirmed');
       expect(
         () => delivery.decodeLatest({'catalogResultDelivered': true}),
@@ -1189,7 +1275,7 @@ void main() {
         await Future<void>.delayed(Duration.zero);
         List<Track> tracks() => view == RecommendationView.home
             ? home.recommendationItems
-            : explore.weeklyExploration;
+            : explore.itemsForFolder<Track>('user_exploration_weekly');
         expect(tracks().single.name, 'Cached');
         bridge.updates.add(<String, dynamic>{
           'type': 'cache_cleared',
@@ -1288,7 +1374,7 @@ void main() {
         'observed_at': 1700000000,
       },
     });
-    expect(change.kind, CatalogQueryKind.other);
+    expect(change.kind, CatalogQueryKind.recommendationFolders);
     expect(change.phase, CatalogLoadPhase.ready);
     expect(change.knowledge, CatalogReadKnowledge.observedResponse);
     expect(change.freshness, CatalogFreshness.fresh);
@@ -1301,7 +1387,7 @@ void main() {
       'query': 'RecommendationFolders',
       'value': {'RecommendationFolders': <Object?>[]},
     });
-    expect(update.kind, CatalogQueryKind.other);
+    expect(update.kind, CatalogQueryKind.recommendationFolders);
     expect(update.itemId, isNull);
     expect(update.provider, isNull);
     expect(update.limit, isNull);
@@ -1446,7 +1532,7 @@ void main() {
         await Future<void>.delayed(Duration.zero);
         List<Track> tracks() => view == RecommendationView.home
             ? home.recommendationItems
-            : explore.weeklyExploration;
+            : explore.itemsForFolder<Track>('user_exploration_weekly');
         expect(tracks().single.name, 'Cached');
         bridge.trackName = 'Fresh';
         bridge.updates.add(<String, dynamic>{
@@ -2057,6 +2143,79 @@ void main() {
     },
   );
 
+  test('playlist index follows renames, track updates and removals', () async {
+    final bridge = _PendingUserDataBridge();
+    final userData = UserData(coreBridge: bridge);
+    addTearDown(() async {
+      userData.dispose();
+      await bridge.updates.close();
+    });
+    Map<String, dynamic> playlist(
+      String id,
+      String name,
+      String track, {
+      bool isLoading = false,
+    }) => {
+      'item_id': id,
+      'provider': 'library',
+      'name': name,
+      'is_editable': true,
+      'is_loading_tracks': isLoading,
+      'items': [_mediaJson('track')..['name'] = track],
+    };
+    final loading = userData.loadLibraryData();
+    bridge.initial.complete({
+      'revision': 1,
+      'playlists': [
+        playlist('a', 'First', 'One'),
+        playlist('b', 'Second', 'Two'),
+      ],
+    });
+    await loading;
+    final original = userData.playlists;
+    final firstTracks = userData.tracksForPlaylist('a');
+    final secondTracks = userData.tracksForPlaylist('b');
+    expect(userData.isPrivatePlaylist(original.first), isTrue);
+    expect(
+      userData.isPrivatePlaylist(
+        Playlist.fromJson({'item_id': 'a', 'provider': 'other'}),
+      ),
+      isFalse,
+    );
+    void publish(int revision, Map<String, dynamic> entry) {
+      bridge.updates.add({
+        'type': 'user_data_changed',
+        'revision': revision,
+        'playlist': entry,
+      });
+    }
+
+    publish(2, playlist('a', 'Third', 'One', isLoading: true));
+    final sorted = userData.playlists;
+    expect(sorted.map((item) => item.itemId), ['b', 'a']);
+    expect(userData.isLoadingPlaylistTracks('a'), isTrue);
+    expect(userData.tracksForPlaylist('a'), same(firstTracks));
+    publish(3, playlist('a', 'Third', 'Updated'));
+    expect(userData.playlists, same(sorted));
+    expect(userData.isLoadingPlaylistTracks('a'), isFalse);
+    expect(userData.tracksForPlaylist('a').single.name, 'Updated');
+    expect(userData.tracksForPlaylist('b'), same(secondTracks));
+    expect(firstTracks.single.name, 'One');
+    expect(original.first.name, 'First');
+    expect(() => firstTracks.clear(), throwsUnsupportedError);
+    publish(4, playlist('b', 'Second', 'Two')..['is_editable'] = false);
+    expect(userData.editablePlaylists.single.itemId, 'a');
+    expect(bridge.snapshots, isEmpty);
+
+    final refresh = userData.refreshLibrarySnapshot();
+    await Future<void>.delayed(Duration.zero);
+    bridge.snapshots.single.complete({'revision': 5, 'playlists': []});
+    await refresh;
+    expect(userData.isPrivatePlaylist(original.first), isFalse);
+    expect(userData.tracksForPlaylist('a'), isEmpty);
+    expect(userData.editablePlaylists, isEmpty);
+  });
+
   test('playlist deltas retire older in-flight full snapshots', () async {
     final bridge = _PendingUserDataBridge();
     final userData = UserData(coreBridge: bridge);
@@ -2365,6 +2524,40 @@ void main() {
       });
       expect(userData.isFavorite(providerItem), isTrue);
       userData.dispose();
+    },
+  );
+
+  test(
+    'favorite projection retains the chosen provider only for that copy',
+    () async {
+      final userData = UserData(coreBridge: _FavoriteSnapshotBridge());
+      addTearDown(userData.dispose);
+      await userData.loadLibraryData();
+      final json = _mediaJson('track');
+      (json['provider_mappings'] as List).add(<String, dynamic>{
+        'provider_domain': 'source',
+        'provider_instance': 'source--two',
+        'item_id': 'other-id',
+        'available': true,
+      });
+      final original = Track.fromJson(json);
+      final selection = ItemProviderSelection.forItem(original)..cycle();
+      expect(selection.selectedIdentity.provider, 'source--two');
+      final projected = userData.withFavoriteStatus(original);
+      expect(projected.favorite, isTrue);
+      expect(projected, isNot(same(original)));
+      expect(
+        createSelectedProviderMediaItemPayload(projected)['provider'],
+        'source--two',
+      );
+      expect(
+        createSelectedProviderMediaItemPayload(
+          Track.fromJson(json),
+        )['provider'],
+        'source--one',
+      );
+      ItemProviderSelection.forItem(projected).cycle();
+      expect(selection.selectedIdentity.provider, 'source--two');
     },
   );
 

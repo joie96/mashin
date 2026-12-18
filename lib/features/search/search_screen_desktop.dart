@@ -8,7 +8,9 @@ import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
 import '../shared/context_menu/context_menu_desktop.dart';
+import '../shared/context_menu/playlist_menu_actions.dart';
 import '../core/core_userdata.dart';
+import '../shared/widgets/desktop_media_sections.dart';
 import '../shared/widgets/media_row_section_desktop.dart';
 import '../shared/widgets/media_table_section_desktop.dart';
 import '../shared/widgets/page_load_status_desktop.dart';
@@ -125,16 +127,11 @@ class _SearchScreenDesktopState extends State<SearchScreenDesktop> {
       return const <ContextMenuAction>[];
     }
 
-    return controller.playlists
-        .map(
-          (Playlist playlist) => ContextMenuAction(
-            label: playlist.name,
-            icon: Icons.playlist_play_outlined,
-            onSelected: () =>
-                controller.addPlaylistTracks(playlist.itemId, tracks),
-          ),
-        )
-        .toList(growable: false);
+    return PlaylistMenuActions(
+      playlists: controller.playlists,
+      tracks: tracks,
+      addPlaylistTracks: controller.addPlaylistTracks,
+    );
   }
 
   List<ContextMenuAction> _buildTrackMenuActions(
@@ -599,7 +596,7 @@ class _SearchScreenDesktopState extends State<SearchScreenDesktop> {
   Widget _sectionSliver(Widget child) {
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
-      sliver: SliverToBoxAdapter(child: child),
+      sliver: DesktopMediaSection(child: child),
     );
   }
 

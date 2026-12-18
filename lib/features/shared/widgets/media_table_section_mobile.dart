@@ -1,19 +1,18 @@
 import 'media_item_provider_icon.dart';
 import 'media_provider_icon.dart';
 import 'media_playback.dart';
+import 'media_table_scroll_controller.dart';
 import 'media_artwork.dart';
 import 'dart:math' as math;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import '../selection/mobile_section_selection.dart'
-    show MobileSelectionCheckBox;
+import '../selection/mobile_section_selection.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../../core/core_bridge.dart';
 import '../../core/core_events.dart';
 import '../../core/core_models.dart';
-import '../selection/selection_controller.dart';
 import 'media_track_row_skeleton.dart';
 import 'mobile_section_header.dart';
 
@@ -32,7 +31,8 @@ class MediaTableSectionMobile<T> extends StatefulWidget {
   final MashinCoreBridgeApi coreBridge;
   final MashinCoreBridgeEvents coreEvents;
   final bool startsTrackRadio;
-  final String Function(Playlist playlist)? playlistSubtitleBuilder;
+  final Widget Function(Playlist playlist, TextStyle style)?
+  playlistSubtitleBuilder;
 
   const MediaTableSectionMobile({
     super.key,
@@ -62,20 +62,14 @@ class MediaTableSectionMobile<T> extends StatefulWidget {
 
 class _MediaTableSectionMobileState<T>
     extends State<MediaTableSectionMobile<T>> {
-  static const double _mobileRowExtent = 64;
   static const double _mobileChunkViewportFraction = 0.92;
   static const double _mobileChunkGap = 8;
 
-  final Set<int> _selectedIndexes = <int>{};
+  final _selectionController = MobileSectionSelectionState<T>();
   late final _queueNumbers = QueueItemNumberCache();
-  final Object _selectionSessionOwner = Object();
-  final SelectionController _selectionSessionController =
-      SelectionController.instance;
   final PageController _mobileChunkPageController = PageController(
     viewportFraction: _mobileChunkViewportFraction,
   );
-
-  bool _isMobileSelectionMode = false;
 
   bool get _isChunkModeEnabled => widget.maxItemsPerPage > 0;
   int get _chunkSize => _isChunkModeEnabled ? widget.maxItemsPerPage : 0;
@@ -83,47 +77,42 @@ class _MediaTableSectionMobileState<T>
       _isChunkModeEnabled ? widget.maxItemsPerPage : widget.skeletonRowCount;
   bool get _hasRowMoreAction =>
       widget.onSelectionMenuTap != null || widget.onRowTap != null;
-  bool get _isAllSelected =>
-      widget.items.isNotEmpty && _selectedIndexes.length == widget.items.length;
   bool get _isTrackSection => T == Track;
 
-  MediaItem? _resolvePlayableMediaItem(Object? rawItem) {
-    if (rawItem is QueueItem) {
-      return rawItem.mediaItem;
-    }
-    if (rawItem is MediaItem) {
-      return rawItem;
-    }
-    return null;
+  // Selection follows the mounted section, including new data and callbacks.
+  @override
+  void initState() {
+    super.initState();
+    _updateSelectionItems();
   }
 
-  bool _isValidPlayable(MediaItem item) {
-    return item.canPlay &&
-        item.itemId.trim().isNotEmpty &&
-        item.provider.trim().isNotEmpty;
+  @override
+  void didUpdateWidget(covariant MediaTableSectionMobile<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _updateSelectionItems();
   }
 
-  List<MediaItem> _playableItemsFromIndex(int startIndex) {
-    if (widget.items.isEmpty ||
-        startIndex < 0 ||
-        startIndex >= widget.items.length) {
-      return const <MediaItem>[];
-    }
-
-    final List<MediaItem> playItems = <MediaItem>[];
-    for (final item in playbackOrderFrom(widget.items, startIndex)) {
-      final MediaItem? resolved = _resolvePlayableMediaItem(item);
-      if (resolved == null || !_isValidPlayable(resolved)) {
-        continue;
-      }
-      playItems.add(resolved);
-    }
-
-    return playItems;
+  @override
+  void dispose() {
+    _mobileChunkPageController.dispose();
+    _selectionController.dispose();
+    super.dispose();
   }
 
+  void _updateSelectionItems() {
+    _selectionController.updateItems(
+      widget.enableSelection ? widget.items : const [],
+      onSelectionMenuTap: widget.onSelectionMenuTap,
+      onSelectionChanged: widget.onSelectionChanged,
+    );
+  }
+
+  // Section and row playback commands.
   void _onPlayAllTap() {
-    final List<MediaItem> playItems = _playableItemsFromIndex(0);
+    final playItems = playableItemsFrom<MediaItem>(
+      widget.items,
+      shouldStopAfterFirst: !_isTrackSection || widget.startsTrackRadio,
+    );
     if (playItems.isEmpty) {
       return;
     }
@@ -131,11 +120,9 @@ class _MediaTableSectionMobileState<T>
     unawaited(() async {
       try {
         if (widget.startsTrackRadio && _isTrackSection) {
-          await widget.coreBridge.startRadio(<MediaItem>[playItems.first]);
+          await widget.coreBridge.startRadio(playItems);
         } else {
-          await widget.coreBridge.queuePlayMedia(
-            _isTrackSection ? playItems : <MediaItem>[playItems.first],
-          );
+          await widget.coreBridge.queuePlayMedia(playItems);
         }
       } catch (_) {
         // Ignore failures to keep header interactions responsive.
@@ -144,7 +131,7 @@ class _MediaTableSectionMobileState<T>
   }
 
   void _onShuffleAllTap() {
-    final List<MediaItem> playItems = _playableItemsFromIndex(0);
+    final playItems = playableItemsFrom<MediaItem>(widget.items);
     if (playItems.isEmpty) {
       return;
     }
@@ -180,16 +167,16 @@ class _MediaTableSectionMobileState<T>
       }
     }
 
-    final List<MediaItem> playItems = _playableItemsFromIndex(index);
-    if (playItems.isEmpty) {
-      return false;
-    }
-
     try {
       if (widget.startsTrackRadio && item is Track) {
-        if (!_isValidPlayable(item)) return false;
+        if (!canStartPlayback(item)) return false;
         await widget.coreBridge.startRadio(<MediaItem>[item]);
       } else {
+        final playItems = playableItemsFrom<MediaItem>(
+          widget.items,
+          startIndex: index,
+        );
+        if (playItems.isEmpty) return false;
         await widget.coreBridge.queuePlayMedia(playItems);
       }
       return true;
@@ -228,152 +215,6 @@ class _MediaTableSectionMobileState<T>
     widget.onRowTap?.call(item, index);
   }
 
-  @override
-  void didUpdateWidget(covariant MediaTableSectionMobile<T> oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _selectedIndexes.removeWhere(
-      (int index) => index < 0 || index >= widget.items.length,
-    );
-
-    if (_selectedIndexes.isEmpty) {
-      _isMobileSelectionMode = false;
-      _deactivateSelectionSession();
-    } else {
-      _syncSelectionSession();
-    }
-  }
-
-  @override
-  void dispose() {
-    _mobileChunkPageController.dispose();
-    _deactivateSelectionSession();
-    super.dispose();
-  }
-
-  // Selection and Paging
-  void _emitSelectionChanged() {
-    if (widget.onSelectionChanged == null) {
-      return;
-    }
-
-    final List<T> selected = _selectedIndexes
-        .where((int index) => index >= 0 && index < widget.items.length)
-        .map((int index) => widget.items[index])
-        .toList(growable: false);
-    widget.onSelectionChanged!(selected);
-  }
-
-  List<T> _selectedItems() => _selectedIndexes
-      .where((int index) => index >= 0 && index < widget.items.length)
-      .map((int index) => widget.items[index])
-      .toList(growable: false);
-
-  void _showSelectionMenu() {
-    final ValueChanged<List<T>>? onSelectionMenuTap = widget.onSelectionMenuTap;
-    if (onSelectionMenuTap == null) {
-      return;
-    }
-    final List<T> selectedItems = _selectedItems();
-    if (selectedItems.isNotEmpty) {
-      onSelectionMenuTap(selectedItems);
-    }
-  }
-
-  void _syncSelectionSession() {
-    if (_selectedIndexes.isEmpty) {
-      _deactivateSelectionSession();
-      return;
-    }
-
-    _selectionSessionController.activate(
-      owner: _selectionSessionOwner,
-      registration: SelectionSessionRegistration(
-        allSelected: _isAllSelected,
-        selectedCount: _selectedIndexes.length,
-        itemTypeLabel: selectionTypeLabel(T, _selectedIndexes.length),
-        onToggleAll: _toggleAllSelectedIndexes,
-        onMenuTap: widget.onSelectionMenuTap == null
-            ? null
-            : _showSelectionMenu,
-        onClose: _clearSelectionFromController,
-      ),
-    );
-  }
-
-  void _deactivateSelectionSession() {
-    _selectionSessionController.deactivate(_selectionSessionOwner);
-  }
-
-  void _toggleAllSelectedIndexes() {
-    if (!widget.enableSelection || widget.items.isEmpty) {
-      return;
-    }
-
-    setState(() {
-      if (_isAllSelected) {
-        _selectedIndexes.clear();
-      } else {
-        _selectedIndexes
-          ..clear()
-          ..addAll(
-            List<int>.generate(widget.items.length, (int index) => index),
-          );
-      }
-    });
-    _syncSelectionSession();
-    _emitSelectionChanged();
-  }
-
-  void _enterSelectionMode(int index) {
-    if (!widget.enableSelection || index < 0 || index >= widget.items.length) {
-      return;
-    }
-
-    setState(() {
-      _isMobileSelectionMode = true;
-      _selectedIndexes.add(index);
-    });
-    _syncSelectionSession();
-    _emitSelectionChanged();
-  }
-
-  void _toggleSelectedIndex(int index) {
-    if (!widget.enableSelection ||
-        !_isMobileSelectionMode ||
-        index < 0 ||
-        index >= widget.items.length) {
-      return;
-    }
-
-    setState(() {
-      if (_selectedIndexes.contains(index)) {
-        _selectedIndexes.remove(index);
-      } else {
-        _selectedIndexes.add(index);
-      }
-
-      if (_selectedIndexes.isEmpty) {
-        _isMobileSelectionMode = false;
-        _deactivateSelectionSession();
-      } else {
-        _syncSelectionSession();
-      }
-    });
-    _emitSelectionChanged();
-  }
-
-  void _clearSelectionFromController() {
-    if (!mounted) {
-      return;
-    }
-    setState(() {
-      _selectedIndexes.clear();
-      _isMobileSelectionMode = false;
-    });
-    _deactivateSelectionSession();
-    _emitSelectionChanged();
-  }
-
   // Build
   @override
   Widget build(BuildContext context) {
@@ -381,12 +222,9 @@ class _MediaTableSectionMobileState<T>
     final bool hasPlayableContent =
         hasTitle &&
         !widget.shouldShowLoadingPlaceholder &&
-        widget.items.any((item) {
-          final resolved = _resolvePlayableMediaItem(item);
-          return resolved != null && _isValidPlayable(resolved);
-        });
+        widget.items.any(canStartPlayback);
     final queueItemNumbers = T == QueueItem
-        ? _queueNumbers.numbersFor(widget.items.cast<QueueItem>())
+        ? _queueNumbers.numbersFor(widget.items as List<QueueItem>)
         : const <int>[];
 
     return SliverMainAxisGroup(
@@ -411,7 +249,8 @@ class _MediaTableSectionMobileState<T>
           ),
         if (widget.shouldShowLoadingPlaceholder)
           SliverFixedExtentList.builder(
-            itemExtent: _mobileRowExtent,
+            itemExtent: mediaTableRowExtent,
+            addAutomaticKeepAlives: false,
             itemCount: _effectiveSkeletonRowCount,
             itemBuilder: (BuildContext context, int index) =>
                 _buildMobileTypedSkeletonRow(isFirst: index == 0),
@@ -424,188 +263,91 @@ class _MediaTableSectionMobileState<T>
             ),
           )
         else if (_isChunkModeEnabled)
-          SliverToBoxAdapter(
-            child: SizedBox(
-              height: _chunkSize * _mobileRowExtent,
-              child: _buildMobile(
-                context,
-                constrainToHeight: false,
-                fillScrollableViewport: false,
-                queueItemNumbers: queueItemNumbers,
-              ),
-            ),
-          )
+          SliverToBoxAdapter(child: _buildPagedRows(queueItemNumbers))
         else
           SliverFixedExtentList.builder(
-            itemExtent: _mobileRowExtent,
+            itemExtent: mediaTableRowExtent,
+            addAutomaticKeepAlives: false,
             itemCount: widget.items.length,
-            itemBuilder: (BuildContext context, int index) =>
-                _buildMobileTypedRow(
-                  item: widget.items[index],
-                  index: index,
-                  queueItemNumber: queueItemNumbers.isEmpty
-                      ? null
-                      : queueItemNumbers[index],
-                  isFirst: index == 0,
-                  isSelected: _selectedIndexes.contains(index),
-                  selectionModeActive: _isMobileSelectionMode,
-                  selectionEnabled: widget.enableSelection,
-                  onToggleSelected: () => _toggleSelectedIndex(index),
-                  onLongPressSelect: () => _enterSelectionMode(index),
-                  onTap: () =>
-                      _onRowActivated(item: widget.items[index], index: index),
-                  onMoreTap: !_hasRowMoreAction
-                      ? null
-                      : () => _onRowMoreTap(
-                          item: widget.items[index],
-                          index: index,
-                        ),
-                ),
+            itemBuilder: (context, index) => _buildRowAt(
+              index,
+              isFirst: index == 0,
+              queueItemNumbers: queueItemNumbers,
+            ),
           ),
       ],
     );
   }
 
-  // Mobile Table Content
-  Widget _buildMobile(
-    BuildContext context, {
-    required bool constrainToHeight,
-    required bool fillScrollableViewport,
+  // Horizontal pages use the same source indexes as the vertical sliver.
+  Widget _buildPagedRows(List<int> queueItemNumbers) {
+    final pageCount = (widget.items.length / _chunkSize).ceil();
+    return SizedBox(
+      height: _chunkSize * mediaTableRowExtent,
+      child: PageView.builder(
+        controller: _mobileChunkPageController,
+        padEnds: false,
+        physics: const PageScrollPhysics(parent: BouncingScrollPhysics()),
+        itemCount: pageCount,
+        itemBuilder: (context, pageIndex) {
+          final start = pageIndex * _chunkSize;
+          return Padding(
+            padding: EdgeInsets.only(
+              right: pageIndex == pageCount - 1 ? 0 : _mobileChunkGap,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: List<Widget>.generate(_chunkSize, (offset) {
+                final index = start + offset;
+                return SizedBox(
+                  height: mediaTableRowExtent,
+                  child: index >= widget.items.length
+                      ? null
+                      : _buildRowAt(
+                          index,
+                          isFirst: offset == 0,
+                          queueItemNumbers: queueItemNumbers,
+                        ),
+                );
+              }),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildRowAt(
+    int index, {
+    required bool isFirst,
     required List<int> queueItemNumbers,
   }) {
-    final bool useInternalScroll = fillScrollableViewport || constrainToHeight;
-
-    if (widget.shouldShowLoadingPlaceholder) {
-      // Keep loading skeletons scrollable inside bounded viewports to avoid overflow.
-      final Widget body = ListView.builder(
-        primary: false,
-        shrinkWrap: !useInternalScroll,
-        physics: useInternalScroll
-            ? const ClampingScrollPhysics()
-            : const NeverScrollableScrollPhysics(),
-        addAutomaticKeepAlives: false,
-        addRepaintBoundaries: true,
-        addSemanticIndexes: false,
-        itemCount: _effectiveSkeletonRowCount,
-        itemExtent: _mobileRowExtent,
-        itemBuilder: (BuildContext context, int index) {
-          return _buildMobileTypedSkeletonRow(isFirst: index == 0);
-        },
-      );
-
-      return Column(
-        mainAxisSize: useInternalScroll ? MainAxisSize.max : MainAxisSize.min,
-        children: <Widget>[
-          if (useInternalScroll) Expanded(child: body) else body,
-        ],
-      );
-    }
-
-    if (widget.items.isEmpty) {
-      return Text(
-        widget.emptyText,
-        style: context.mashinTableTextStyles.emptyState,
-      );
-    }
-
-    if (_isChunkModeEnabled) {
-      final int chunkCount = (widget.items.length / _chunkSize).ceil();
-      final double pageHeight = _chunkSize * _mobileRowExtent;
-
-      return SizedBox(
-        height: pageHeight,
-        child: PageView.builder(
-          controller: _mobileChunkPageController,
-          padEnds: false,
-          physics: const PageScrollPhysics(parent: BouncingScrollPhysics()),
-          itemCount: chunkCount,
-          itemBuilder: (BuildContext context, int pageIndex) {
-            final int start = pageIndex * _chunkSize;
-            final int end = math.min(start + _chunkSize, widget.items.length);
-            final List<T> chunkItems = widget.items.sublist(start, end);
-
-            return Padding(
-              padding: EdgeInsets.only(
-                right: pageIndex == chunkCount - 1 ? 0 : _mobileChunkGap,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: List<Widget>.generate(_chunkSize, (int localIndex) {
-                  if (localIndex >= chunkItems.length) {
-                    return const SizedBox(height: _mobileRowExtent);
-                  }
-
-                  final int itemIndex = start + localIndex;
-                  return SizedBox(
-                    height: _mobileRowExtent,
-                    child: _buildMobileTypedRow(
-                      item: chunkItems[localIndex],
-                      index: itemIndex,
-                      queueItemNumber: queueItemNumbers.isEmpty
-                          ? null
-                          : queueItemNumbers[itemIndex],
-                      isFirst: localIndex == 0,
-                      isSelected: _selectedIndexes.contains(itemIndex),
-                      selectionModeActive: _isMobileSelectionMode,
-                      selectionEnabled: widget.enableSelection,
-                      onToggleSelected: () => _toggleSelectedIndex(itemIndex),
-                      onLongPressSelect: () => _enterSelectionMode(itemIndex),
-                      onTap: () => _onRowActivated(
-                        item: chunkItems[localIndex],
-                        index: itemIndex,
-                      ),
-                      onMoreTap: !_hasRowMoreAction
-                          ? null
-                          : () => _onRowMoreTap(
-                              item: chunkItems[localIndex],
-                              index: itemIndex,
-                            ),
-                    ),
-                  );
-                }),
-              ),
-            );
-          },
-        ),
-      );
-    }
-
-    final Widget list = ListView.builder(
-      primary: false,
-      shrinkWrap: !useInternalScroll,
-      physics: useInternalScroll
-          ? const ClampingScrollPhysics()
-          : const NeverScrollableScrollPhysics(),
-      addAutomaticKeepAlives: false,
-      addRepaintBoundaries: true,
-      addSemanticIndexes: false,
-      itemCount: widget.items.length,
-      itemExtent: _mobileRowExtent,
-      itemBuilder: (BuildContext context, int index) {
-        final int itemIndex = index;
-        return _buildMobileTypedRow(
-          item: widget.items[index],
-          index: itemIndex,
+    final item = widget.items[index];
+    Widget buildRow(bool isSelected, bool isSelectionModeActive) =>
+        _buildMobileTypedRow(
+          item: item,
+          index: index,
           queueItemNumber: queueItemNumbers.isEmpty
               ? null
-              : queueItemNumbers[itemIndex],
-          isFirst: index == 0,
-          isSelected: _selectedIndexes.contains(itemIndex),
-          selectionModeActive: _isMobileSelectionMode,
+              : queueItemNumbers[index],
+          isFirst: isFirst,
+          isSelected: isSelected,
+          selectionModeActive: isSelectionModeActive,
           selectionEnabled: widget.enableSelection,
-          onToggleSelected: () => _toggleSelectedIndex(itemIndex),
-          onLongPressSelect: () => _enterSelectionMode(itemIndex),
-          onTap: () =>
-              _onRowActivated(item: widget.items[index], index: itemIndex),
-          onMoreTap: !_hasRowMoreAction
-              ? null
-              : () =>
-                    _onRowMoreTap(item: widget.items[index], index: itemIndex),
+          onToggleSelected: () => _selectionController.toggle(index),
+          onLongPressSelect: () => _selectionController.select(index),
+          onTap: () => _onRowActivated(item: item, index: index),
+          onMoreTap: _hasRowMoreAction
+              ? () => _onRowMoreTap(item: item, index: index)
+              : null,
         );
-      },
-    );
 
-    return list;
+    if (!widget.enableSelection) return buildRow(false, false);
+    return MobileSectionSelectionBuilder<T>(
+      selection: _selectionController,
+      index: index,
+      builder: buildRow,
+    );
   }
 
   Widget _buildMobileTypedRow({
@@ -743,14 +485,11 @@ class _MediaTableSectionMobileState<T>
     required VoidCallback? onTap,
     required VoidCallback? onMoreTap,
   }) {
-    return _buildMobileTableRowBase(
+    return _MobileTableRowBase(
       title: _prefer(item.name, 'Unknown Track'),
       subtitle: _trackSubtitle(item),
       trailing: _formatDuration(item.duration),
-      coverUrl: item.imageUriForSize(80),
       fallbackIcon: Icons.music_note_outlined,
-      providerLabel: _providerLabelFromId(item.provider),
-      providerId: item.provider,
       isFirst: isFirst,
       isSelected: isSelected,
       selectionModeActive: selectionModeActive,
@@ -778,7 +517,6 @@ class _MediaTableSectionMobileState<T>
   }) {
     final MediaItem mediaItem = item.mediaItem;
     final Track? track = mediaItem is Track ? mediaItem : null;
-    final String provider = item.playbackProvider;
     final String title = item.mediaItem.name.trim().isNotEmpty
         ? item.mediaItem.name.trim()
         : item.name.trim().isNotEmpty
@@ -790,14 +528,12 @@ class _MediaTableSectionMobileState<T>
             .where((name) => name.isNotEmpty)
             .join(', ') ??
         '';
-    return _buildMobileTableRowBase(
+    return _MobileTableRowBase(
       title: title,
       subtitle: subtitle.isEmpty ? '-' : subtitle,
       trailing: _formatDuration(item.duration ?? 0),
-      coverUrl: item.imageUriForSize(80),
       fallbackIcon: Icons.music_note_outlined,
-      providerLabel: _providerLabelFromId(provider),
-      providerId: provider,
+      queueItem: item,
       isFirst: isFirst,
       isSelected: isSelected,
       selectionModeActive: selectionModeActive,
@@ -808,7 +544,6 @@ class _MediaTableSectionMobileState<T>
       onMoreTap: onMoreTap,
       coreEvents: widget.coreEvents,
       playbackItem: item.mediaItem,
-      allowsProviderSelection: false,
       queueItemNumber: itemNumber,
     );
   }
@@ -824,14 +559,11 @@ class _MediaTableSectionMobileState<T>
     required VoidCallback? onTap,
     required VoidCallback? onMoreTap,
   }) {
-    return _buildMobileTableRowBase(
+    return _MobileTableRowBase(
       title: _prefer(item.name, 'Unknown Album'),
       subtitle: _albumSubtitle(item),
       trailing: item.year != null && item.year! > 0 ? '${item.year}' : '-',
-      coverUrl: item.imageUriForSize(80),
       fallbackIcon: Icons.album_outlined,
-      providerLabel: _providerLabelFromId(item.provider),
-      providerId: item.provider,
       isFirst: isFirst,
       isSelected: isSelected,
       selectionModeActive: selectionModeActive,
@@ -856,15 +588,12 @@ class _MediaTableSectionMobileState<T>
     required VoidCallback? onTap,
     required VoidCallback? onMoreTap,
   }) {
-    return _buildMobileTableRowBase(
+    return _MobileTableRowBase(
       title: _prefer(item.name, 'Unknown Playlist'),
-      subtitle:
-          widget.playlistSubtitleBuilder?.call(item) ?? _playlistSubtitle(item),
+      subtitle: _playlistSubtitle(item),
+      playlistSubtitleBuilder: widget.playlistSubtitleBuilder,
       trailing: null,
-      coverUrl: item.imageUriForSize(80),
       fallbackIcon: Icons.queue_music_outlined,
-      providerLabel: _providerLabelFromId(item.provider),
-      providerId: item.provider,
       isFirst: isFirst,
       isSelected: isSelected,
       selectionModeActive: selectionModeActive,
@@ -889,14 +618,11 @@ class _MediaTableSectionMobileState<T>
     required VoidCallback? onTap,
     required VoidCallback? onMoreTap,
   }) {
-    return _buildMobileTableRowBase(
+    return _MobileTableRowBase(
       title: _prefer(item.name, 'Unknown Artist'),
       subtitle: 'Artist',
       trailing: _artistTertiary(item),
-      coverUrl: item.imageUriForSize(80),
       fallbackIcon: Icons.person_outlined,
-      providerLabel: _providerLabelFromId(item.provider),
-      providerId: item.provider,
       isFirst: isFirst,
       isSelected: isSelected,
       selectionModeActive: selectionModeActive,
@@ -921,14 +647,11 @@ class _MediaTableSectionMobileState<T>
     required VoidCallback? onTap,
     required VoidCallback? onMoreTap,
   }) {
-    return _buildMobileTableRowBase(
+    return _MobileTableRowBase(
       title: itemLabel,
       subtitle: '-',
       trailing: '-',
-      coverUrl: null,
       fallbackIcon: Icons.music_note_outlined,
-      providerLabel: '-',
-      providerId: null,
       isFirst: isFirst,
       isSelected: isSelected,
       selectionModeActive: selectionModeActive,
@@ -945,11 +668,11 @@ class _MediaTableSectionMobileState<T>
 class _MobileTableRowBase extends StatelessWidget {
   final String title;
   final String subtitle;
+  final Widget Function(Playlist playlist, TextStyle style)?
+  playlistSubtitleBuilder;
   final String? trailing;
-  final String? coverUrl;
+  final QueueItem? queueItem;
   final IconData fallbackIcon;
-  final String providerLabel;
-  final String? providerId;
   final bool isFirst;
   final bool isSelected;
   final bool selectionModeActive;
@@ -961,17 +684,14 @@ class _MobileTableRowBase extends StatelessWidget {
   final MashinCoreBridgeEvents coreEvents;
   final MediaItem? playbackItem;
   final int? queueItemNumber;
-  final bool allowsProviderSelection;
 
   const _MobileTableRowBase({
-    this.allowsProviderSelection = true,
+    this.queueItem,
     required this.title,
     required this.subtitle,
+    this.playlistSubtitleBuilder,
     required this.trailing,
-    required this.coverUrl,
     required this.fallbackIcon,
-    required this.providerLabel,
-    required this.providerId,
     required this.isFirst,
     required this.isSelected,
     required this.selectionModeActive,
@@ -989,6 +709,8 @@ class _MobileTableRowBase extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.mashinColors;
     final textStyles = context.mashinTableTextStyles;
+    final allowsProviderSelection = queueItem == null && playbackItem != null;
+    final playbackProvider = queueItem?.playbackProvider;
 
     final Color rowBackground = isSelected
         ? colors.selection
@@ -1006,7 +728,7 @@ class _MobileTableRowBase extends StatelessWidget {
               : Border(top: BorderSide(color: colors.border)),
         ),
         child: Container(
-          constraints: const BoxConstraints(minHeight: 64),
+          constraints: const BoxConstraints(minHeight: mediaTableRowExtent),
           child: Stack(
             children: <Widget>[
               Positioned.fill(
@@ -1030,8 +752,9 @@ class _MobileTableRowBase extends StatelessWidget {
                               ),
                             ),
                           ),
-                        _DeferredMobileTableCover(
-                          coverUrl: coverUrl,
+                        MediaArtwork(
+                          item: queueItem == null ? playbackItem : null,
+                          queueItem: queueItem,
                           fallbackIcon: fallbackIcon,
                         ),
                         const SizedBox(width: 10),
@@ -1058,12 +781,19 @@ class _MobileTableRowBase extends StatelessWidget {
                                     },
                               ),
                               const SizedBox(height: 1),
-                              Text(
-                                subtitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: textStyles.mobileSubtitle,
-                              ),
+                              if (playbackItem case final Playlist playlist
+                                  when playlistSubtitleBuilder != null)
+                                playlistSubtitleBuilder!(
+                                  playlist,
+                                  textStyles.mobileSubtitle,
+                                )
+                              else
+                                Text(
+                                  subtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textStyles.mobileSubtitle,
+                                ),
                             ],
                           ),
                         ),
@@ -1079,19 +809,17 @@ class _MobileTableRowBase extends StatelessWidget {
                           const SizedBox(width: 10),
                         ],
                         SizedBox(
-                          width: allowsProviderSelection && playbackItem != null
-                              ? 48
-                              : 20,
+                          width: allowsProviderSelection ? 48 : 20,
                           child: Align(
                             alignment: Alignment.center,
-                            child:
-                                !allowsProviderSelection || playbackItem == null
-                                ? MediaProviderIcon(
-                                    providerLabel: providerLabel,
-                                    providerId: providerId,
-                                    size: 16,
-                                  )
-                                : MediaItemProviderIcon(item: playbackItem!),
+                            child: allowsProviderSelection
+                                ? MediaItemProviderIcon(item: playbackItem!)
+                                : MediaProviderIcon(
+                                    providerLabel: _providerLabelFromId(
+                                      playbackProvider ?? '',
+                                    ),
+                                    providerId: playbackProvider,
+                                  ),
                           ),
                         ),
                       ],
@@ -1132,119 +860,6 @@ class _MobileTableRowBase extends StatelessWidget {
       ),
     );
   }
-}
-
-class _DeferredMobileTableCover extends StatefulWidget {
-  const _DeferredMobileTableCover({
-    required this.coverUrl,
-    required this.fallbackIcon,
-  });
-
-  final String? coverUrl;
-  final IconData fallbackIcon;
-
-  @override
-  State<_DeferredMobileTableCover> createState() =>
-      _DeferredMobileTableCoverState();
-}
-
-class _DeferredMobileTableCoverState extends State<_DeferredMobileTableCover> {
-  bool _hasStartedCoverLoading = false;
-  ScrollPosition? _waitingPosition;
-
-  @override
-  void dispose() {
-    _waitForScrollEnd(null);
-    super.dispose();
-  }
-
-  void _waitForScrollEnd(ScrollPosition? position) {
-    if (identical(position, _waitingPosition)) return;
-    _waitingPosition?.isScrollingNotifier.removeListener(_onScrollingChanged);
-    _waitingPosition = position;
-    position?.isScrollingNotifier.addListener(_onScrollingChanged);
-  }
-
-  void _onScrollingChanged() {
-    if (_waitingPosition?.isScrollingNotifier.value == false) {
-      setState(() {});
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _DeferredMobileTableCover oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.coverUrl != widget.coverUrl) {
-      _hasStartedCoverLoading = false;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    ScrollPosition? waitingPosition;
-    if (!_hasStartedCoverLoading &&
-        widget.coverUrl?.trim().isNotEmpty == true) {
-      final position = Scrollable.maybeOf(context)?.position;
-      if (position != null &&
-          position.isScrollingNotifier.value &&
-          Scrollable.recommendDeferredLoadingForContext(context)) {
-        waitingPosition = position;
-      } else {
-        _hasStartedCoverLoading = true;
-      }
-    }
-    _waitForScrollEnd(waitingPosition);
-    return MediaArtwork(
-      coverUrl: waitingPosition == null ? widget.coverUrl : null,
-      fallbackIcon: widget.fallbackIcon,
-      size: 52,
-      radius: 8,
-    );
-  }
-}
-
-Widget _buildMobileTableRowBase({
-  bool allowsProviderSelection = true,
-  required String title,
-  required String subtitle,
-  required String? trailing,
-  required String? coverUrl,
-  required IconData fallbackIcon,
-  required String providerLabel,
-  required String? providerId,
-  required bool isFirst,
-  required bool isSelected,
-  required bool selectionModeActive,
-  required bool selectionEnabled,
-  required VoidCallback onToggleSelected,
-  required VoidCallback onLongPressSelect,
-  required VoidCallback? onTap,
-  required VoidCallback? onMoreTap,
-  required MashinCoreBridgeEvents coreEvents,
-  MediaItem? playbackItem,
-  int? queueItemNumber,
-}) {
-  return _MobileTableRowBase(
-    allowsProviderSelection: allowsProviderSelection,
-    title: title,
-    subtitle: subtitle,
-    trailing: trailing,
-    coverUrl: coverUrl,
-    fallbackIcon: fallbackIcon,
-    providerLabel: providerLabel,
-    providerId: providerId,
-    isFirst: isFirst,
-    isSelected: isSelected,
-    selectionModeActive: selectionModeActive,
-    selectionEnabled: selectionEnabled,
-    onToggleSelected: onToggleSelected,
-    onLongPressSelect: onLongPressSelect,
-    onTap: onTap,
-    onMoreTap: onMoreTap,
-    coreEvents: coreEvents,
-    playbackItem: playbackItem,
-    queueItemNumber: queueItemNumber,
-  );
 }
 
 Widget _buildMobileTableRowTrackSkeleton({required bool isFirst}) {
@@ -1336,7 +951,7 @@ class _MobileTableRowSkeleton extends StatelessWidget {
     }
 
     return Container(
-      constraints: const BoxConstraints(minHeight: 64),
+      constraints: const BoxConstraints(minHeight: mediaTableRowExtent),
       decoration: BoxDecoration(
         color: Colors.transparent,
         border: isFirst ? null : Border(top: BorderSide(color: colors.border)),

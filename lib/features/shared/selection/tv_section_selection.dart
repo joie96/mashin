@@ -80,18 +80,21 @@ class TvSelectableItem extends StatefulWidget {
 class _TvSelectableItemState extends State<TvSelectableItem>
     with SingleTickerProviderStateMixin {
   static const _holdDuration = Duration(milliseconds: 380);
-  late final _press = AnimationController(
+  AnimationController? _pressController;
+  LogicalKeyboardKey? _heldKey;
+  Timer? _holdTimer;
+
+  // Only cards that have been pressed or selected need their own ticker.
+  AnimationController get _press => _pressController ??= AnimationController(
     vsync: this,
     duration: _holdDuration,
     reverseDuration: const Duration(milliseconds: 160),
   );
-  LogicalKeyboardKey? _heldKey;
-  Timer? _holdTimer;
 
   @override
   void dispose() {
     _holdTimer?.cancel();
-    _press.dispose();
+    _pressController?.dispose();
     super.dispose();
   }
 
@@ -111,7 +114,15 @@ class _TvSelectableItemState extends State<TvSelectableItem>
     }
     if (event is KeyDownEvent && _heldKey == null) {
       _heldKey = key;
-      if (!_isSelected(selection)) _press.forward();
+      if (!_isSelected(selection)) {
+        if (_pressController == null) {
+          setState(() {
+            _press.forward();
+          });
+        } else {
+          _press.forward();
+        }
+      }
       _holdTimer = Timer(_holdDuration, () {
         _holdTimer = null;
         if (selection.isActive) {
@@ -138,7 +149,7 @@ class _TvSelectableItemState extends State<TvSelectableItem>
     _heldKey = null;
     _holdTimer?.cancel();
     _holdTimer = null;
-    if (!_isSelected(selection)) _press.reverse();
+    if (!_isSelected(selection)) _pressController?.reverse();
   }
 
   void _activate(TvSelectionController selection) {
@@ -179,14 +190,19 @@ class _TvSelectableItemState extends State<TvSelectableItem>
       return widget.builder(1, false, false, widget.onOpen);
     }
     final isSelected = _isSelected(selection);
-    if (isSelected && _press.status != AnimationStatus.forward) {
+    if (isSelected &&
+        !_press.isCompleted &&
+        _press.status != AnimationStatus.forward) {
       _press.forward();
     } else if (!isSelected &&
+        _pressController != null &&
         _heldKey == null &&
+        !_press.isDismissed &&
         _press.status != AnimationStatus.reverse) {
       _press.reverse();
     }
     final colors = context.mashinColors;
+    final press = _pressController ?? kAlwaysDismissedAnimation;
     return Focus(
       canRequestFocus: false,
       onFocusChange: (hasFocus) {
@@ -197,9 +213,9 @@ class _TvSelectableItemState extends State<TvSelectableItem>
         fit: StackFit.passthrough,
         children: [
           AnimatedBuilder(
-            animation: _press,
+            animation: press,
             builder: (_, _) => widget.builder(
-              1 - 0.15 * Curves.easeInOutCubic.transform(_press.value),
+              1 - 0.15 * Curves.easeInOutCubic.transform(press.value),
               isSelected,
               selection.isActive,
               () => _activate(selection),

@@ -17,7 +17,6 @@ import '../shared/widgets/media_item_provider_icon.dart';
 import '../shared/widgets/media_row_section_tv.dart';
 import '../shared/widgets/media_section_tv.dart';
 import '../shared/widgets/media_table_section_tv.dart';
-import '../shared/widgets/tv_action_button_style.dart';
 import 'artist_detail_controller.dart';
 
 class ArtistDetailPageTv extends StatefulWidget {
@@ -87,7 +86,7 @@ class _ArtistDetailPageTvState extends State<ArtistDetailPageTv>
         final description =
             _controller.description ?? widget.artist.metadata?.description;
         List<TvMediaTile> tiles(Iterable<MediaItem> items) =>
-            items.map((item) => widget.buildTile(context, item)).toList();
+            TvShelfTiles(items, (item) => widget.buildTile(context, item));
         return TvPage(
           title: artist.name,
           loadStatus: ListenableBuilder(
@@ -163,16 +162,18 @@ class _ArtistDetailPageTvState extends State<ArtistDetailPageTv>
           if (source != null)
             Positioned.fill(
               child: ExcludeSemantics(
-                child: ImageFiltered(
-                  imageFilter: ui.ImageFilter.blur(
-                    sigmaX: 18,
-                    sigmaY: 18,
-                    tileMode: TileMode.clamp,
-                  ),
-                  child: MediaImage(
-                    source: source,
-                    fit: BoxFit.cover,
-                    fallback: const SizedBox.expand(),
+                child: RepaintBoundary(
+                  child: ImageFiltered(
+                    imageFilter: ui.ImageFilter.blur(
+                      sigmaX: 18,
+                      sigmaY: 18,
+                      tileMode: TileMode.clamp,
+                    ),
+                    child: MediaImage(
+                      source: source,
+                      fit: BoxFit.cover,
+                      fallback: const SizedBox.expand(),
+                    ),
                   ),
                 ),
               ),

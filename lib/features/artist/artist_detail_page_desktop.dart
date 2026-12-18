@@ -1,3 +1,5 @@
+import '../shared/detail_page_lifecycle.dart';
+import '../shared/widgets/desktop_media_sections.dart';
 import '../shared/widgets/media_section_header.dart';
 import '../shared/widgets/detail_provider_switcher_desktop.dart';
 import 'dart:async';
@@ -11,6 +13,7 @@ import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
 import '../shared/context_menu/context_menu_desktop.dart';
+import '../shared/context_menu/playlist_menu_actions.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_row_section_desktop.dart';
 import '../shared/widgets/media_table_section_desktop.dart';
@@ -18,7 +21,6 @@ import '../shared/widgets/media_image.dart';
 import '../shared/widgets/page_load_status_desktop.dart';
 import 'artist_detail_controller.dart';
 import 'artist_detail_section.dart';
-import '../shared/detail_page_lifecycle.dart';
 
 /// Desktop artist detail page: header with cover/name/actions, description and
 /// paginated album/similar-artist rows plus a top-tracks table
@@ -91,16 +93,11 @@ class _ArtistDetailPageDesktopState extends State<ArtistDetailPageDesktop>
       return const <ContextMenuAction>[];
     }
 
-    return controller.playlists
-        .map(
-          (Playlist playlist) => ContextMenuAction(
-            label: playlist.name,
-            icon: Icons.playlist_play_outlined,
-            onSelected: () =>
-                controller.addPlaylistTracks(playlist.itemId, tracks),
-          ),
-        )
-        .toList(growable: false);
+    return PlaylistMenuActions(
+      playlists: controller.playlists,
+      tracks: tracks,
+      addPlaylistTracks: controller.addPlaylistTracks,
+    );
   }
 
   List<ContextMenuAction> _buildItemMenuActions(
@@ -351,10 +348,11 @@ class _ArtistDetailPageDesktopState extends State<ArtistDetailPageDesktop>
               },
             ),
           ),
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
-            sliver: SliverToBoxAdapter(
-              child: ArtistDetailSection(
+          DesktopMediaSections(
+            padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
+            spacing: 24,
+            sections: [
+              ArtistDetailSection(
                 controller: _controller,
                 kind: CatalogQueryKind.artistAlbums,
                 title: 'Veröffentlichungen',
@@ -380,12 +378,7 @@ class _ArtistDetailPageDesktopState extends State<ArtistDetailPageDesktop>
                       onAlbumTap: _openAlbum,
                     ),
               ),
-            ),
-          ),
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(24, 24, 24, 0),
-            sliver: SliverToBoxAdapter(
-              child: ArtistDetailSection(
+              ArtistDetailSection(
                 controller: _controller,
                 kind: CatalogQueryKind.similarArtists,
                 title: 'Ähnliche Interpreten',
@@ -414,12 +407,7 @@ class _ArtistDetailPageDesktopState extends State<ArtistDetailPageDesktop>
                       onArtistTap: widget.onOpenArtist,
                     ),
               ),
-            ),
-          ),
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
-            sliver: SliverToBoxAdapter(
-              child: ArtistDetailSection(
+              ArtistDetailSection(
                 controller: _controller,
                 kind: CatalogQueryKind.artistTopTracks,
                 title: 'Toplieder',
@@ -453,7 +441,7 @@ class _ArtistDetailPageDesktopState extends State<ArtistDetailPageDesktop>
                       onAlbumTap: _openAlbum,
                     ),
               ),
-            ),
+            ],
           ),
         ],
       ),

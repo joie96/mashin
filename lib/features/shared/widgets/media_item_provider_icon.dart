@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import '../../core/core_models.dart';
@@ -27,7 +28,7 @@ class RecommendationProviderBadgeScope extends InheritedWidget {
 }
 
 /// Cycles a loaded item's providers without changing the global preference.
-class MediaItemProviderIcon extends StatefulWidget {
+class MediaItemProviderIcon extends StatelessWidget {
   const MediaItemProviderIcon({
     super.key,
     required this.item,
@@ -48,163 +49,130 @@ class MediaItemProviderIcon extends StatefulWidget {
   static bool handlesPointer(PointerDownEvent event) =>
       _providerPointers.contains(event.pointer);
 
-  @override
-  State<MediaItemProviderIcon> createState() => _MediaItemProviderIconState();
-}
-
-class _MediaItemProviderIconState extends State<MediaItemProviderIcon> {
   static const double _stackIconSize = 24;
   static const double _stackHeight = 40;
-  late ItemProviderSelection _selection;
-  bool _isCycling = false;
 
-  // The selection belongs to the object, so multiple visible controls share it.
-  @override
-  void initState() {
-    super.initState();
-    _selection = ItemProviderSelection.forItem(widget.item);
-  }
-
-  @override
-  void didUpdateWidget(covariant MediaItemProviderIcon oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.item, widget.item)) {
-      _selection = ItemProviderSelection.forItem(widget.item);
-    }
-  }
-
-  Future<void> _cycle() async {
-    if (_isCycling) return;
-    setState(() => _isCycling = true);
+  // A second control for the same item observes the same selection.
+  void _cycleProvider(BuildContext context, ItemProviderSelection selection) {
     try {
-      await _selection.cycle();
+      selection.cycle();
     } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Provider konnte nicht gewechselt werden.'),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isCycling = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Provider konnte nicht gewechselt werden.'),
+        ),
+      );
     }
   }
 
+  // A single provider needs no selection listener.
   @override
   Widget build(BuildContext context) {
-    if (RecommendationProviderBadgeScope.hidesBadge(context, widget.item)) {
+    if (RecommendationProviderBadgeScope.hidesBadge(context, item)) {
       return const SizedBox.shrink();
     }
-    final initialization = _selection.initialize();
-    final iconArea = widget.hitTargetSize;
-    final primaryIconOffset =
-        widget.primaryIconOffset ??
-        Offset(
-          (iconArea.width - widget.size) / 2,
-          (iconArea.height - widget.size) / 2,
-        );
-    if (!_selection.canCycle) {
-      final provider =
-          _selection.selected?.providerDomain ?? widget.item.provider;
-      return _singleIcon(provider, primaryIconOffset);
+    final iconArea = hitTargetSize;
+    final iconOffset =
+        primaryIconOffset ??
+        Offset((iconArea.width - size) / 2, (iconArea.height - size) / 2);
+    if (item.providerMappings.isEmpty) {
+      return _singleIcon(item.provider, iconOffset);
     }
-    return FutureBuilder<void>(
-      future: initialization,
-      builder: (context, snapshot) => ListenableBuilder(
-        listenable: _selection,
-        builder: (context, child) {
-          final mappings = _selection.mappings
-              .where((mapping) => mapping.available)
-              .toList();
-          final String provider =
-              mappings.firstOrNull?.providerDomain ?? widget.item.provider;
-          final String label =
-              ProviderManifestRegistry.getByProvider(provider)?.name ??
-              provider;
-          if (!widget.canChangeProvider) {
-            return _singleIcon(provider, primaryIconOffset);
-          }
-          final visible = mappings.take(3).toList();
-          final String next =
-              ProviderManifestRegistry.getByProvider(
-                mappings[1].providerDomain,
-              )?.name ??
-              mappings[1].providerDomain;
-          return Listener(
-            behavior: HitTestBehavior.opaque,
-            onPointerDown: (event) {
-              MediaItemProviderIcon._providerPointers.add(event.pointer);
-              scheduleMicrotask(
-                () => MediaItemProviderIcon._providerPointers.remove(
-                  event.pointer,
-                ),
-              );
-            },
-            child: GestureDetector(
-              onDoubleTap: _cycle,
-              onLongPress: () {},
-              child: Semantics(
-                value: label,
-                child: IconButton(
-                  tooltip: 'Zu $next wechseln',
-                  onPressed: _isCycling || snapshot.hasError ? null : _cycle,
-                  style:
-                      IconButton.styleFrom(
-                        fixedSize: iconArea,
-                        enabledMouseCursor: SystemMouseCursors.click,
-                        disabledMouseCursor: SystemMouseCursors.basic,
-                        padding: EdgeInsets.zero,
-                        visualDensity: VisualDensity.standard,
-                        backgroundColor: Colors.transparent,
-                        disabledBackgroundColor: Colors.transparent,
-                      ).copyWith(
-                        overlayColor: const WidgetStatePropertyAll<Color>(
-                          Colors.transparent,
-                        ),
+    final selection = ItemProviderSelection.forItem(item)..initialize();
+    if (!selection.canCycle) {
+      final provider = selection.selected?.providerDomain ?? item.provider;
+      return _singleIcon(provider, iconOffset);
+    }
+    return ListenableBuilder(
+      listenable: selection,
+      builder: (context, child) {
+        final mappings = selection.availableMappings;
+        final provider = mappings.first.providerDomain;
+        final String label =
+            ProviderManifestRegistry.getByProvider(provider)?.name ?? provider;
+        if (!canChangeProvider) {
+          return _singleIcon(provider, iconOffset);
+        }
+        final visible = mappings.length <= 3
+            ? mappings
+            : mappings.sublist(0, 3);
+        final String next =
+            ProviderManifestRegistry.getByProvider(
+              mappings[1].providerDomain,
+            )?.name ??
+            mappings[1].providerDomain;
+        return Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (event) {
+            MediaItemProviderIcon._providerPointers.add(event.pointer);
+            scheduleMicrotask(
+              () =>
+                  MediaItemProviderIcon._providerPointers.remove(event.pointer),
+            );
+          },
+          child: GestureDetector(
+            onDoubleTap: () => _cycleProvider(context, selection),
+            onLongPress: () {},
+            child: Semantics(
+              value: label,
+              child: IconButton(
+                tooltip: 'Zu $next wechseln',
+                onPressed: () => _cycleProvider(context, selection),
+                style:
+                    IconButton.styleFrom(
+                      fixedSize: iconArea,
+                      enabledMouseCursor: SystemMouseCursors.click,
+                      disabledMouseCursor: SystemMouseCursors.basic,
+                      padding: EdgeInsets.zero,
+                      visualDensity: VisualDensity.standard,
+                      backgroundColor: Colors.transparent,
+                      disabledBackgroundColor: Colors.transparent,
+                    ).copyWith(
+                      overlayColor: const WidgetStatePropertyAll<Color>(
+                        Colors.transparent,
                       ),
-                  icon: ExcludeSemantics(
-                    child: SizedBox.fromSize(
-                      size: iconArea,
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        children: <Widget>[
-                          Positioned(
-                            left: primaryIconOffset.dx,
-                            top:
-                                primaryIconOffset.dy -
-                                (_stackHeight - _stackIconSize) *
-                                    widget.size /
-                                    _stackIconSize /
-                                    2,
-                            child: Transform.scale(
-                              alignment: Alignment.topLeft,
-                              scale: widget.size / _stackIconSize,
-                              child: ProviderIconStack(
-                                mappings: visible,
-                                width:
-                                    _stackIconSize +
-                                    (visible.length - 1) *
-                                        ProviderIconStack.iconOffset,
-                              ),
+                    ),
+                icon: ExcludeSemantics(
+                  child: SizedBox.fromSize(
+                    size: iconArea,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: <Widget>[
+                        Positioned(
+                          left: iconOffset.dx,
+                          top:
+                              iconOffset.dy -
+                              (_stackHeight - _stackIconSize) *
+                                  size /
+                                  _stackIconSize /
+                                  2,
+                          child: Transform.scale(
+                            alignment: Alignment.topLeft,
+                            scale: size / _stackIconSize,
+                            child: ProviderIconStack(
+                              mappings: visible,
+                              width:
+                                  _stackIconSize +
+                                  (visible.length - 1) *
+                                      ProviderIconStack.iconOffset,
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
               ),
             ),
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 
   Widget _singleIcon(String provider, Offset offset) {
     return SizedBox.fromSize(
-      size: widget.hitTargetSize,
+      size: hitTargetSize,
       child: Stack(
         children: <Widget>[
           Positioned(
@@ -216,7 +184,7 @@ class _MediaItemProviderIconState extends State<MediaItemProviderIcon> {
                   ProviderManifestRegistry.getByProvider(provider)?.name ??
                   provider,
               providerId: provider,
-              size: widget.size,
+              size: size,
             ),
           ),
         ],
@@ -303,53 +271,74 @@ class ProviderIconStackState extends State<ProviderIconStack>
     super.dispose();
   }
 
-  // Clip away covered logo regions so transparent SVGs do not bleed through.
+  // Keep the native image subscriber mounted when its layer changes position.
+  // Occurrence numbers also distinguish repeated mappings for one provider.
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: _transition,
-    builder: (context, child) {
-      final List<Rect> bounds = <Rect>[
-        for (final entry in _mappings.indexed) _bounds(entry.$2, entry.$1),
-      ];
-      return SizedBox(
-        width: widget.width,
-        height: _stackHeight,
-        child: Stack(
-          children: <Widget>[
-            for (int index = _mappings.length - 1; index >= 0; index--)
-              Positioned.fromRect(
-                rect: bounds[index],
-                child: ClipPath(
-                  clipper: _ProviderStackClipper(
-                    bounds: bounds[index],
-                    foregroundBounds: bounds
-                        .take(index)
-                        .toList(growable: false),
-                  ),
-                  child: Opacity(
-                    opacity: _mappings[index].available
-                        ? _opacity(_mappings[index], index)
-                        : 0.4,
-                    child: MediaProviderIcon(
-                      key: ValueKey<String>(
-                        'mobile-provider-${_mappings[index].providerInstance}',
-                      ),
-                      providerLabel:
-                          ProviderManifestRegistry.getByProvider(
-                            _mappings[index].providerDomain,
-                          )?.name ??
-                          _mappings[index].providerDomain,
-                      providerId: _mappings[index].providerDomain,
-                      size: bounds[index].width,
+  Widget build(BuildContext context) {
+    final occurrences = <String, int>{};
+    final layers = [
+      for (final mapping in _mappings)
+        (
+          key: ValueKey((
+            mapping.providerInstance,
+            occurrences.update(
+              mapping.providerInstance,
+              (count) => count + 1,
+              ifAbsent: () => 0,
+            ),
+          )),
+          icon: FittedBox(
+            child: MediaProviderIcon(
+              key: ValueKey<String>(
+                'mobile-provider-${mapping.providerInstance}',
+              ),
+              providerLabel:
+                  ProviderManifestRegistry.getByProvider(
+                    mapping.providerDomain,
+                  )?.name ??
+                  mapping.providerDomain,
+              providerId: mapping.providerDomain,
+              size: _iconSizes.first,
+            ),
+          ),
+        ),
+    ];
+    return AnimatedBuilder(
+      animation: _transition,
+      builder: (context, child) {
+        final List<Rect> bounds = <Rect>[
+          for (final entry in _mappings.indexed) _bounds(entry.$2, entry.$1),
+        ];
+        return SizedBox(
+          width: widget.width,
+          height: _stackHeight,
+          child: Stack(
+            children: <Widget>[
+              for (int index = _mappings.length - 1; index >= 0; index--)
+                Positioned.fromRect(
+                  key: layers[index].key,
+                  rect: bounds[index],
+                  child: ClipPath(
+                    clipper: _ProviderStackClipper(
+                      bounds: bounds[index],
+                      foregroundBounds: bounds
+                          .take(index)
+                          .toList(growable: false),
+                    ),
+                    child: Opacity(
+                      opacity: _mappings[index].available
+                          ? _opacity(_mappings[index], index)
+                          : 0.4,
+                      child: layers[index].icon,
                     ),
                   ),
                 ),
-              ),
-          ],
-        ),
-      );
-    },
-  );
+            ],
+          ),
+        );
+      },
+    );
+  }
 
   // Retarget from the visible frame, including when another tap interrupts a switch.
   Rect _bounds(ProviderMapping mapping, int index) {
@@ -406,5 +395,5 @@ class _ProviderStackClipper extends CustomClipper<Path> {
   @override
   bool shouldReclip(covariant _ProviderStackClipper oldClipper) =>
       oldClipper.bounds != bounds ||
-      oldClipper.foregroundBounds != foregroundBounds;
+      !listEquals(oldClipper.foregroundBounds, foregroundBounds);
 }

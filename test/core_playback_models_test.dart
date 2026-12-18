@@ -3,13 +3,17 @@ import 'dart:async';
 
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mashin/app/session/preferred_provider_controller.dart';
 import 'package:mashin/app/theme/app_theme.dart';
 import 'package:mashin/features/core/core_bridge.dart';
 import 'package:mashin/features/core/core_events.dart';
 import 'package:mashin/features/core/core_models.dart';
+import 'package:mashin/features/core/core_userdata.dart';
 import 'package:mashin/features/playerbar/playback_seek_slider.dart';
 import 'package:mashin/features/playerbar/playerbar_overlay_mobile.dart';
 import 'package:mashin/features/shared/widgets/media_image.dart';
+import 'package:mashin/features/shared/item_provider_selection.dart';
+import 'package:mashin/features/shared/widgets/media_item_provider_icon.dart';
 import 'package:mashin/features/shared/widgets/overlay_lifecycle.dart';
 import 'package:mashin/features/shared/widgets/media_table_section_desktop.dart';
 
@@ -130,18 +134,30 @@ void main() {
       events.currentMediaChanges.addListener(() => mediaChanges++);
       events.playbackProgressChanges.addListener(() => progressChanges++);
       events.queueChanges.addListener(() => queueChanges++);
-      void publish({int? position, String name = 'Requested'}) =>
-          bridge.players.add(
-            PlayerState(
-              playbackState: PlayState.playing,
-              positionMillis: position,
-              requestedMedia: Track.fromJson({
-                'item_id': 'requested',
-                'provider': 'library',
-                'name': name,
-              }),
-            ),
-          );
+      void publish({
+        int? position,
+        String name = 'Requested',
+        String hash = 'a',
+      }) => bridge.players.add(
+        PlayerState(
+          playbackState: PlayState.playing,
+          positionMillis: position,
+          requestedMedia: Track.fromJson({
+            'item_id': 'requested',
+            'provider': 'library',
+            'name': name,
+            'image': {
+              'type': 'thumb',
+              'provider': 'builtin',
+              'cached_inline': {
+                'owner_uri': 'library://track/requested',
+                'position': 0,
+                'content_hash': hash,
+              },
+            },
+          }),
+        ),
+      );
       publish();
       publish(position: 250);
       expect(
@@ -153,10 +169,15 @@ void main() {
         [presentationChanges, mediaChanges, progressChanges, queueChanges],
         [2, 1, 1, 0],
       );
+      publish(position: 250, name: 'Updated title', hash: 'b');
+      expect(
+        [presentationChanges, mediaChanges, progressChanges, queueChanges],
+        [3, 1, 1, 0],
+      );
       await bridge.refreshQueue();
       expect(
         [presentationChanges, mediaChanges, progressChanges, queueChanges],
-        [3, 1, 1, 1],
+        [4, 1, 1, 1],
       );
       bridge.players.add(
         const PlayerState(
@@ -166,7 +187,7 @@ void main() {
       );
       expect(
         [presentationChanges, mediaChanges, progressChanges, queueChanges],
-        [4, 2, 1, 1],
+        [5, 2, 1, 1],
       );
     },
   );
@@ -302,6 +323,8 @@ void main() {
       final bridge = _PlaybackIndicatorBridge();
       final events = MashinCoreBridgeEvents(coreBridge: bridge);
       final sourceRequests = <String>[];
+      final userData = UserData(coreBridge: bridge);
+      addTearDown(userData.dispose);
       void configureLoader() {
         MediaImage.configureImageLoader(
           (request, refresh) async => ImageReadSnapshot(bytes: null),
@@ -350,16 +373,15 @@ void main() {
           body: PlayerBarOverlayMobile(
             coreEvents: events,
             isOpen: true,
-            openProgress: 0,
             trackTitle: 'Track',
             trackSubtitle: 'Artist',
             trackCoverUrl: null,
-            currentTrack: null,
+            currentTrack: queue.items.first.mediaItem as Track,
             playbackStateType: state,
             playbackQueue: queue,
             maxSeconds: 180,
             dontStopTheMusicEnabled: false,
-            userDataController: null,
+            userDataController: userData,
             onClose: () {},
             onAnimationEnd: () {},
             onOpenQueue: () {},
@@ -380,6 +402,12 @@ void main() {
       await tester.pumpWidget(host());
       await tester.pumpAndSettle();
       expect(sourceRequests.length, lessThan(3));
+      final covers = tester.widget<PageView>(find.byType(PageView));
+      expect(find.byIcon(Icons.favorite_border_outlined), findsOneWidget);
+      await userData.refreshLibrarySnapshot();
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.favorite_outlined), findsOneWidget);
+      expect(tester.widget(find.byType(PageView)), same(covers));
       await tester.drag(find.byType(PageView), const Offset(-700, 0));
       await tester.pumpAndSettle();
       expect(sourceRequests, contains('cover-1'));
@@ -426,7 +454,180 @@ void main() {
     'provider_mappings': mappings,
   });
 
-  test('selected YouTube payload matches its library playlist row', () async {
+  Track multiProviderTrack() => mappedTrack(
+    'library',
+    'multi',
+    uri: 'library://track/multi',
+    mappings: [
+      for (final instance in ['a', 'offline', 'b', 'c'])
+        {
+          'provider_domain': 'source-$instance',
+          'provider_instance': 'instance-$instance',
+          'item_id': 'id-$instance',
+          'available': instance != 'offline',
+        },
+    ],
+  );
+
+  test(
+    'section playback stops at one seed or retains the full queue in order',
+    () {
+      final invalid = mappedTrack('library', ' ');
+      final unavailable = Track.fromJson({
+        'item_id': 'hidden',
+        'provider': 'library',
+        'available': false,
+      });
+      final first = mappedTrack('library', 'first');
+      final second = mappedTrack('library', 'second');
+      final playlist = Playlist.fromJson({
+        'item_id': 'list',
+        'provider': 'library',
+        'name': 'Music',
+      });
+      final items = <Object?>[
+        null,
+        invalid,
+        unavailable,
+        first,
+        playlist,
+        QueueItem(queueItemId: 'entry', mediaItem: second),
+        first,
+      ];
+      expect(playableItemsFrom<Track>(items, shouldStopAfterFirst: true), [
+        first,
+      ]);
+      expect(playableItemsFrom<MediaItem>(items), [
+        first,
+        playlist,
+        second,
+        first,
+      ]);
+      expect(playableItemsFrom<Track>(items), [first, second, first]);
+      expect(playableItemsFrom<Track>(items, startIndex: 4), [second, first]);
+      expect(playableItemsFrom<Track>(items, startIndex: -1), isEmpty);
+      expect(
+        playableItemsFrom<Track>(items, startIndex: items.length),
+        isEmpty,
+      );
+      final guarded = [invalid, first, _UnreadTrack()];
+      expect(guarded.any(canStartPlayback), isTrue);
+      expect(playableItemsFrom<Track>(guarded, shouldStopAfterFirst: true), [
+        first,
+      ]);
+    },
+  );
+
+  test(
+    'provider ordering keeps overrides separate from per-item selection',
+    () async {
+      final preferences = PreferredProviderController.instance;
+      preferences.initialize(
+        preferredProvider: const PreferredProvider(
+          providerDomain: 'source-a',
+          providerInstance: 'instance-b',
+        ),
+        persist: (_) async {},
+      );
+      addTearDown(preferences.reset);
+      final track = multiProviderTrack();
+      final selection = ItemProviderSelection.forItem(track);
+      expect(selection.selectedIdentity.provider, 'library');
+      final overridden = createSelectedProviderMediaItemPayload(
+        track,
+        providerInstance: 'instance-c',
+      );
+      expect(overridden['item_id'], 'id-c');
+      expect(selection.selectedIdentity.provider, 'library');
+      final preferred = createSelectedProviderMediaItemPayload(track);
+      expect(preferred['uri'], 'instance-b://track/id-b');
+      expect(
+        (preferred['provider_mappings'] as List).map(
+          (mapping) => mapping['item_id'],
+        ),
+        ['id-b', 'id-c', 'id-a', 'id-offline'],
+      );
+      expect(() => selection.mappings.clear(), throwsUnsupportedError);
+      await preferences.setPreferredProvider(
+        const PreferredProvider(
+          providerInstance: 'absent',
+          providerDomain: 'source-a',
+        ),
+      );
+      expect(createSelectedProviderMediaItemPayload(track)['item_id'], 'id-b');
+      expect(
+        createSelectedProviderMediaItemPayload(multiProviderTrack())['item_id'],
+        'id-a',
+      );
+      expect(
+        () => createSelectedProviderMediaItemPayload(
+          track,
+          providerInstance: 'instance-offline',
+        ),
+        throwsStateError,
+      );
+      selection.cycle();
+      expect(selection.selectedUri, 'instance-c://track/id-c');
+      selection.cycle();
+      expect(selection.selectedUri, 'instance-a://track/id-a');
+      selection.cycle();
+      expect(selection.selectedUri, 'instance-b://track/id-b');
+      final queue = await resolveQueuePlayMedia(_PlaybackResolutionBridge(), [
+        track,
+        track,
+      ], startItem: 1);
+      expect(queue.startItem, 1);
+      expect(queue.mediaItems.map((item) => item['item_id']), ['id-b', 'id-b']);
+      expect(track.provider, 'library');
+      expect(track.providerMappings.first.itemId, 'id-a');
+    },
+  );
+
+  testWidgets(
+    'provider controls immediately share a change for the same object',
+    (tester) async {
+      final track = multiProviderTrack();
+      final other = multiProviderTrack();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: Row(
+              children: [
+                for (final item in [track, track, other])
+                  MediaItemProviderIcon(item: item),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(find.byTooltip('Zu source-b wechseln'), findsNWidgets(3));
+      final providerIcon = find
+          .byKey(const ValueKey('mobile-provider-instance-b'))
+          .first;
+      final iconState = tester.state(providerIcon);
+      await tester.tap(find.byType(IconButton).first);
+      // Let the double-tap recognizer release this single tap to the button.
+      await tester.pump(const Duration(milliseconds: 350));
+      final animatedIcon = tester.widget(providerIcon);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.widget(providerIcon), same(animatedIcon));
+      await tester.pumpAndSettle();
+      expect(tester.state(providerIcon), same(iconState));
+      expect(find.byTooltip('Zu source-c wechseln'), findsNWidgets(2));
+      expect(find.byTooltip('Zu source-b wechseln'), findsOneWidget);
+      expect(
+        createSelectedProviderMediaItemPayload(track)['provider'],
+        'instance-b',
+      );
+      expect(
+        createSelectedProviderMediaItemPayload(other)['provider'],
+        'instance-a',
+      );
+    },
+  );
+
+  test('selected YouTube payload matches its library playlist row', () {
     final libraryTrack = mappedTrack(
       'library',
       '123',
@@ -441,7 +642,7 @@ void main() {
       ],
     );
     final selected = Track.fromJson(
-      await createSelectedProviderMediaItemPayload(
+      createSelectedProviderMediaItemPayload(
         libraryTrack,
         providerInstance: 'youtube-a',
       ),
@@ -517,6 +718,52 @@ void main() {
   });
 
   testWidgets(
+    'track changes rebuild only the previous and current playback rows',
+    (tester) async {
+      final bridge = _PlaybackIndicatorBridge();
+      final events = MashinCoreBridgeEvents(coreBridge: bridge);
+      addTearDown(() async {
+        events.dispose();
+        await bridge.queues.close();
+        await bridge.players.close();
+      });
+      await events.start();
+      final tracks = [
+        bridge.oldTrack,
+        mappedTrack('library', 'next'),
+        mappedTrack('library', 'other'),
+      ];
+      final builds = [0, 0, 0];
+      Widget rows() => MaterialApp(
+        home: Column(
+          children: [
+            for (var index = 0; index < tracks.length; index++)
+              PlaybackAwareBuilder(
+                item: tracks[index],
+                coreEvents: events,
+                builder: (context, isCurrent) {
+                  builds[index]++;
+                  return Text(isCurrent ? 'Active $index' : 'Idle $index');
+                },
+              ),
+          ],
+        ),
+      );
+      await tester.pumpWidget(rows());
+      expect(find.text('Active 0'), findsOneWidget);
+      bridge.players.add(PlayerState(requestedMedia: tracks[1]));
+      await tester.pump();
+      expect(builds, [2, 2, 1]);
+      expect(find.text('Active 1'), findsOneWidget);
+
+      tracks.insert(0, tracks.removeAt(1));
+      await tester.pumpWidget(rows());
+      expect(find.text('Active 0'), findsOneWidget);
+      expect(find.text('Idle 1'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'pending YouTube start marks the playlist row before the queue changes',
     (tester) async {
       final bridge = _PlaybackIndicatorBridge();
@@ -541,7 +788,7 @@ void main() {
         ],
       );
       final selected = Track.fromJson(
-        await createSelectedProviderMediaItemPayload(
+        createSelectedProviderMediaItemPayload(
           libraryTrack,
           providerInstance: 'youtube-a',
         ),
@@ -635,6 +882,41 @@ void main() {
     expect(cache.numbersFor(items), [2, 1, 3]);
     expect(cache.numbersFor([]), isEmpty);
     expect(numbers, [3, 1, 2]);
+  });
+
+  test('native queue snapshots share ranks and duration across views', () {
+    Queue snapshot(List<int?> durations) => Queue.fromJson({
+      'items': [
+        for (final (index, duration) in durations.indexed)
+          {
+            'queue_item_id': 'queue-$index',
+            'duration': duration,
+            'sort_index': index ~/ 2,
+            'media_item': {
+              'media_type': 'track',
+              'item_id': 'track-$index',
+              'provider': 'library',
+              'name': 'Track',
+            },
+          },
+      ],
+    });
+
+    final first = snapshot([100, null, -2, 60]);
+    final reorderedMode = Queue(items: first.items, shuffleEnabled: true);
+    final ranks = QueueItemNumberCache().numbersFor(first.items);
+    expect(ranks, [1, 2, 3, 4]);
+    expect(QueueItemNumberCache().numbersFor(reorderedMode.items), same(ranks));
+    expect(first.totalDurationSeconds, 160);
+    expect(reorderedMode.totalDurationSeconds, 160);
+    expect(() => first.items[0] = first.items[1], throwsUnsupportedError);
+    expect(() => ranks[1] = 4, throwsUnsupportedError);
+    expect(snapshot([100, 30, -2, 60]).totalDurationSeconds, 190);
+
+    final mutable = Queue(items: first.items.toList());
+    expect(mutable.totalDurationSeconds, 160);
+    mutable.items[1] = mutable.items.first;
+    expect(mutable.totalDurationSeconds, 260);
   });
 
   test('queue numbers rank sparse sort indices without reordering items', () {
@@ -830,6 +1112,8 @@ void main() {
   );
 }
 
+class _UnreadTrack extends Fake implements Track {}
+
 class _PlaybackResolutionBridge implements MashinCoreBridgeApi {
   int playlistReads = 0;
   bool allowsDynamicTracks = false;
@@ -868,6 +1152,23 @@ class _PlaybackResolutionBridge implements MashinCoreBridgeApi {
 class _PlaybackIndicatorBridge extends _PlaybackResolutionBridge {
   final commands = <Completer<void>>[];
   final repeatRequests = <RepeatMode>[];
+
+  // The library snapshot changes independently of playback state.
+  @override
+  Stream<Map<String, dynamic>> get events => const Stream.empty();
+
+  @override
+  Future<Map<String, dynamic>> getUserData() async => {
+    'has_loaded_favorites': true,
+    'favorites': {
+      'tracks': [
+        {'item_id': '0', 'provider': 'library', 'name': 'Track 0'},
+      ],
+    },
+    'playlists': [
+      {'item_id': 'target', 'provider': 'library', 'name': 'Target'},
+    ],
+  };
 
   // Keep mode requests open until the test delivers their responses.
   @override

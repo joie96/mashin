@@ -4,85 +4,174 @@ import 'package:flutter/gestures.dart';
 import '../../../app/theme/app_theme.dart';
 import 'selection_controller.dart';
 
-class MobileSectionSelectionState extends ChangeNotifier {
-  final Type? itemType;
-  final VoidCallback? onMenuTap;
+/// One section owns the selection and only materializes items for a command
+/// or an explicit selection callback. Viewport rows subscribe independently.
+class MobileSectionSelectionState<T> extends ChangeNotifier {
   final Set<int> _selectedIndexes = <int>{};
-  final Object _owner = Object();
-  final SelectionController _overlayController = SelectionController.instance;
+  final SelectionController _overlay = SelectionController.instance;
+  List<T> _items = const [];
+  int _itemCount = 0;
+  bool _isDisposed = false;
+  ValueChanged<List<T>>? _onSelectionMenuTap;
+  ValueChanged<List<T>>? _onSelectionChanged;
 
-  MobileSectionSelectionState({required this.itemType, this.onMenuTap});
+  // Parent rebuilds already update mounted rows. Only the overlay needs
+  // synchronization when a refresh changes the available selection.
+  void updateItems(
+    List<T> items, {
+    required ValueChanged<List<T>>? onSelectionMenuTap,
+    ValueChanged<List<T>>? onSelectionChanged,
+  }) {
+    final previousCount = _itemCount;
+    _items = items;
+    _itemCount = items.length;
+    _onSelectionMenuTap = onSelectionMenuTap;
+    _onSelectionChanged = onSelectionChanged;
+    if (_selectedIndexes.isEmpty) return;
+    if (_itemCount < previousCount) {
+      _selectedIndexes.removeWhere((index) => index >= _itemCount);
+    }
+    _syncOverlay();
+  }
 
+  @override
+  void dispose() {
+    _isDisposed = true;
+    _overlay.deactivate(this);
+    super.dispose();
+  }
+
+  // Selection commands preserve the order of individual taps.
+  void select(int index) {
+    if (index < 0 || index >= _items.length) return;
+    if (_selectedIndexes.add(index)) _publishSelection();
+  }
+
+  void toggle(int index) {
+    if (index < 0 || index >= _items.length) return;
+    if (!_selectedIndexes.remove(index)) _selectedIndexes.add(index);
+    _publishSelection();
+  }
+
+  void _toggleAll() {
+    final shouldSelectAll = _selectedIndexes.length != _items.length;
+    _selectedIndexes.clear();
+    if (shouldSelectAll) {
+      for (var index = 0; index < _items.length; index++) {
+        _selectedIndexes.add(index);
+      }
+    }
+    _publishSelection();
+  }
+
+  // Another section may take ownership during a build and close us later.
+  void _clear() {
+    if (_isDisposed || _selectedIndexes.isEmpty) return;
+    _selectedIndexes.clear();
+    _publishSelection();
+  }
+
+  void _showSelectionMenu() {
+    if (_selectedIndexes.isNotEmpty) {
+      _onSelectionMenuTap?.call(_selectedItems());
+    }
+  }
+
+  // Row projections and command payloads.
   bool get isSelectionModeActive => _selectedIndexes.isNotEmpty;
-  Iterable<int> get selectedIndexes => _selectedIndexes;
 
   bool isSelected(int index) => _selectedIndexes.contains(index);
 
-  void select(int index, int itemCount) {
-    if (index < 0 || index >= itemCount) {
-      return;
-    }
-    _selectedIndexes.add(index);
-    _syncOverlay(itemCount);
-  }
+  List<T> _selectedItems() => [
+    for (final index in _selectedIndexes)
+      if (index < _items.length) _items[index],
+  ];
 
-  void toggle(int index, int itemCount) {
-    if (index < 0 || index >= itemCount) {
-      return;
-    }
-    if (_selectedIndexes.contains(index)) {
-      _selectedIndexes.remove(index);
-    } else {
-      _selectedIndexes.add(index);
-    }
-    _syncOverlay(itemCount);
-  }
-
-  void updateItemCount(int itemCount) {
-    _selectedIndexes.removeWhere((int index) => index >= itemCount);
-    _syncOverlay(itemCount, notify: false);
-  }
-
-  void disposeSelection() {
-    _overlayController.deactivate(_owner);
-  }
-
-  void _toggleAll(int itemCount) {
-    if (_selectedIndexes.length == itemCount) {
-      _selectedIndexes.clear();
-    } else {
-      _selectedIndexes
-        ..clear()
-        ..addAll(List<int>.generate(itemCount, (int index) => index));
-    }
-    _syncOverlay(itemCount);
-  }
-
-  void _clear() {
-    _selectedIndexes.clear();
-    _overlayController.deactivate(_owner);
+  // The overlay and the rows always read the same selection.
+  void _publishSelection() {
+    _syncOverlay();
     notifyListeners();
+    _onSelectionChanged?.call(_selectedItems());
   }
 
-  void _syncOverlay(int itemCount, {bool notify = true}) {
-    if (_selectedIndexes.isEmpty || itemCount <= 0) {
-      _overlayController.deactivate(_owner);
-    } else {
-      _overlayController.activate(
-        owner: _owner,
-        registration: SelectionSessionRegistration(
-          allSelected: _selectedIndexes.length == itemCount,
-          selectedCount: _selectedIndexes.length,
-          itemTypeLabel: selectionTypeLabel(itemType, _selectedIndexes.length),
-          onToggleAll: () => _toggleAll(itemCount),
-          onMenuTap: onMenuTap,
-          onClose: _clear,
-        ),
-      );
+  void _syncOverlay() {
+    final count = _selectedIndexes.length;
+    if (count == 0) {
+      _overlay.deactivate(this);
+      return;
     }
-    if (notify) {
-      notifyListeners();
+    _overlay.activate(
+      owner: this,
+      registration: SelectionSessionRegistration(
+        allSelected: count == _items.length,
+        selectedCount: count,
+        itemTypeLabel: selectionTypeLabel(T, count),
+        onToggleAll: _toggleAll,
+        onMenuTap: _onSelectionMenuTap == null ? null : _showSelectionMenu,
+        onClose: _clear,
+      ),
+    );
+  }
+}
+
+/// Switching modes affects all visible rows. Subsequent taps only affect
+/// the row whose check mark changed.
+class MobileSectionSelectionBuilder<T> extends StatefulWidget {
+  final MobileSectionSelectionState<T> selection;
+  final int index;
+  final Widget Function(bool isSelected, bool isSelectionModeActive) builder;
+
+  const MobileSectionSelectionBuilder({
+    super.key,
+    required this.selection,
+    required this.index,
+    required this.builder,
+  });
+
+  @override
+  State<MobileSectionSelectionBuilder<T>> createState() =>
+      _MobileSectionSelectionBuilderState<T>();
+}
+
+class _MobileSectionSelectionBuilderState<T>
+    extends State<MobileSectionSelectionBuilder<T>> {
+  late bool _isSelected;
+  late bool _isSelectionModeActive;
+
+  // Slivers recycle rows when the parent replaces or reorders its items.
+  @override
+  void initState() {
+    super.initState();
+    widget.selection.addListener(_onSelectionChanged);
+  }
+
+  @override
+  void didUpdateWidget(MobileSectionSelectionBuilder<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selection != widget.selection) {
+      oldWidget.selection.removeListener(_onSelectionChanged);
+      widget.selection.addListener(_onSelectionChanged);
     }
+  }
+
+  @override
+  void dispose() {
+    widget.selection.removeListener(_onSelectionChanged);
+    super.dispose();
+  }
+
+  void _onSelectionChanged() {
+    if (_isSelected != widget.selection.isSelected(widget.index) ||
+        _isSelectionModeActive != widget.selection.isSelectionModeActive) {
+      setState(() {});
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _isSelected = widget.selection.isSelected(widget.index);
+    _isSelectionModeActive = widget.selection.isSelectionModeActive;
+    return widget.builder(_isSelected, _isSelectionModeActive);
   }
 }
 
@@ -141,16 +230,37 @@ class MobileSelectableSectionItem extends StatefulWidget {
   final VoidCallback? onTap;
   final Widget child;
 
-  const MobileSelectableSectionItem({
-    super.key,
+  const MobileSelectableSectionItem._({
     required this.selectionModeActive,
     required this.isSelected,
-    this.showSelectionIndicator = true,
+    required this.showSelectionIndicator,
     required this.onLongPress,
     required this.onToggleSelection,
     this.onTap,
     required this.child,
   });
+
+  // Keep the media card mounted when only its selection feedback changes.
+  static Widget forIndex<T>({
+    required MobileSectionSelectionState<T> selection,
+    required int index,
+    required Widget child,
+    bool showSelectionIndicator = true,
+    VoidCallback? onTap,
+  }) => MobileSectionSelectionBuilder<T>(
+    selection: selection,
+    index: index,
+    builder: (isSelected, isSelectionModeActive) =>
+        MobileSelectableSectionItem._(
+          selectionModeActive: isSelectionModeActive,
+          isSelected: isSelected,
+          showSelectionIndicator: showSelectionIndicator,
+          onLongPress: () => selection.select(index),
+          onToggleSelection: () => selection.toggle(index),
+          onTap: onTap,
+          child: child,
+        ),
+  );
 
   @override
   State<MobileSelectableSectionItem> createState() =>
@@ -162,34 +272,29 @@ class _MobileSelectableSectionItemState
     with SingleTickerProviderStateMixin {
   static const Duration _pressToSelectionDuration = Duration(milliseconds: 380);
   static const Duration _releaseDuration = Duration(milliseconds: 160);
+  static final _coverScaleTween = Tween<double>(
+    begin: 1,
+    end: 0.85,
+  ).chain(CurveTween(curve: Curves.easeInOutCubic));
 
   bool _isPressed = false;
   bool _isDragging = false;
   Offset? _pointerDownPosition;
   late final AnimationController _pressController;
+  late final Animation<double> _coverScale;
 
+  // Only the cover transforms listen to ticks. A recycled selected item
+  // starts at its selected size without replaying the press animation.
   @override
   void initState() {
     super.initState();
     _pressController = AnimationController(
       vsync: this,
+      value: widget.isSelected ? 1 : 0,
       duration: _pressToSelectionDuration,
       reverseDuration: _releaseDuration,
-    )..addListener(_onPressAnimationChanged);
-  }
-
-  @override
-  void dispose() {
-    _pressController
-      ..removeListener(_onPressAnimationChanged)
-      ..dispose();
-    super.dispose();
-  }
-
-  void _onPressAnimationChanged() {
-    if (mounted) {
-      setState(() {});
-    }
+    );
+    _coverScale = _pressController.drive(_coverScaleTween);
   }
 
   @override
@@ -204,6 +309,13 @@ class _MobileSelectableSectionItemState
     }
   }
 
+  @override
+  void dispose() {
+    _pressController.dispose();
+    super.dispose();
+  }
+
+  // Scrolling cancels temporary press feedback but keeps selection intact.
   void _setPressed(bool isPressed) {
     if (!mounted ||
         _isPressed == isPressed ||
@@ -242,13 +354,6 @@ class _MobileSelectableSectionItemState
   void _handlePointerEnd() {
     _pointerDownPosition = null;
     _setPressed(false);
-  }
-
-  double get _coverScale {
-    final double progress = Curves.easeInOutCubic.transform(
-      _pressController.value,
-    );
-    return 1 - (0.15 * progress);
   }
 
   @override
@@ -336,7 +441,7 @@ class _MobileSelectableSectionItemState
 
 class MobileSectionSelectionScope extends InheritedWidget {
   final bool isSelected;
-  final double coverScale;
+  final Animation<double> coverScale;
 
   const MobileSectionSelectionScope({
     super.key,
@@ -352,13 +457,10 @@ class MobileSectionSelectionScope extends InheritedWidget {
         false;
   }
 
-  static double coverScaleOf(BuildContext context) {
+  static Animation<double> coverScaleOf(BuildContext context) {
     final MobileSectionSelectionScope? scope = context
         .dependOnInheritedWidgetOfExactType<MobileSectionSelectionScope>();
-    if (scope == null) {
-      return 1;
-    }
-    return scope.coverScale;
+    return scope?.coverScale ?? const AlwaysStoppedAnimation<double>(1);
   }
 
   @override

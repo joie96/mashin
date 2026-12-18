@@ -1,3 +1,5 @@
+import 'desktop_media_pager.dart';
+import 'desktop_media_sections.dart';
 import 'media_item_provider_icon.dart';
 import 'media_formatting.dart';
 import 'media_section_header.dart';
@@ -14,6 +16,7 @@ import '../../core/core_bridge.dart';
 import '../../core/core_events.dart';
 import '../../core/core_models.dart';
 import '../selection/selection_controller.dart';
+import 'media_image.dart';
 import 'media_link_text.dart';
 import 'media_table_section_desktop.dart';
 import 'media_track_row_skeleton.dart';
@@ -61,18 +64,13 @@ class MediaListSectionDesktop<T extends MediaItem> extends StatefulWidget {
 
 class _MediaListSectionDesktopState<T extends MediaItem>
     extends State<MediaListSectionDesktop<T>> {
-  static const _pageTransitionDuration = Duration(milliseconds: 250);
-  static const _pageTransitionCurve = Curves.easeInOutCubic;
   static const int _rowsPerColumn = 3;
   int _pageStartIndex = 0;
-  bool _isPageTransitionRunning = false;
-  int _navigationDirection = 1;
   bool _isExpanded = false;
   int _expandedItemCount = 0;
   int _expandedBaseCount = 0;
   int _expandLoadRunId = 0;
   int _lastVisibleCount = _rowsPerColumn;
-  int _transitionRunId = 0;
   Duration _pageHeightAnimationDuration = Duration.zero;
   final FocusNode _sectionFocusNode = FocusNode(
     debugLabel: 'MediaListDesktopSectionFocus',
@@ -206,57 +204,20 @@ class _MediaListSectionDesktopState<T extends MediaItem>
     }
   }
 
-  // Paging commands.
-  void _goToPreviousPage(int visibleCount) {
-    if (_isExpanded) return;
-    final startIndex = _clampStartIndex(visibleCount: visibleCount);
-    if (startIndex <= 0) return;
-    unawaited(
-      _startPageTransition(
-        targetStartIndex: startIndex - visibleCount,
-        direction: -1,
-      ),
-    );
-  }
-
-  void _goToNextPage(int visibleCount, int pageCount) {
-    if (_isExpanded) return;
-    final startIndex = _clampStartIndex(visibleCount: visibleCount);
-    if (startIndex >= (pageCount - 1) * visibleCount) return;
-    unawaited(
-      _startPageTransition(
-        targetStartIndex: startIndex + visibleCount,
-        direction: 1,
-      ),
-    );
-  }
-
-  Future<void> _startPageTransition({
-    required int targetStartIndex,
-    required int direction,
-  }) async {
-    if (_isExpanded ||
-        targetStartIndex < 0 ||
-        targetStartIndex >= widget.items.length ||
-        targetStartIndex == _pageStartIndex) {
+  // Commit the target immediately so rapid clicks use the latest page.
+  void _goToPage(int startIndex) {
+    if (_isExpanded || startIndex < 0 || startIndex >= widget.items.length) {
       return;
     }
-    final runId = ++_transitionRunId;
-    setState(() {
-      _navigationDirection = direction;
-      _pageStartIndex = targetStartIndex;
-      _isPageTransitionRunning = true;
-    });
-    await Future<void>.delayed(_pageTransitionDuration);
-    if (!mounted || runId != _transitionRunId) return;
-    setState(() => _isPageTransitionRunning = false);
+    setState(() => _pageStartIndex = startIndex);
   }
 
-  // Expansion resets paging and cancels any in-flight page transition.
+  // Expansion replaces the pager and restores the first page on collapse.
   void _toggleExpanded() {
     if (widget.shouldShowLoadingPlaceholder ||
-        widget.items.length <= _lastVisibleCount)
+        widget.items.length <= _lastVisibleCount) {
       return;
+    }
     setState(() {
       _isExpanded = !_isExpanded;
       _expandLoadRunId++;
@@ -268,8 +229,6 @@ class _MediaListSectionDesktopState<T extends MediaItem>
         _expandedBaseCount = _expandedItemCount;
       }
       _pageStartIndex = 0;
-      _isPageTransitionRunning = false;
-      _transitionRunId++;
       _pageHeightAnimationDuration = const Duration(milliseconds: 380);
     });
     if (_isExpanded) unawaited(_loadExpandedItemsIncrementally());
@@ -294,16 +253,17 @@ class _MediaListSectionDesktopState<T extends MediaItem>
   // Playback commands.
   void _onPlayAllTap() {
     final MashinCoreBridgeApi? bridge = widget.coreBridge;
-    final List<MediaItem> playItems = _playableItems();
+    final playItems = playableItemsFrom<MediaItem>(
+      widget.items,
+      shouldStopAfterFirst: !_isTrackSection,
+    );
     if (bridge == null || playItems.isEmpty) {
       return;
     }
 
     unawaited(() async {
       try {
-        await bridge.queuePlayMedia(
-          _isTrackSection ? playItems : <MediaItem>[playItems.first],
-        );
+        await bridge.queuePlayMedia(playItems);
       } catch (_) {
         // Playback failures should not block header actions.
       }
@@ -312,7 +272,7 @@ class _MediaListSectionDesktopState<T extends MediaItem>
 
   void _onShuffleAllTap() {
     final MashinCoreBridgeApi? bridge = widget.coreBridge;
-    final List<MediaItem> playItems = _playableItems();
+    final playItems = playableItemsFrom<MediaItem>(widget.items);
     if (bridge == null || playItems.isEmpty) {
       return;
     }
@@ -330,9 +290,7 @@ class _MediaListSectionDesktopState<T extends MediaItem>
   Future<void> _playTracksFromIndex(int index) async {
     try {
       await widget.coreBridge?.queuePlayMedia(
-        playbackOrderFrom(widget.items, index)
-            .where(_isValidPlayable)
-            .toList(growable: false),
+        playableItemsFrom<MediaItem>(widget.items, startIndex: index),
       );
     } catch (_) {}
   }
@@ -351,10 +309,6 @@ class _MediaListSectionDesktopState<T extends MediaItem>
   double get _columnGap => _isTrackSection ? 8 : 12;
 
   double get _rowGap => _isTrackSection ? 0 : _columnGap;
-
-  List<MediaItem> _playableItems() {
-    return widget.items.where(_isValidPlayable).toList(growable: false);
-  }
 
   int _resolveColumnCount(double width) {
     if (!width.isFinite || width <= 0) {
@@ -434,7 +388,11 @@ class _MediaListSectionDesktopState<T extends MediaItem>
                       pageCount: pageCount,
                     ),
                   if (hasTitle) const SizedBox(height: 10),
-                  _buildContent(context, columnCount: columnCount),
+                  _buildContent(
+                    context,
+                    columnCount: columnCount,
+                    pageCount: pageCount,
+                  ),
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: SizedBox(
@@ -464,7 +422,9 @@ class _MediaListSectionDesktopState<T extends MediaItem>
     required int pageCount,
   }) {
     final hasPlayableContent =
-        !widget.shouldShowLoadingPlaceholder && _playableItems().isNotEmpty;
+        widget.coreBridge != null &&
+        !widget.shouldShowLoadingPlaceholder &&
+        widget.items.any(canStartPlayback);
     return Row(
       children: <Widget>[
         Text(
@@ -511,7 +471,15 @@ class _MediaListSectionDesktopState<T extends MediaItem>
     );
   }
 
-  Widget _buildContent(BuildContext context, {required int columnCount}) {
+  Widget _buildContent(
+    BuildContext context, {
+    required int columnCount,
+    required int pageCount,
+  }) {
+    if (DesktopMediaSection.isContentDeferred(context) &&
+        (widget.shouldShowLoadingPlaceholder || widget.items.isNotEmpty)) {
+      return SizedBox(height: _contentHeight(columnCount: columnCount));
+    }
     if (widget.shouldShowLoadingPlaceholder) {
       return _buildTypedListSkeleton(columnCount: columnCount);
     }
@@ -535,48 +503,45 @@ class _MediaListSectionDesktopState<T extends MediaItem>
         maxHeight: double.infinity,
         child: _isExpanded && widget.items.length > columnCount * _rowsPerColumn
             ? _buildExpandedList(columnCount: columnCount)
-            : IgnorePointer(
-                ignoring: _isPageTransitionRunning,
-                child: AnimatedSwitcher(
-                  key: ValueKey<int>(columnCount),
-                  duration: _pageTransitionDuration,
-                  switchInCurve: _pageTransitionCurve,
-                  switchOutCurve: _pageTransitionCurve,
-                  transitionBuilder: (child, animation) {
-                    final isIncoming =
-                        child.key == ValueKey<int>(_pageStartIndex);
-                    final beginOffset = isIncoming
-                        ? _navigationDirection.toDouble()
-                        : -_navigationDirection.toDouble();
-                    return FadeTransition(
-                      opacity: animation,
-                      child: SlideTransition(
-                        position: Tween<Offset>(
-                          begin: Offset(beginOffset * 0.08, 0),
-                          end: Offset.zero,
-                        ).animate(animation),
-                        child: child,
-                      ),
-                    );
-                  },
-                  child: KeyedSubtree(
-                    key: ValueKey<int>(_pageStartIndex),
-                    child: _buildPage(columnCount: columnCount),
-                  ),
-                ),
-              ),
+            : _buildPagedList(columnCount: columnCount, pageCount: pageCount),
       ),
     );
   }
 
-  Widget _buildPage({required int columnCount, int? startIndex}) {
+  // Genre tiles have no artwork. Track pages share the table's image sizes.
+  Widget _buildPagedList({required int columnCount, required int pageCount}) {
     final pageSize = columnCount * _rowsPerColumn;
-    final pageStart = startIndex ?? _clampStartIndex(visibleCount: pageSize);
-    final itemCount = startIndex == null
-        ? widget.items.length
-        : math.min(_expandedItemCount, widget.items.length);
-    final visibleCount = math.min(pageSize, itemCount - pageStart);
-    final rowCount = startIndex == null
+    final startIndex = _clampStartIndex(visibleCount: pageSize);
+    final pager = DesktopMediaPager(
+      transition: DesktopPageTransition.slideAndFade,
+      key: ValueKey(columnCount),
+      pageIndex: startIndex ~/ pageSize,
+      pageCount: pageCount,
+      shouldPrebuildNextPage: !_isTrackSection,
+      pageBuilder: (pageIndex) => _buildPage(
+        columnCount: columnCount,
+        startIndex: pageIndex * pageSize,
+      ),
+    );
+    if (!_isTrackSection) return pager;
+    return MediaPageImagePreload(
+      items: widget.items,
+      pageStart: startIndex,
+      pageSize: pageSize,
+      imageSize: 80,
+      isEnabled: pageCount > 1,
+      child: pager,
+    );
+  }
+
+  Widget _buildPage({required int columnCount, required int startIndex}) {
+    final pageSize = columnCount * _rowsPerColumn;
+    final isExpandedPage = _isExpanded && widget.items.length > pageSize;
+    final itemCount = isExpandedPage
+        ? math.min(_expandedItemCount, widget.items.length)
+        : widget.items.length;
+    final visibleCount = math.min(pageSize, itemCount - startIndex);
+    final rowCount = !isExpandedPage
         ? _rowsPerColumn
         : math.min(_rowsPerColumn, visibleCount);
     return SizedBox(
@@ -594,12 +559,12 @@ class _MediaListSectionDesktopState<T extends MediaItem>
                       if (row > 0) SizedBox(height: _rowGap),
                       SizedBox(
                         height: _rowExtent,
-                        child: startIndex == null
+                        child: !isExpandedPage
                             ? _buildTypedListTile(
-                                pageStart + column * _rowsPerColumn + row,
+                                startIndex + column * _rowsPerColumn + row,
                               )
                             : _buildExpandedListItem(
-                                pageStart + column * _rowsPerColumn + row,
+                                startIndex + column * _rowsPerColumn + row,
                                 pageSize: pageSize,
                               ),
                       ),
@@ -725,14 +690,16 @@ class _MediaListSectionDesktopState<T extends MediaItem>
         IconButton(
           tooltip: 'Vorherige Seite',
           visualDensity: VisualDensity.compact,
-          onPressed: canGoBack ? () => _goToPreviousPage(visibleCount) : null,
+          onPressed: canGoBack
+              ? () => _goToPage(startIndex - visibleCount)
+              : null,
           icon: const Icon(Icons.chevron_left_outlined),
         ),
         IconButton(
           tooltip: 'Nächste Seite',
           visualDensity: VisualDensity.compact,
           onPressed: canGoNext
-              ? () => _goToNextPage(visibleCount, pageCount)
+              ? () => _goToPage(startIndex + visibleCount)
               : null,
           icon: const Icon(Icons.chevron_right_outlined),
         ),
@@ -955,7 +922,7 @@ class _DesktopListTrackTile extends StatelessWidget {
                 child: Row(
                   children: [
                     MediaTableCover(
-                      coverUrl: track.imageUriForSize(80),
+                      item: track,
                       fallbackIcon: Icons.music_note_outlined,
                       size: 52,
                       radius: 8,
@@ -1119,7 +1086,7 @@ class _MediaListTileState<T extends MediaItem>
 
   void _play() {
     final MashinCoreBridgeApi? bridge = widget.coreBridge;
-    if (bridge == null || !_isValidPlayable(widget.item)) {
+    if (bridge == null || !canStartPlayback(widget.item)) {
       return;
     }
 
@@ -1310,10 +1277,4 @@ class _DesktopListSkeletonGrid extends StatelessWidget {
 String _displayName(MediaItem item) {
   final String name = item.name.trim();
   return name.isEmpty ? 'Unbekannt' : name;
-}
-
-bool _isValidPlayable(MediaItem item) {
-  return item.canPlay &&
-      item.itemId.trim().isNotEmpty &&
-      item.provider.trim().isNotEmpty;
 }

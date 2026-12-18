@@ -6,7 +6,9 @@ import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
 import '../shared/context_menu/context_menu_mobile.dart';
+import '../shared/context_menu/playlist_menu_actions.dart';
 import '../core/core_userdata.dart';
+import '../shared/widgets/media_table_scroll_controller.dart';
 import '../shared/widgets/media_table_section_mobile.dart';
 
 class QueueOverlayMobile extends StatefulWidget {
@@ -42,20 +44,49 @@ class QueueOverlayMobile extends StatefulWidget {
 }
 
 class _QueueOverlayMobileState extends State<QueueOverlayMobile> {
-  static const double _queueRowExtent = 64;
-  final ScrollController _scrollController = ScrollController();
-  int? _lastCurrentQueueIndex;
-  bool _isDragging = false;
+  late final MediaTableScrollController _scrollController;
+  final _isDragging = ValueNotifier(false);
   double? _nonScrollableDragPointerY;
 
-  void _setDragging(bool isDragging) {
-    if (_isDragging == isDragging) {
-      return;
-    }
-    setState(() => _isDragging = isDragging);
+  // The handle and the queue have independent update lifetimes.
+  @override
+  void initState() {
+    super.initState();
+    _scrollController = MediaTableScrollController(
+      currentIndex: widget.currentQueueIndex,
+      itemCount: widget.queueItems.length,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant QueueOverlayMobile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _scrollController.followCurrentRow(
+      currentIndex: widget.currentQueueIndex,
+      itemCount: widget.queueItems.length,
+    );
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    _isDragging.dispose();
+    super.dispose();
+  }
+
+  // A scrollable table owns overscroll. Short queues use raw pointer movement.
+  void _finishDismissDrag(double velocity) {
+    if (!_isDragging.value) return;
+    _isDragging.value = false;
+    widget.onDismissDragEnd(velocity);
   }
 
   bool _handleTableScrollNotification(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is ScrollEndNotification) {
+      _finishDismissDrag(notification.dragDetails?.primaryVelocity ?? 0);
+      return false;
+    }
     if (notification.metrics.maxScrollExtent <=
         notification.metrics.minScrollExtent) {
       return false;
@@ -64,11 +95,8 @@ class _QueueOverlayMobileState extends State<QueueOverlayMobile> {
       return false;
     }
     if (notification is OverscrollNotification && notification.overscroll < 0) {
-      _setDragging(true);
+      _isDragging.value = true;
       widget.onDismissDragUpdate(-notification.overscroll);
-    } else if (notification is ScrollEndNotification) {
-      _setDragging(false);
-      widget.onDismissDragEnd(notification.dragDetails?.primaryVelocity ?? 0);
     }
     return false;
   }
@@ -92,62 +120,18 @@ class _QueueOverlayMobileState extends State<QueueOverlayMobile> {
     _nonScrollableDragPointerY = event.position.dy;
     final double downwardDelta = event.position.dy - previousY;
     if (downwardDelta > 0) {
-      _setDragging(true);
+      _isDragging.value = true;
       widget.onDismissDragUpdate(downwardDelta);
     }
   }
 
   void _finishContentPointerDrag() {
+    if (_nonScrollableDragPointerY == null) return;
     _nonScrollableDragPointerY = null;
-    _setDragging(false);
-    widget.onDismissDragEnd(0);
+    _finishDismissDrag(0);
   }
 
-  @override
-  void initState() {
-    super.initState();
-    _scrollToCurrentItem();
-  }
-
-  @override
-  void didUpdateWidget(covariant QueueOverlayMobile oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.currentQueueIndex != widget.currentQueueIndex ||
-        oldWidget.queueItems.length != widget.queueItems.length) {
-      _scrollToCurrentItem();
-    }
-  }
-
-  @override
-  void dispose() {
-    _scrollController.dispose();
-    super.dispose();
-  }
-
-  void _scrollToCurrentItem() {
-    final int? index = widget.currentQueueIndex;
-    if (index == null ||
-        index < 0 ||
-        index >= widget.queueItems.length ||
-        index == _lastCurrentQueueIndex) {
-      return;
-    }
-    _lastCurrentQueueIndex = index;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients) {
-        return;
-      }
-      final double target = (index * _queueRowExtent - _queueRowExtent)
-          .clamp(0, _scrollController.position.maxScrollExtent)
-          .toDouble();
-      _scrollController.animateTo(
-        target,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-      );
-    });
-  }
-
+  // Commands preserve the displayed order of selected queue items.
   Future<void> _moveTargetItemsNext(List<QueueItem> targets) async {
     final Set<String> targetIds = targets
         .map((QueueItem item) => item.queueItemId)
@@ -241,16 +225,11 @@ class _QueueOverlayMobileState extends State<QueueOverlayMobile> {
         ContextMenuAction.submenu(
           label: 'Zu Wiedergabeliste hinzufügen',
           icon: Icons.playlist_add_outlined,
-          children: controller.playlists
-              .map(
-                (Playlist playlist) => ContextMenuAction(
-                  label: playlist.name,
-                  icon: Icons.playlist_play_outlined,
-                  onSelected: () =>
-                      controller.addPlaylistTracks(playlist.itemId, tracks),
-                ),
-              )
-              .toList(growable: false),
+          children: PlaylistMenuActions(
+            playlists: controller.playlists,
+            tracks: tracks,
+            addPlaylistTracks: controller.addPlaylistTracks,
+          ),
         ),
       ],
       if (tracks.isNotEmpty && controller != null) ...<ContextMenuAction>[
@@ -285,25 +264,28 @@ class _QueueOverlayMobileState extends State<QueueOverlayMobile> {
       child: Column(
         children: <Widget>[
           GestureDetector(
-            onVerticalDragStart: (_) => _setDragging(true),
+            onVerticalDragStart: (_) => _isDragging.value = true,
             onVerticalDragUpdate: (DragUpdateDetails details) {
               if (details.delta.dy > 0) {
                 widget.onDismissDragUpdate(details.delta.dy);
               }
             },
-            onVerticalDragEnd: (DragEndDetails details) {
-              _setDragging(false);
-              widget.onDismissDragEnd(details.primaryVelocity ?? 0);
-            },
-            onVerticalDragCancel: () => _setDragging(false),
+            onVerticalDragEnd: (details) =>
+                _finishDismissDrag(details.primaryVelocity ?? 0),
+            onVerticalDragCancel: () => _finishDismissDrag(0),
             behavior: HitTestBehavior.opaque,
             child: Column(
               children: <Widget>[
-                MobileOverlayDragHandle(isDragging: _isDragging),
+                ValueListenableBuilder<bool>(
+                  valueListenable: _isDragging,
+                  builder: (context, isDragging, child) =>
+                      MobileOverlayDragHandle(isDragging: isDragging),
+                ),
                 const SizedBox(height: 16),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: <Widget>[
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  children: [
                     Text(
                       'Warteschlange',
                       style: TextStyle(
@@ -312,38 +294,17 @@ class _QueueOverlayMobileState extends State<QueueOverlayMobile> {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '•',
-                      style: TextStyle(
-                        color: colors.textTertiary,
-                        fontSize: 14,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
+                    for (final value in [
                       widget.queueTrackCountText,
-                      style: TextStyle(
-                        color: colors.textTertiary,
-                        fontSize: 14,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '•',
-                      style: TextStyle(
-                        color: colors.textTertiary,
-                        fontSize: 14,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
                       widget.queueTotalDurationText,
-                      style: TextStyle(
-                        color: colors.textTertiary,
-                        fontSize: 14,
+                    ])
+                      Text(
+                        '•  $value',
+                        style: TextStyle(
+                          color: colors.textTertiary,
+                          fontSize: 14,
+                        ),
                       ),
-                    ),
                   ],
                 ),
                 const SizedBox(height: 10),

@@ -1,20 +1,23 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../shared/widgets/media_item_provider_icon.dart';
 import '../shared/widgets/page_load_status.dart';
-import 'package:flutter/rendering.dart';
 
 import '../core/core_models.dart';
 import '../core/core_bridge.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
 import '../shared/context_menu/context_menu_mobile.dart';
+import '../shared/context_menu/playlist_menu_actions.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_list_section_mobile.dart';
 import '../shared/widgets/media_row_section_mobile.dart';
 import '../shared/widgets/media_slide_section_mobile.dart';
+import '../shared/detail_page_lifecycle.dart';
+import '../shared/widgets/mobile_media_sections.dart';
 import 'home_controller.dart';
 
 class HomeScreenMobile extends StatefulWidget {
@@ -40,11 +43,9 @@ class HomeScreenMobile extends StatefulWidget {
 }
 
 class _HomeScreenMobileState extends State<HomeScreenMobile> {
-  static const double _sectionGap = 32;
   static const double _headingToFirstSectionGap = 20;
 
   late final HomeController _controller;
-  bool _isPageVisible = true;
 
   // Session data keeps loading while the route is covered.
   @override
@@ -58,18 +59,6 @@ class _HomeScreenMobileState extends State<HomeScreenMobile> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_controller.load());
     });
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final isVisible = ModalRoute.isCurrentOf(context) ?? true;
-    if (isVisible && !_isPageVisible) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _isPageVisible) unawaited(_controller.load());
-      });
-    }
-    _isPageVisible = isVisible;
   }
 
   @override
@@ -194,9 +183,7 @@ class _HomeScreenMobileState extends State<HomeScreenMobile> {
     }
 
     final UserData? userData = widget.userDataController;
-    final editablePlaylists = userData?.playlists.where(
-      (playlist) => playlist.isEditable,
-    );
+    final editablePlaylists = userData?.editablePlaylists;
     if (tracks.isNotEmpty &&
         userData != null &&
         editablePlaylists!.isNotEmpty) {
@@ -206,16 +193,11 @@ class _HomeScreenMobileState extends State<HomeScreenMobile> {
           ContextMenuAction.submenu(
             label: 'Zu Wiedergabeliste hinzufügen',
             icon: Icons.playlist_add_outlined,
-            children: editablePlaylists
-                .map(
-                  (Playlist playlist) => ContextMenuAction(
-                    label: playlist.name,
-                    icon: Icons.playlist_play_outlined,
-                    onSelected: () =>
-                        userData.addPlaylistTracks(playlist.itemId, tracks),
-                  ),
-                )
-                .toList(growable: false),
+            children: PlaylistMenuActions(
+              playlists: editablePlaylists,
+              tracks: tracks,
+              addPlaylistTracks: userData.addPlaylistTracks,
+            ),
           ),
         );
     }
@@ -232,11 +214,7 @@ class _HomeScreenMobileState extends State<HomeScreenMobile> {
               ? Icons.favorite_outlined
               : Icons.favorite_border_outlined,
           isEnabled: widget.userDataController != null,
-          onSelected: () async {
-            for (final MediaItem target in targets) {
-              await _controller.setFavorite(target, !allFavorite);
-            }
-          },
+          onSelected: () => _controller.setFavorite(targets, !allFavorite),
         ),
       );
     return actions;
@@ -250,8 +228,10 @@ class _HomeScreenMobileState extends State<HomeScreenMobile> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      RecommendationProviderBadgeScope(child: _buildScreen(context));
+  Widget build(BuildContext context) => RefreshOnRouteReturn(
+    onReturn: () => unawaited(_controller.load()),
+    child: RecommendationProviderBadgeScope(child: _buildScreen(context)),
+  );
 
   Widget _buildScreen(BuildContext context) {
     return CustomScrollView(
@@ -290,129 +270,7 @@ class _HomeScreenMobileState extends State<HomeScreenMobile> {
         const SliverPadding(
           padding: EdgeInsets.only(top: _headingToFirstSectionGap),
         ),
-        _sectionSliver(
-          _RecommendationsSection(
-            controller: _controller,
-            coreBridge: widget.coreBridge,
-            coreEvents: widget.coreEvents,
-            onItemTap: _openTrackContext,
-            onSelectionMenuTap: (List<Track> items) =>
-                unawaited(_showSelectionMenu(items)),
-          ),
-        ),
-        const SliverPadding(padding: EdgeInsets.only(top: _sectionGap)),
-        _sectionSliver(
-          _GenrePlaylistsSection(
-            controller: _controller,
-            coreBridge: widget.coreBridge,
-            onItemTap: widget.onOpenPlaylist,
-            onSelectionMenuTap: (List<Playlist> items) =>
-                unawaited(_showSelectionMenu(items)),
-          ),
-        ),
-        const SliverPadding(padding: EdgeInsets.only(top: _sectionGap)),
-        _sectionSliver(
-          _ArtistPlaylistsSection(
-            controller: _controller,
-            coreBridge: widget.coreBridge,
-            coreEvents: widget.coreEvents,
-            onItemTap: widget.onOpenPlaylist,
-            onSelectionMenuTap: (List<Playlist> items) =>
-                unawaited(_showSelectionMenu(items)),
-          ),
-        ),
-        const SliverPadding(padding: EdgeInsets.only(top: _sectionGap)),
-        _sectionSliver(
-          _TopTracksSection(
-            controller: _controller,
-            coreBridge: widget.coreBridge,
-            coreEvents: widget.coreEvents,
-            onItemTap: _openTrackContext,
-            onSelectionMenuTap: (List<Track> items) =>
-                unawaited(_showSelectionMenu(items)),
-          ),
-        ),
-        const SliverPadding(padding: EdgeInsets.only(top: _sectionGap)),
-        _sectionSliver(
-          _TopArtistsSection(
-            controller: _controller,
-            coreBridge: widget.coreBridge,
-            coreEvents: widget.coreEvents,
-            onItemTap: widget.onOpenArtist,
-            onSelectionMenuTap: (List<Artist> items) =>
-                unawaited(_showSelectionMenu(items)),
-          ),
-        ),
-        const SliverPadding(padding: EdgeInsets.only(top: _sectionGap)),
-        _sectionSliver(
-          ListenableBuilder(
-            listenable: _controller.personalSectionsListenable,
-            builder: (context, child) => Column(
-              children: [
-                _personalRow<Artist>(
-                  'user_artist_recommendations',
-                  'Künstler-Empfehlungen',
-                  _controller.artistRecommendations,
-                  widget.onOpenArtist,
-                ),
-                const SizedBox(height: _sectionGap),
-                _personalRow<Album>(
-                  'user_top_albums_monthly',
-                  'Deine meistgehörten Alben',
-                  _controller.topAlbums,
-                  widget.onOpenAlbum,
-                ),
-                const SizedBox(height: _sectionGap),
-                _personalRow<Album>(
-                  'user_album_recommendations',
-                  'Album-Empfehlungen',
-                  _controller.albumRecommendations,
-                  widget.onOpenAlbum,
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SliverPadding(padding: EdgeInsets.only(top: _sectionGap)),
-        ListenableBuilder(
-          listenable: _controller.personalSectionsListenable,
-          builder: (context, child) => _sectionSliver(
-            MediaListSectionMobile<Track>(
-              title: 'Lange nicht gehört',
-              items: _controller.rediscoveryTracks,
-              isLoading: _controller.isFolderLoading('user_rediscovery_tracks'),
-              emptyText: 'Keine Tracks verfügbar.',
-              coreBridge: widget.coreBridge,
-              coreEvents: widget.coreEvents,
-              onItemTap: _openTrackContext,
-              onSelectionMenuTap: (items) =>
-                  unawaited(_showSelectionMenu(items)),
-            ),
-          ),
-        ),
-        const SliverPadding(padding: EdgeInsets.only(top: _sectionGap)),
-        _sectionSliver(
-          _ArtistSections(
-            controller: _controller,
-            coreBridge: widget.coreBridge,
-            coreEvents: widget.coreEvents,
-            onItemTap: widget.onOpenArtist,
-            onSelectionMenuTap: (List<Artist> items) =>
-                unawaited(_showSelectionMenu(items)),
-            sectionGap: _sectionGap,
-          ),
-        ),
-        const SliverPadding(padding: EdgeInsets.only(top: _sectionGap)),
-        _sectionSliver(
-          _RecentListensSection(
-            controller: _controller,
-            coreBridge: widget.coreBridge,
-            coreEvents: widget.coreEvents,
-            onItemTap: _openTrackContext,
-            onSelectionMenuTap: (List<Track> items) =>
-                unawaited(_showSelectionMenu(items)),
-          ),
-        ),
+        _buildMediaSections(),
         const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
       ],
     );
@@ -424,6 +282,129 @@ class _HomeScreenMobileState extends State<HomeScreenMobile> {
       sliver: SliverToBoxAdapter(child: RepaintBoundary(child: child)),
     );
   }
+
+  // Keep the fixed sections stable when the genre inventory changes.
+  Widget _buildMediaSections() {
+    final leading = <Widget>[
+      _RecommendationsSection(
+        controller: _controller,
+        coreBridge: widget.coreBridge,
+        coreEvents: widget.coreEvents,
+        onItemTap: _openTrackContext,
+        onSelectionMenuTap: (List<Track> items) =>
+            unawaited(_showSelectionMenu(items)),
+      ),
+      _GenrePlaylistsSection(
+        controller: _controller,
+        coreBridge: widget.coreBridge,
+        onItemTap: widget.onOpenPlaylist,
+        onSelectionMenuTap: (List<Playlist> items) =>
+            unawaited(_showSelectionMenu(items)),
+      ),
+      _ArtistPlaylistsSection(
+        controller: _controller,
+        coreBridge: widget.coreBridge,
+        coreEvents: widget.coreEvents,
+        onItemTap: widget.onOpenPlaylist,
+        onSelectionMenuTap: (List<Playlist> items) =>
+            unawaited(_showSelectionMenu(items)),
+      ),
+      _TopTracksSection(
+        controller: _controller,
+        coreBridge: widget.coreBridge,
+        coreEvents: widget.coreEvents,
+        onItemTap: _openTrackContext,
+        onSelectionMenuTap: (List<Track> items) =>
+            unawaited(_showSelectionMenu(items)),
+      ),
+      _TopArtistsSection(
+        controller: _controller,
+        coreBridge: widget.coreBridge,
+        coreEvents: widget.coreEvents,
+        onItemTap: widget.onOpenArtist,
+        onSelectionMenuTap: (List<Artist> items) =>
+            unawaited(_showSelectionMenu(items)),
+      ),
+      ListenableBuilder(
+        listenable: _controller.personalSectionsListenable,
+        builder: (context, child) => _personalRow<Artist>(
+          'user_artist_recommendations',
+          'Künstler-Empfehlungen',
+          _controller.artistRecommendations,
+          widget.onOpenArtist,
+        ),
+      ),
+      ListenableBuilder(
+        listenable: _controller.personalSectionsListenable,
+        builder: (context, child) => _personalRow<Album>(
+          'user_top_albums_monthly',
+          'Deine meistgehörten Alben',
+          _controller.topAlbums,
+          widget.onOpenAlbum,
+        ),
+      ),
+      ListenableBuilder(
+        listenable: _controller.personalSectionsListenable,
+        builder: (context, child) => _personalRow<Album>(
+          'user_album_recommendations',
+          'Album-Empfehlungen',
+          _controller.albumRecommendations,
+          widget.onOpenAlbum,
+        ),
+      ),
+      ListenableBuilder(
+        listenable: _controller.personalSectionsListenable,
+        builder: (context, child) => MediaListSectionMobile<Track>(
+          title: 'Lange nicht gehört',
+          items: _controller.rediscoveryTracks,
+          isLoading: _controller.isFolderLoading('user_rediscovery_tracks'),
+          emptyText: 'Keine Tracks verfügbar.',
+          coreBridge: widget.coreBridge,
+          coreEvents: widget.coreEvents,
+          onItemTap: _openTrackContext,
+          onSelectionMenuTap: (items) => unawaited(_showSelectionMenu(items)),
+        ),
+      ),
+    ];
+    final recent = _RecentListensSection(
+      key: const ValueKey('recent-listens'),
+      controller: _controller,
+      coreBridge: widget.coreBridge,
+      coreEvents: widget.coreEvents,
+      onItemTap: _openTrackContext,
+      onSelectionMenuTap: (List<Track> items) =>
+          unawaited(_showSelectionMenu(items)),
+    );
+    return ListenableBuilder(
+      listenable: _controller.artistSectionsListenable,
+      builder: (context, _) => MobileMediaSections(
+        key: const PageStorageKey('home'),
+        sections: [
+          ...leading,
+          if (_controller.isLoadingArtistSections ||
+              _controller.artistSections.isEmpty)
+            _artistRow(null)
+          else
+            for (final section in _controller.artistSections)
+              _artistRow(section),
+          recent,
+        ],
+      ),
+    );
+  }
+
+  Widget _artistRow(HomeArtistSection? section) =>
+      MediaRowSectionMobile<Artist>(
+        key: ValueKey(section?.folderIdentity),
+        title: section?.title ?? 'Künstler:innen entdecken',
+        isLoading: section == null && _controller.isLoadingArtistSections,
+        items: section?.artists ?? const <Artist>[],
+        emptyText: 'Keine Künstlerempfehlungen verfügbar.',
+        coreBridge: widget.coreBridge,
+        coreEvents: widget.coreEvents,
+        onItemTap: widget.onOpenArtist,
+        onSelectionMenuTap: (items) => unawaited(_showSelectionMenu(items)),
+      );
 
   // Personal recommendation rows retain the mobile selection workflow.
   Widget _personalRow<T extends MediaItem>(
@@ -509,63 +490,6 @@ class _GenrePlaylistsSection extends StatelessWidget {
   }
 }
 
-class _ArtistSections extends StatelessWidget {
-  const _ArtistSections({
-    required this.controller,
-    required this.coreBridge,
-    required this.coreEvents,
-    required this.onItemTap,
-    required this.onSelectionMenuTap,
-    required this.sectionGap,
-  });
-
-  final HomeController controller;
-  final MashinCoreBridgeApi coreBridge;
-  final MashinCoreBridgeEvents coreEvents;
-  final ValueChanged<Artist>? onItemTap;
-  final ValueChanged<List<Artist>> onSelectionMenuTap;
-  final double sectionGap;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: controller.artistSectionsListenable,
-      builder: (BuildContext context, Widget? child) {
-        final List<HomeArtistSection> sections = controller.artistSections;
-        final bool showPlaceholder =
-            controller.isLoadingArtistSections || sections.isEmpty;
-
-        return Column(
-          children: <Widget>[
-            for (
-              int index = 0;
-              index < (showPlaceholder ? 1 : sections.length);
-              index++
-            ) ...<Widget>[
-              if (index > 0) SizedBox(height: sectionGap),
-              MediaRowSectionMobile<Artist>(
-                title: showPlaceholder
-                    ? 'Künstler:innen entdecken'
-                    : sections[index].title,
-                isLoading:
-                    showPlaceholder && controller.isLoadingArtistSections,
-                items: showPlaceholder
-                    ? const <Artist>[]
-                    : sections[index].artists,
-                emptyText: 'Keine Künstlerempfehlungen verfügbar.',
-                coreBridge: coreBridge,
-                coreEvents: coreEvents,
-                onItemTap: onItemTap,
-                onSelectionMenuTap: onSelectionMenuTap,
-              ),
-            ],
-          ],
-        );
-      },
-    );
-  }
-}
-
 class _ArtistPlaylistsSection extends StatelessWidget {
   const _ArtistPlaylistsSection({
     required this.controller,
@@ -583,23 +507,21 @@ class _ArtistPlaylistsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return RepaintBoundary(
-      child: ListenableBuilder(
-        listenable: controller.artistPlaylistsListenable,
-        builder: (BuildContext context, Widget? child) {
-          return MediaRowSectionMobile<Playlist>(
-            title: 'Playlists, die du lieben wirst',
-            isLoading: controller.isLoadingPlaylists,
-            items: controller.artistPlaylists,
-            emptyText: 'Keine Artist-Playlists verfügbar.',
-            coreBridge: coreBridge,
-            coreEvents: coreEvents,
-            onItemTap: onItemTap,
-            onSelectionMenuTap: onSelectionMenuTap,
-            showPlaylistDetails: false,
-          );
-        },
-      ),
+    return ListenableBuilder(
+      listenable: controller.artistPlaylistsListenable,
+      builder: (BuildContext context, Widget? child) {
+        return MediaRowSectionMobile<Playlist>(
+          title: 'Playlists, die du lieben wirst',
+          isLoading: controller.isLoadingPlaylists,
+          items: controller.artistPlaylists,
+          emptyText: 'Keine Artist-Playlists verfügbar.',
+          coreBridge: coreBridge,
+          coreEvents: coreEvents,
+          onItemTap: onItemTap,
+          onSelectionMenuTap: onSelectionMenuTap,
+          showPlaylistDetails: false,
+        );
+      },
     );
   }
 }
@@ -621,22 +543,20 @@ class _TopTracksSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return RepaintBoundary(
-      child: ListenableBuilder(
-        listenable: controller.topTracksListenable,
-        builder: (BuildContext context, Widget? child) {
-          return MediaListSectionMobile<Track>(
-            title: 'Deine meistgehörten Tracks',
-            isLoading: controller.isLoadingTopTracks,
-            items: controller.topTracks,
-            emptyText: 'Keine Top-Tracks verfügbar.',
-            coreBridge: coreBridge,
-            coreEvents: coreEvents,
-            onItemTap: onItemTap,
-            onSelectionMenuTap: onSelectionMenuTap,
-          );
-        },
-      ),
+    return ListenableBuilder(
+      listenable: controller.topTracksListenable,
+      builder: (BuildContext context, Widget? child) {
+        return MediaListSectionMobile<Track>(
+          title: 'Deine meistgehörten Tracks',
+          isLoading: controller.isLoadingTopTracks,
+          items: controller.topTracks,
+          emptyText: 'Keine Top-Tracks verfügbar.',
+          coreBridge: coreBridge,
+          coreEvents: coreEvents,
+          onItemTap: onItemTap,
+          onSelectionMenuTap: onSelectionMenuTap,
+        );
+      },
     );
   }
 }
@@ -658,28 +578,27 @@ class _TopArtistsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return RepaintBoundary(
-      child: ListenableBuilder(
-        listenable: controller.topArtistsListenable,
-        builder: (BuildContext context, Widget? child) {
-          return MediaRowSectionMobile<Artist>(
-            title: 'Deine meistgehörten Künstler:innen',
-            isLoading: controller.isLoadingTopArtists,
-            items: controller.topArtists,
-            emptyText: 'Keine Top-Artists verfügbar.',
-            coreBridge: coreBridge,
-            coreEvents: coreEvents,
-            onItemTap: onItemTap,
-            onSelectionMenuTap: onSelectionMenuTap,
-          );
-        },
-      ),
+    return ListenableBuilder(
+      listenable: controller.topArtistsListenable,
+      builder: (BuildContext context, Widget? child) {
+        return MediaRowSectionMobile<Artist>(
+          title: 'Deine meistgehörten Künstler:innen',
+          isLoading: controller.isLoadingTopArtists,
+          items: controller.topArtists,
+          emptyText: 'Keine Top-Artists verfügbar.',
+          coreBridge: coreBridge,
+          coreEvents: coreEvents,
+          onItemTap: onItemTap,
+          onSelectionMenuTap: onSelectionMenuTap,
+        );
+      },
     );
   }
 }
 
 class _RecentListensSection extends StatelessWidget {
   const _RecentListensSection({
+    super.key,
     required this.controller,
     required this.coreBridge,
     required this.coreEvents,
@@ -695,23 +614,21 @@ class _RecentListensSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return RepaintBoundary(
-      child: ListenableBuilder(
-        listenable: controller.recentListensListenable,
-        builder: (BuildContext context, Widget? child) {
-          return MediaRowSectionMobile<Track>(
-            title: 'Kürzlich gespielt',
-            startsTrackRadio: true,
-            isLoading: controller.isLoadingRecentListens,
-            items: controller.recentListens,
-            emptyText: 'Keine kürzlich gehörten Tracks verfügbar.',
-            coreBridge: coreBridge,
-            coreEvents: coreEvents,
-            onItemTap: onItemTap,
-            onSelectionMenuTap: onSelectionMenuTap,
-          );
-        },
-      ),
+    return ListenableBuilder(
+      listenable: controller.recentListensListenable,
+      builder: (BuildContext context, Widget? child) {
+        return MediaRowSectionMobile<Track>(
+          title: 'Kürzlich gespielt',
+          startsTrackRadio: true,
+          isLoading: controller.isLoadingRecentListens,
+          items: controller.recentListens,
+          emptyText: 'Keine kürzlich gehörten Tracks verfügbar.',
+          coreBridge: coreBridge,
+          coreEvents: coreEvents,
+          onItemTap: onItemTap,
+          onSelectionMenuTap: onSelectionMenuTap,
+        );
+      },
     );
   }
 }

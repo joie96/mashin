@@ -8,9 +8,11 @@ import '../core/core_models.dart';
 import '../core/core_events.dart';
 import '../shared/context_menu/context_menu_controller.dart';
 import '../shared/context_menu/context_menu_mobile.dart';
+import '../shared/context_menu/playlist_menu_actions.dart';
 import '../core/core_userdata.dart';
 import '../shared/widgets/media_row_section_mobile.dart';
 import '../shared/widgets/media_table_section_mobile.dart';
+import '../shared/widgets/mobile_media_sections.dart';
 import 'favorites_controller.dart';
 
 /// Mobile favorites page: stacked track table plus album/playlist/artist rows.
@@ -77,18 +79,11 @@ class _FavoritesScreenMobileState extends State<FavoritesScreenMobile> {
   }
 
   List<ContextMenuAction> _buildPlaylistSubmenu(Track track) {
-    return _controller.playlistsForAdding
-        .map(
-          (Playlist playlist) => ContextMenuAction(
-            label: playlist.name,
-            icon: Icons.playlist_play_outlined,
-            onSelected: () => _controller.addTracksToPlaylist(
-              playlist.itemId,
-              <Track>[track],
-            ),
-          ),
-        )
-        .toList(growable: false);
+    return PlaylistMenuActions(
+      playlists: _controller.playlistsForAdding,
+      tracks: <Track>[track],
+      addPlaylistTracks: _controller.addTracksToPlaylist,
+    );
   }
 
   List<ContextMenuAction> _buildTrackMenuActions(Track track) {
@@ -161,7 +156,7 @@ class _FavoritesScreenMobileState extends State<FavoritesScreenMobile> {
         icon: isFavorite
             ? Icons.favorite_outlined
             : Icons.favorite_border_outlined,
-        onSelected: () => _controller.setFavorite(track, !isFavorite),
+        onSelected: () => _controller.setFavorite([track], !isFavorite),
       ),
     ];
   }
@@ -256,16 +251,11 @@ class _FavoritesScreenMobileState extends State<FavoritesScreenMobile> {
 
     final List<ContextMenuAction> playlistActions = tracks.isEmpty
         ? const <ContextMenuAction>[]
-        : _controller.playlistsForAdding
-              .map(
-                (Playlist playlist) => ContextMenuAction(
-                  label: playlist.name,
-                  icon: Icons.playlist_play_outlined,
-                  onSelected: () =>
-                      _controller.addTracksToPlaylist(playlist.itemId, tracks),
-                ),
-              )
-              .toList(growable: false);
+        : PlaylistMenuActions(
+            playlists: _controller.playlistsForAdding,
+            tracks: tracks,
+            addPlaylistTracks: _controller.addTracksToPlaylist,
+          );
     if (playlistActions.isNotEmpty) {
       actions
         ..add(const ContextMenuAction.separator())
@@ -288,11 +278,7 @@ class _FavoritesScreenMobileState extends State<FavoritesScreenMobile> {
           icon: allFavorite
               ? Icons.favorite_outlined
               : Icons.favorite_border_outlined,
-          onSelected: () async {
-            for (final MediaItem target in targets) {
-              await _controller.setFavorite(target, !allFavorite);
-            }
-          },
+          onSelected: () => _controller.setFavorite(targets, !allFavorite),
         ),
       );
     return actions;
@@ -305,80 +291,89 @@ class _FavoritesScreenMobileState extends State<FavoritesScreenMobile> {
     );
   }
 
+  // The track table shares the vertical viewport with the other shelves.
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 20, 18, 28),
-      children: <Widget>[
-        PageHeadingMobile(
-          title: 'Favoriten',
-          status: PageLoadStatus(
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(18, 20, 18, 0),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                PageHeadingMobile(
+                  title: 'Favoriten',
+                  status: PageLoadStatus(
+                    isLoading: _controller.isLoading,
+                    hasLoadError: _controller.hasPageLoadError,
+                  ),
+                ),
+                const SizedBox(height: 20),
+                if (_controller.hasLoadError)
+                  const Text('Favoriten konnten nicht geladen werden.'),
+              ],
+            ),
+          ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 32),
+          sliver: MediaTableSectionMobile<Track>(
+            title: 'Titel',
+            startsTrackRadio: true,
+            items: _controller.tracks,
             isLoading: _controller.isLoading,
-            hasLoadError: _controller.hasPageLoadError,
+            emptyText: 'Keine favorisierten Titel.',
+            maxItemsPerPage: 3,
+            coreBridge: widget.coreBridge,
+            coreEvents: widget.coreEvents,
+            onRowTap: (Track item, int _) => unawaited(_showTrackMenu(item)),
+            onSelectionMenuTap: (List<Track> items) =>
+                unawaited(_showSelectionMenu(items)),
           ),
         ),
-        const SizedBox(height: 20),
-        if (_controller.hasLoadError)
-          const Text('Favoriten konnten nicht geladen werden.'),
-        SizedBox(
-          height: 234,
-          child: CustomScrollView(
-            primary: false,
-            physics: const NeverScrollableScrollPhysics(),
-            slivers: <Widget>[
-              MediaTableSectionMobile<Track>(
-                title: 'Titel',
-                startsTrackRadio: true,
-                items: _controller.tracks,
-                isLoading: _controller.isLoading,
-                emptyText: 'Keine favorisierten Titel.',
-                maxItemsPerPage: 3,
-                coreBridge: widget.coreBridge,
-                coreEvents: widget.coreEvents,
-                onRowTap: (Track item, int _) =>
-                    unawaited(_showTrackMenu(item)),
-                onSelectionMenuTap: (List<Track> items) =>
-                    unawaited(_showSelectionMenu(items)),
-              ),
-            ],
-          ),
+        MobileMediaSections(
+          key: const PageStorageKey('favorites'),
+          sections: [
+            MediaRowSectionMobile<Album>(
+              key: const PageStorageKey('favorite-albums'),
+              title: 'Alben',
+              isLoading: _controller.isLoading,
+              items: _controller.albums,
+              emptyText: 'Keine favorisierten Alben.',
+              coreBridge: widget.coreBridge,
+              coreEvents: widget.coreEvents,
+              onItemTap: widget.onOpenAlbum,
+              onSelectionMenuTap: (List<Album> items) =>
+                  unawaited(_showSelectionMenu(items)),
+            ),
+            MediaRowSectionMobile<Playlist>(
+              key: const PageStorageKey('favorite-playlists'),
+              title: 'Playlists',
+              isLoading: _controller.isLoading,
+              items: _controller.playlists,
+              emptyText: 'Keine favorisierten Playlists.',
+              coreBridge: widget.coreBridge,
+              coreEvents: widget.coreEvents,
+              onItemTap: widget.onOpenPlaylist,
+              onSelectionMenuTap: (List<Playlist> items) =>
+                  unawaited(_showSelectionMenu(items)),
+            ),
+            MediaRowSectionMobile<Artist>(
+              key: const PageStorageKey('favorite-artists'),
+              title: 'Artists',
+              isLoading: _controller.isLoading,
+              items: _controller.artists,
+              emptyText: 'Keine favorisierten Artists.',
+              coreBridge: widget.coreBridge,
+              coreEvents: widget.coreEvents,
+              onItemTap: widget.onOpenArtist,
+              onSelectionMenuTap: (List<Artist> items) =>
+                  unawaited(_showSelectionMenu(items)),
+            ),
+          ],
         ),
-        const SizedBox(height: 32),
-        MediaRowSectionMobile<Album>(
-          title: 'Alben',
-          isLoading: _controller.isLoading,
-          items: _controller.albums,
-          emptyText: 'Keine favorisierten Alben.',
-          coreBridge: widget.coreBridge,
-          coreEvents: widget.coreEvents,
-          onItemTap: widget.onOpenAlbum,
-          onSelectionMenuTap: (List<Album> items) =>
-              unawaited(_showSelectionMenu(items)),
-        ),
-        const SizedBox(height: 32),
-        MediaRowSectionMobile<Playlist>(
-          title: 'Playlists',
-          isLoading: _controller.isLoading,
-          items: _controller.playlists,
-          emptyText: 'Keine favorisierten Playlists.',
-          coreBridge: widget.coreBridge,
-          coreEvents: widget.coreEvents,
-          onItemTap: widget.onOpenPlaylist,
-          onSelectionMenuTap: (List<Playlist> items) =>
-              unawaited(_showSelectionMenu(items)),
-        ),
-        const SizedBox(height: 32),
-        MediaRowSectionMobile<Artist>(
-          title: 'Artists',
-          isLoading: _controller.isLoading,
-          items: _controller.artists,
-          emptyText: 'Keine favorisierten Artists.',
-          coreBridge: widget.coreBridge,
-          coreEvents: widget.coreEvents,
-          onItemTap: widget.onOpenArtist,
-          onSelectionMenuTap: (List<Artist> items) =>
-              unawaited(_showSelectionMenu(items)),
-        ),
+        const SliverPadding(padding: EdgeInsets.only(bottom: 28)),
       ],
     );
   }

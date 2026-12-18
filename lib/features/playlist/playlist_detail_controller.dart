@@ -931,8 +931,7 @@ class PlaylistDetailController extends ChangeNotifier {
     if (playlistId.trim().isEmpty) return;
     final List<String> uris = <String>[];
     for (final item in items) {
-      final selection = ItemProviderSelection.forItem(item);
-      await selection.initialize();
+      final selection = ItemProviderSelection.forItem(item)..initialize();
       final uri = selection.selectedUri;
       if (uri != null && uri.isNotEmpty) uris.add(uri);
     }

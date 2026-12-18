@@ -62,11 +62,14 @@ class _TvShellState extends State<TvShell> with SingleTickerProviderStateMixin {
   final _pages = {
     TvDestination.home: FocusScopeNode(debugLabel: 'TV Home content'),
   };
+  final _pageContents = <TvDestination, Widget>{};
   final _lastPageFocus = <TvDestination, FocusNode>{};
   FocusNode? _lastDetailFocus;
   TvDestination _destination = TvDestination.home;
-  bool _canPopContent = false;
+  final _canPopContent = ValueNotifier(false);
+  late final _backState = Listenable.merge([_content, _canPopContent]);
 
+  // Menu switches preserve page widgets. A new session builder can update them.
   @override
   void initState() {
     super.initState();
@@ -74,9 +77,16 @@ class _TvShellState extends State<TvShell> with SingleTickerProviderStateMixin {
   }
 
   @override
+  void didUpdateWidget(TvShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.buildPage != oldWidget.buildPage) _pageContents.clear();
+  }
+
+  @override
   void dispose() {
     _railAnimation.dispose();
     _isNavigationExpanded.dispose();
+    _canPopContent.dispose();
     _content.dispose();
     _nowPlaying.dispose();
     for (final page in _pages.values) {
@@ -499,10 +509,12 @@ class _TvShellState extends State<TvShell> with SingleTickerProviderStateMixin {
     );
   }
 
+  // Only the outer back handler observes route notifications. Rebuilding the
+  // nested Navigator here would publish another notification after each frame.
   Widget _buildContent() => FocusScope(
     node: _content,
     onKeyEvent: (_, event) {
-      if ((!_hasReadOnlyPage && !_canPopContent) ||
+      if ((!_hasReadOnlyPage && !_canPopContent.value) ||
           event is! KeyDownEvent ||
           event.logicalKey != LogicalKeyboardKey.arrowLeft) {
         return KeyEventResult.ignored;
@@ -511,16 +523,16 @@ class _TvShellState extends State<TvShell> with SingleTickerProviderStateMixin {
       return KeyEventResult.handled;
     },
     child: ListenableBuilder(
-      listenable: _content,
+      listenable: _backState,
       builder: (context, child) => PopScope<void>(
         canPop:
-            !_canPopContent &&
+            !_canPopContent.value &&
             !_content.hasFocus &&
             _destination == TvDestination.home,
         onPopInvokedWithResult: (didPop, _) {
           if (didPop) return;
           if (_contentNavigator.currentState case final navigator?
-              when _canPopContent || navigator.canPop()) {
+              when _canPopContent.value || navigator.canPop()) {
             final shouldRestoreContent = !_content.hasFocus;
             navigator.maybePop().then((_) {
               if (!mounted) return;
@@ -538,9 +550,7 @@ class _TvShellState extends State<TvShell> with SingleTickerProviderStateMixin {
       ),
       child: NotificationListener<NavigationNotification>(
         onNotification: (notification) {
-          if (_canPopContent != notification.canHandlePop) {
-            setState(() => _canPopContent = notification.canHandlePop);
-          }
+          _canPopContent.value = notification.canHandlePop;
           return true;
         },
         child: Navigator(
@@ -569,7 +579,10 @@ class _TvShellState extends State<TvShell> with SingleTickerProviderStateMixin {
           key: ValueKey(destination),
           visible: _destination == destination,
           maintainState: true,
-          child: FocusScope(node: page, child: widget.buildPage(destination)),
+          child: FocusScope(
+            node: page,
+            child: _pageContents[destination] ??= widget.buildPage(destination),
+          ),
         ),
     ],
   );

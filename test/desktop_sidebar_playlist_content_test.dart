@@ -15,6 +15,7 @@ import 'package:mashin/features/queue/queue_overlay_desktop.dart';
 
 class _CurrentTrackFavoritesBridge extends Fake implements MashinCoreBridgeApi {
   bool isFavorite = false;
+  String? playlistName;
   final commands = <({bool isFavorite, Completer<void> completion})>[];
 
   @override
@@ -30,6 +31,10 @@ class _CurrentTrackFavoritesBridge extends Fake implements MashinCoreBridgeApi {
   @override
   Future<Map<String, dynamic>> getUserData() async => {
     'has_loaded_favorites': true,
+    'playlists': [
+      if (playlistName != null)
+        {'item_id': 'mine', 'provider': 'library', 'name': playlistName},
+    ],
     'favorites': {
       'tracks': [
         if (isFavorite)
@@ -44,12 +49,12 @@ class _CurrentTrackFavoritesBridge extends Fake implements MashinCoreBridgeApi {
 }
 
 class _DesktopShellSession extends Fake implements AppSessionController {
-  _DesktopShellSession(this.coreEvents);
+  _DesktopShellSession(this.coreEvents, this.userDataController);
 
   @override
   final MashinCoreBridgeEvents coreEvents;
   @override
-  UserData? get userDataController => null;
+  final UserData userDataController;
   @override
   ThemePreference get themePreference => ThemePreference.light;
   @override
@@ -61,17 +66,18 @@ class _DesktopShellSession extends Fake implements AppSessionController {
 }
 
 void main() {
-  testWidgets('narrow Windows layouts keep desktop navigation in a drawer', (
-    tester,
+  Future<(_CurrentTrackFavoritesBridge, UserData)> pumpDesktopShell(
+    WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(800, 720);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final events = MashinCoreBridgeEvents(
-      coreBridge: _CurrentTrackFavoritesBridge(),
-    );
-    final session = _DesktopShellSession(events);
+    final bridge = _CurrentTrackFavoritesBridge();
+    final events = MashinCoreBridgeEvents(coreBridge: bridge);
+    final userData = UserData(coreBridge: bridge);
+    addTearDown(userData.dispose);
+    final session = _DesktopShellSession(events, userData);
     final navigatorKey = GlobalKey<NavigatorState>();
     final observer = ShellNavigationObserver();
     final router = GoRouter(
@@ -95,6 +101,11 @@ void main() {
               path: AppRoutes.explore,
               builder: (context, state) => const Text('Desktop explore'),
             ),
+            GoRoute(
+              path: AppRoutes.search,
+              builder: (context, state) =>
+                  Text(state.uri.queryParameters['q'] ?? 'No query'),
+            ),
           ],
         ),
       ],
@@ -107,10 +118,47 @@ void main() {
       MaterialApp.router(theme: AppTheme.light(), routerConfig: router),
     );
     await tester.pumpAndSettle();
+    return (bridge, userData);
+  }
+
+  testWidgets('desktop typing updates actions without rebuilding the player', (
+    tester,
+  ) async {
+    await pumpDesktopShell(tester);
+    final playerControl = find.byIcon(Icons.skip_previous_sharp);
+    final previous = tester.widget(playerControl);
+    await tester.enterText(find.byType(TextField), '  ');
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Leeren'), findsNothing);
+    await tester.enterText(find.byType(TextField), ' jazz ');
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Leeren'), findsOneWidget);
+    expect(tester.widget(playerControl), same(previous));
+    expect(find.text('Desktop home'), findsOneWidget);
+    await tester.tap(find.byTooltip('Suchen'));
+    await tester.pumpAndSettle();
+    expect(find.text('jazz'), findsOneWidget);
+    await tester.tap(find.byTooltip('Leeren'));
+    await tester.pumpAndSettle();
+    expect(find.text('No query'), findsOneWidget);
+    expect(find.byTooltip('Leeren'), findsNothing);
+  });
+
+  testWidgets('narrow Windows layouts keep desktop navigation in a drawer', (
+    tester,
+  ) async {
+    final (bridge, userData) = await pumpDesktopShell(tester);
     expect(find.byType(DesktopShell), findsOneWidget);
     expect(find.text('Desktop home'), findsOneWidget);
     await tester.tap(find.byTooltip('Navigation öffnen'));
     await tester.pumpAndSettle();
+    final playerControl = find.byIcon(Icons.skip_previous_sharp);
+    final previous = tester.widget(playerControl);
+    bridge.playlistName = 'New playlist';
+    await userData.refreshLibrarySnapshot();
+    await tester.pumpAndSettle();
+    expect(find.text('New playlist'), findsOneWidget);
+    expect(tester.widget(playerControl), same(previous));
     await tester.tap(find.text('Entdecken'));
     await tester.pumpAndSettle();
     expect(find.text('Desktop explore'), findsOneWidget);

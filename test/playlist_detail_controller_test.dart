@@ -12,6 +12,7 @@ import 'package:mashin/features/core/core_userdata.dart';
 import 'package:mashin/features/playlist/playlist_detail_controller.dart';
 import 'package:mashin/features/playlist/playlist_detail_page_desktop.dart';
 import 'package:mashin/features/playlist/playlist_detail_page_mobile.dart';
+import 'package:mashin/features/shared/widgets/media_image.dart';
 
 void main() {
   setUp(() {
@@ -21,6 +22,76 @@ void main() {
     );
   });
   tearDown(PreferredProviderController.instance.reset);
+
+  for (final isDesktop in [false, true]) {
+    testWidgets(
+      'track updates reuse embedded playlist artwork, desktop=$isDesktop',
+      (tester) async {
+        final metadata = Completer<Playlist>();
+        final bridge = _PlaylistBridge(metadata: metadata);
+        final events = MashinCoreBridgeEvents(coreBridge: bridge);
+        final cover = MediaItemImage(
+          type: 'thumb',
+          path: 'data:image/jpeg;base64,${'A' * 131072}',
+          provider: 'builtin',
+          remotelyAccessible: false,
+        );
+        final reads = <ImageRequest>[];
+        MediaImage.configureImageLoader((request, _) async {
+          reads.add(request);
+          return const ImageReadSnapshot();
+        });
+        addTearDown(() async {
+          MediaImage.configureImageLoader(null);
+          events.dispose();
+          await bridge.updates.close();
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.dark(),
+            home: Scaffold(
+              body: isDesktop
+                  ? PlaylistDetailPageDesktop(
+                      coreBridge: bridge,
+                      coreEvents: events,
+                      itemId: '44',
+                      providerInstanceIdOrDomain: 'library',
+                    )
+                  : PlaylistDetailPageMobile(
+                      coreBridge: bridge,
+                      coreEvents: events,
+                      itemId: '44',
+                      providerInstanceIdOrDomain: 'library',
+                    ),
+            ),
+          ),
+        );
+        metadata.complete(
+          Playlist(
+            itemId: '44',
+            provider: 'library',
+            name: 'Mix',
+            isEditable: true,
+            uri: 'library://playlist/44',
+            metadata: MediaItemMetadata(genres: const [], images: [cover]),
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+        final initialReads = isDesktop ? 2 : 1;
+        expect(reads, hasLength(initialReads));
+        for (final request in reads) {
+          expect(request.image, same(cover));
+          expect(request.ownerUri, 'library://playlist/44');
+          expect(request.size, 512);
+        }
+        bridge.tracks.complete([]);
+        await tester.pumpAndSettle();
+        expect(reads, hasLength(initialReads));
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 
   test(
     'playlist favorite eligibility follows loaded dynamic metadata',

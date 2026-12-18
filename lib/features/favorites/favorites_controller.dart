@@ -4,12 +4,14 @@ import '../core/core_bridge.dart';
 import '../core/core_models.dart';
 import '../core/core_userdata.dart';
 
-/// Reads the Rust favorites snapshot before exposing its shared Flutter projection.
+/// Observes the session's favorites once its initial snapshot is available.
 class FavoritesController extends ChangeNotifier {
   FavoritesController({
     required this.coreBridge,
     required this.userDataController,
   }) {
+    _hasReadSnapshot = userDataController.hasCurrentLibrarySnapshot;
+    _isLoadingSnapshot = !_hasReadSnapshot;
     userDataController.favoritesChanges.addListener(_onUserDataChanged);
   }
 
@@ -17,18 +19,23 @@ class FavoritesController extends ChangeNotifier {
   final UserData userDataController;
 
   bool _isDisposed = false;
-  bool _isLoadingSnapshot = true;
-  bool _hasReadSnapshot = false;
+  late bool _isLoadingSnapshot;
+  late bool _hasReadSnapshot;
   bool _hasLoadError = false;
 
-  // Initial snapshot loading; live updates preserve already visible contents.
+  // A current snapshot already participates in live updates on the first frame.
   Future<void> load() async {
     if (_isDisposed) return;
+    if (_hasReadSnapshot &&
+        !_hasLoadError &&
+        userDataController.hasCurrentLibrarySnapshot) {
+      return;
+    }
     _isLoadingSnapshot = true;
     _hasLoadError = false;
     notifyListeners();
     try {
-      await userDataController.refreshLibrarySnapshot();
+      await userDataController.ensureLibrarySnapshot();
       if (!_isDisposed) _hasReadSnapshot = true;
     } catch (_) {
       if (!_isDisposed) _hasLoadError = true;
@@ -121,8 +128,9 @@ class FavoritesController extends ChangeNotifier {
   // Favorites
   bool isItemFavorite(MediaItem item) => item.favorite;
 
-  Future<void> setFavorite(MediaItem item, bool favorite) async {
-    await userDataController.setFavorite(<MediaItem>[item], favorite);
+  // Submit multi-selection as one native change and one optimistic projection.
+  Future<void> setFavorite(Iterable<MediaItem> items, bool isFavorite) async {
+    await userDataController.setFavorite(items, isFavorite);
   }
 
   Future<void> addTracksToPlaylist(

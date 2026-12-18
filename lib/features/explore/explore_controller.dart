@@ -59,6 +59,9 @@ class ExploreController extends ChangeNotifier {
   bool _isLoading = true;
   bool _hasLoadError = false;
   List<RecommendationFolder> _folders = const [];
+  final _foldersById = <String, List<RecommendationFolder>>{};
+  final _folderLoadingById = <String, bool>{};
+  final _itemsByFolderAndType = <(String, String?, Type), List<MediaItem>>{};
 
   // Lifecycle.
   @override
@@ -76,16 +79,32 @@ class ExploreController extends ChangeNotifier {
   bool get hasLoadError => _hasLoadError;
   bool get hasPageLoadError =>
       _hasLoadError || _snapshot.folders.any((folder) => folder.hasLoadError);
-  bool isFolderLoading(String itemId) => _snapshot.isFolderLoading(itemId);
+  bool isFolderLoading(String itemId) =>
+      _folderLoadingById[itemId] ?? _snapshot.isLoading;
   Listenable get readStatusListenable => _readStatusNotifier;
   bool isFolderRefreshing(String itemId) =>
       _recommendationStatus.isFolderRefreshing(_snapshot, itemId);
 
-  List<T> itemsForFolder<T extends MediaItem>(String itemId) => _folders
-      .where((folder) => folder.itemId == itemId)
-      .expand((folder) => folder.items)
-      .whereType<T>()
-      .toList(growable: false);
+  // Named charts combine providers. A genre row belongs to one source folder.
+  List<T> itemsForFolder<T extends MediaItem>(
+    String itemId, {
+    String? provider,
+  }) {
+    final folders = _foldersById[itemId];
+    if (folders == null) return List<T>.empty();
+    return _itemsByFolderAndType.putIfAbsent(
+          (itemId, provider, T),
+          () => List<T>.unmodifiable(
+            folders
+                .where(
+                  (folder) => provider == null || folder.provider == provider,
+                )
+                .expand((folder) => folder.items)
+                .whereType<T>(),
+          ),
+        )
+        as List<T>;
+  }
 
   List<RecommendationFolder> foldersWithPrefix(String prefix) => _folders
       .where((folder) => folder.itemId.startsWith(prefix))
@@ -141,6 +160,7 @@ class ExploreController extends ChangeNotifier {
       return;
     }
     final delta = snapshot.delta;
+    final updatedFolders = delta == null ? null : snapshot.folders.toSet();
     if (delta != null) {
       if (snapshot.revision == _snapshot.revision &&
           delta.sequence <= _recommendationSequence) {
@@ -177,40 +197,68 @@ class ExploreController extends ChangeNotifier {
     final previousByIdentity = {
       for (final folder in previous) (folder.provider, folder.itemId): folder,
     };
-    _folders = [
-      for (final folder in snapshot.folders)
-        _projectFolder(
-          folder,
-          previousByIdentity[(folder.provider, folder.itemId)],
-        ),
-      if (snapshot.isLoading || snapshot.hasLoadError)
-        for (final folder in previous)
-          if (!snapshot.folders.any(
-            (incoming) =>
-                incoming.provider == folder.provider &&
-                incoming.itemId == folder.itemId,
-          ))
-            folder,
-    ];
-    final hasChanges =
-        previous.length != _folders.length ||
-        _folders.indexed.any(
-          (entry) => !identical(entry.$2, previous[entry.$1]),
-        );
-    if (hasChanges || hadLoading != _isLoading || hadLoadError != _hasLoadError) {
+    // Deltas preserve unchanged source folders. Reuse their projections and
+    // retain missing sections only while the inventory is incomplete.
+    final next = <RecommendationFolder>[];
+    _folderLoadingById.clear();
+    for (final folder in snapshot.folders) {
+      _folderLoadingById[folder.itemId] =
+          folder.isLoading || (_folderLoadingById[folder.itemId] ?? false);
+      final retained = previousByIdentity.remove((
+        folder.provider,
+        folder.itemId,
+      ));
+      if (retained != null && updatedFolders?.contains(folder) == false) {
+        next.add(retained);
+      } else {
+        next.add(_projectFolder(folder, retained));
+      }
+    }
+    if (snapshot.isLoading || snapshot.hasLoadError) {
+      next.addAll(previousByIdentity.values);
+    }
+    final hasChanges = !listEquals(previous, next);
+    if (hasChanges) _replaceFolders(next);
+    if (hasChanges ||
+        hadLoading != _isLoading ||
+        hadLoadError != _hasLoadError) {
       notifyListeners();
     }
   }
 
-  // Favorite commands and updates.
-  Future<void> setFavorite(MediaItem item, bool favorite) async {
-    await userDataController?.setFavorite(<MediaItem>[item], favorite);
+  // Submit multi-selection as one native change and one optimistic projection.
+  Future<void> setFavorite(Iterable<MediaItem> items, bool isFavorite) async {
+    await userDataController?.setFavorite(items, isFavorite);
   }
 
   void refreshFavoriteStatuses() {
-    if (_isDisposed) return;
-    _folders = [for (final folder in _folders) _projectFolder(folder, null)];
+    if (_isDisposed || userDataController == null) return;
+    List<RecommendationFolder>? updated;
+    for (final (index, folder) in _folders.indexed) {
+      final items = _withFavoriteStatuses(folder.items);
+      if (identical(items, folder.items)) continue;
+      updated ??= _folders.toList(growable: false);
+      updated[index] = _folderWithItems(folder, items);
+    }
+    if (updated == null) return;
+    _replaceFolders(updated);
     notifyListeners();
+  }
+
+  // Providers can share a folder ID. Keep each typed list until the contributing
+  // folders or their relative order change.
+  void _replaceFolders(List<RecommendationFolder> next) {
+    final byId = <String, List<RecommendationFolder>>{};
+    for (final folder in next) {
+      (byId[folder.itemId] ??= []).add(folder);
+    }
+    _itemsByFolderAndType.removeWhere(
+      (key, _) => !listEquals(_foldersById[key.$1], byId[key.$1]),
+    );
+    _foldersById
+      ..clear()
+      ..addAll(byId);
+    _folders = next;
   }
 
   // Folder mapping.
@@ -218,7 +266,9 @@ class ExploreController extends ChangeNotifier {
     RecommendationFolder folder,
     RecommendationFolder? previous,
   ) {
-    final items = (folder.isLoading || folder.hasLoadError) && previous != null
+    final shouldRetainContents =
+        (folder.isLoading || folder.hasLoadError) && previous != null;
+    final items = shouldRetainContents
         ? previous.items
         : _withFavoriteStatuses(
             folder.items
@@ -229,31 +279,38 @@ class ExploreController extends ChangeNotifier {
                 )
                 .toList(growable: false),
           );
+    final tracks = shouldRetainContents
+        ? previous.playlistTracks
+        : folder.playlistTracks;
     if (previous != null &&
         previous.title == folder.title &&
         previous.subtitle == folder.subtitle &&
         previous.isLoading == folder.isLoading &&
         previous.hasLoadError == folder.hasLoadError &&
-        hasSameMediaListContent(previous.items, items)) {
+        hasSameMediaListContent(previous.items, items) &&
+        hasSameMediaListContent(previous.playlistTracks, tracks)) {
       return previous;
     }
+    return _folderWithItems(folder, items, playlistTracks: tracks);
+  }
+
+  RecommendationFolder _folderWithItems(
+    RecommendationFolder folder,
+    List<MediaItem> items, {
+    List<Track>? playlistTracks,
+  }) {
     return RecommendationFolder(
       itemId: folder.itemId,
       provider: folder.provider,
       title: folder.title,
       subtitle: folder.subtitle,
       items: items,
+      playlistTracks: playlistTracks ?? folder.playlistTracks,
       isLoading: folder.isLoading,
       hasLoadError: folder.hasLoadError,
     );
   }
 
-  List<T> _withFavoriteStatuses<T extends MediaItem>(List<T> items) {
-    final UserData? controller = userDataController;
-    return controller == null
-        ? items
-        : items
-              .map((T item) => controller.withFavoriteStatus(item))
-              .toList(growable: false);
-  }
+  List<T> _withFavoriteStatuses<T extends MediaItem>(List<T> items) =>
+      userDataController?.withFavoriteStatuses(items) ?? items;
 }

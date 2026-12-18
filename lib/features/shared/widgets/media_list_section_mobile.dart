@@ -46,7 +46,8 @@ class MediaListSectionMobile<T extends MediaItem> extends StatefulWidget {
 }
 
 class _MediaListSectionMobileState<T extends MediaItem>
-    extends State<MediaListSectionMobile<T>> {
+    extends State<MediaListSectionMobile<T>>
+    with AutomaticKeepAliveClientMixin {
   static const double _mobileChunkViewportFraction = 0.92;
   static const int _rowsPerColumn = 3;
   static const double _columnGap = 8;
@@ -54,63 +55,56 @@ class _MediaListSectionMobileState<T extends MediaItem>
   final PageController _mobileChunkPageController = PageController(
     viewportFraction: _mobileChunkViewportFraction,
   );
-  late final MobileSectionSelectionState _selectionController;
+  final _selectionController = MobileSectionSelectionState<T>();
 
-  // Selection and viewport lifecycle.
+  // Moving a selected shelf offscreen must not close its active menu.
+  @override
+  bool get wantKeepAlive => _selectionController.isSelectionModeActive;
+
   @override
   void initState() {
     super.initState();
-    _selectionController = MobileSectionSelectionState(
-      itemType: T,
-      onMenuTap: _showSelectionMenu,
-    );
-    _selectionController.addListener(_onSelectionChanged);
+    _updateSelectionItems();
+    _selectionController.addListener(updateKeepAlive);
   }
 
   @override
   void didUpdateWidget(covariant MediaListSectionMobile<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _selectionController.updateItemCount(widget.items.length);
+    _updateSelectionItems();
+    updateKeepAlive();
   }
 
   @override
   void dispose() {
     _mobileChunkPageController.dispose();
     _selectionController
-      ..removeListener(_onSelectionChanged)
-      ..disposeSelection()
+      ..removeListener(updateKeepAlive)
       ..dispose();
     super.dispose();
   }
 
-  // Selection menu commands.
-  void _showSelectionMenu() {
-    final ValueChanged<List<T>>? onSelectionMenuTap = widget.onSelectionMenuTap;
-    if (onSelectionMenuTap == null) {
-      return;
-    }
-    final List<T> selectedItems = _selectionController.selectedIndexes
-        .where((int index) => index >= 0 && index < widget.items.length)
-        .map((int index) => widget.items[index])
-        .toList(growable: false);
-    if (selectedItems.isNotEmpty) {
-      onSelectionMenuTap(selectedItems);
-    }
+  void _updateSelectionItems() {
+    _selectionController.updateItems(
+      widget.items,
+      onSelectionMenuTap: widget.onSelectionMenuTap,
+    );
   }
 
   // Playback commands.
   void _onPlayAllTap() {
     final MashinCoreBridgeApi? bridge = widget.coreBridge;
-    final List<MediaItem> playItems = _playableItems();
+    final playItems = playableItemsFrom<MediaItem>(
+      widget.items,
+      shouldStopAfterFirst: !_isTrackSection,
+    );
     if (bridge == null || playItems.isEmpty) {
       return;
     }
 
     unawaited(() async {
       try {
-        await bridge.queuePlayMedia(
-          _isTrackSection ? playItems : <MediaItem>[playItems.first],
-        );
+        await bridge.queuePlayMedia(playItems);
       } catch (_) {
         // Playback failures should not block header actions.
       }
@@ -119,7 +113,7 @@ class _MediaListSectionMobileState<T extends MediaItem>
 
   void _onShuffleAllTap() {
     final MashinCoreBridgeApi? bridge = widget.coreBridge;
-    final List<MediaItem> playItems = _playableItems();
+    final playItems = playableItemsFrom<MediaItem>(widget.items);
     if (bridge == null || playItems.isEmpty) {
       return;
     }
@@ -137,9 +131,7 @@ class _MediaListSectionMobileState<T extends MediaItem>
   Future<void> _playTracksFromIndex(int index) async {
     try {
       await widget.coreBridge?.queuePlayMedia(
-        playbackOrderFrom(widget.items, index)
-            .where(_isValidPlayable)
-            .toList(growable: false),
+        playableItemsFrom<MediaItem>(widget.items, startIndex: index),
       );
     } catch (_) {}
   }
@@ -151,21 +143,12 @@ class _MediaListSectionMobileState<T extends MediaItem>
 
   double get _rowGap => _isTrackSection ? 0 : _columnGap;
 
-  List<MediaItem> _playableItems() {
-    return widget.items.where(_isValidPlayable).toList(growable: false);
-  }
-
-  bool _isValidPlayable(MediaItem item) {
-    return item.canPlay &&
-        item.itemId.trim().isNotEmpty &&
-        item.provider.trim().isNotEmpty;
-  }
-
   int get _visibleColumnCount => (widget.items.length / _rowsPerColumn).ceil();
 
   // Section and row rendering.
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final bool hasTitle = widget.title.trim().isNotEmpty;
 
     return Column(
@@ -180,7 +163,9 @@ class _MediaListSectionMobileState<T extends MediaItem>
 
   Widget _buildHeader(BuildContext context) {
     final hasPlayableContent =
-        !widget.shouldShowLoadingPlaceholder && _playableItems().isNotEmpty;
+        widget.coreBridge != null &&
+        !widget.shouldShowLoadingPlaceholder &&
+        widget.items.any(canStartPlayback);
     return MobileSectionHeader(
       title: widget.title,
       itemCount: !widget.shouldShowLoadingPlaceholder && widget.items.isNotEmpty
@@ -233,15 +218,21 @@ class _MediaListSectionMobileState<T extends MediaItem>
 
   // The selection wrapper owns row gestures independently of child buttons.
   Widget _buildSelectableListTile(int index) {
-    if (_isTrackSection) return _buildTrackListTile(index);
+    if (_isTrackSection) {
+      return MobileSectionSelectionBuilder<T>(
+        selection: _selectionController,
+        index: index,
+        builder: (isSelected, isSelectionModeActive) => _buildTrackListTile(
+          index,
+          isSelected: isSelected,
+          isSelectionModeActive: isSelectionModeActive,
+        ),
+      );
+    }
     if (widget.items[index] is Playlist) return _buildMediaListTile(index);
-    return MobileSelectableSectionItem(
-      selectionModeActive: _selectionController.isSelectionModeActive,
-      isSelected: _selectionController.isSelected(index),
-      onLongPress: () =>
-          _selectionController.select(index, widget.items.length),
-      onToggleSelection: () =>
-          _selectionController.toggle(index, widget.items.length),
+    return MobileSelectableSectionItem.forIndex(
+      selection: _selectionController,
+      index: index,
       onTap: widget.onItemTap == null
           ? null
           : () => widget.onItemTap!(widget.items[index]),
@@ -256,22 +247,24 @@ class _MediaListSectionMobileState<T extends MediaItem>
   );
 
   // Track rows share the table's ink feedback while child buttons own actions.
-  Widget _buildTrackListTile(int index) {
+  Widget _buildTrackListTile(
+    int index, {
+    required bool isSelected,
+    required bool isSelectionModeActive,
+  }) {
     final item = widget.items[index];
     return _MobileListTrackTile(
       track: item as Track,
       isFirst: index % _rowsPerColumn == 0,
-      selectionModeActive: _selectionController.isSelectionModeActive,
-      isSelected: _selectionController.isSelected(index),
-      onLongPress: () =>
-          _selectionController.select(index, widget.items.length),
-      onTap: _selectionController.isSelectionModeActive
-          ? () => _selectionController.toggle(index, widget.items.length)
-          : widget.coreBridge != null && _isValidPlayable(item)
+      selectionModeActive: isSelectionModeActive,
+      isSelected: isSelected,
+      onLongPress: () => _selectionController.select(index),
+      onTap: isSelectionModeActive
+          ? () => _selectionController.toggle(index)
+          : widget.coreBridge != null && canStartPlayback(item)
           ? () => unawaited(_playTracksFromIndex(index))
           : null,
-      onToggleSelection: () =>
-          _selectionController.toggle(index, widget.items.length),
+      onToggleSelection: () => _selectionController.toggle(index),
       coreEvents: widget.coreEvents,
       onMoreTap: widget.onSelectionMenuTap == null
           ? null
@@ -284,13 +277,6 @@ class _MediaListSectionMobileState<T extends MediaItem>
     coreBridge: widget.coreBridge,
     onItemTap: widget.items[index] is Playlist ? widget.onItemTap : null,
   );
-
-  // Selection changes invalidate only the section's visible state.
-  void _onSelectionChanged() {
-    if (mounted) {
-      setState(() {});
-    }
-  }
 }
 
 class _MobileListTrackTile extends StatelessWidget {
@@ -351,7 +337,7 @@ class _MobileListTrackTile extends StatelessWidget {
                   child: Row(
                     children: [
                       MediaArtwork(
-                        coverUrl: track.imageUriForSize(80),
+                        item: track,
                         fallbackIcon: Icons.music_note_outlined,
                         size: 52,
                         radius: 8,

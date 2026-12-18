@@ -8,12 +8,12 @@ import '../../app/theme/app_theme.dart';
 import '../core/core_models.dart';
 import '../shared/context_menu/context_menu_controller.dart';
 import '../shared/context_menu/context_menu_tv.dart';
+import '../shared/context_menu/playlist_menu_actions.dart';
 import '../shared/selection/tv_section_selection.dart';
 import '../shared/widgets/media_formatting.dart';
 import '../shared/widgets/media_image.dart';
 import '../shared/widgets/media_section_tv.dart';
 import '../shared/widgets/session_media_tile_tv.dart';
-import '../shared/widgets/tv_action_button_style.dart';
 import 'playback_seek_slider.dart';
 import 'player_page_tv.dart';
 
@@ -331,17 +331,11 @@ class _NowPlayingTvState extends State<NowPlayingTv> {
     final action = await showTvContextMenu(
       context: context,
       title: 'Zu Wiedergabeliste hinzufügen',
-      actions: [
-        for (final playlist in userData.playlists.where(
-          (item) => item.isEditable,
-        ))
-          ContextMenuAction(
-            label: playlist.name,
-            icon: Icons.playlist_play_outlined,
-            onSelected: () =>
-                userData.addPlaylistTracks(playlist.itemId, [track]),
-          ),
-      ],
+      actions: PlaylistMenuActions(
+        playlists: userData.editablePlaylists,
+        tracks: [track],
+        addPlaylistTracks: userData.addPlaylistTracks,
+      ),
     );
     if (mounted && action != null) await _run(() async => action.onSelected());
   }
@@ -682,9 +676,7 @@ class _NowPlayingTvState extends State<NowPlayingTv> {
             button(
               Icons.add,
               'Zu Wiedergabeliste hinzufügen',
-              track != null &&
-                      (userData?.playlists.any((item) => item.isEditable) ??
-                          false)
+              track != null && (userData?.editablePlaylists.isNotEmpty ?? false)
                   ? () => _addToPlaylist(track)
                   : null,
             ),
