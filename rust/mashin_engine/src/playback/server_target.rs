@@ -281,15 +281,31 @@ impl ServerTarget {
             .projection
             .as_ref()
             .ok_or("remote queue is not active")?;
-        if !projection.is_synchronized() {
-            return Err("remote queue is synchronizing".into());
-        }
-        let client = self
+        let configuration = self
             .configuration
             .as_ref()
-            .ok_or("remote player is not configured")?
-            .connection
-            .client();
+            .ok_or("remote player is not configured")?;
+        let client = configuration.connection.client();
+        if !projection.is_synchronized() {
+            if !matches!(command, QueueCommand::PlayMedia { .. }) {
+                return Err("remote queue is synchronizing".into());
+            }
+            let check_target = projection.guard_target_lookup()?;
+            let player_id = configuration.player_id.clone();
+            self.pending_commands.push(Box::pin(async move {
+                check_target()?;
+                let queue = client
+                    .get_active_queue(&player_id)
+                    .await?
+                    .ok_or("MA player has no active queue")?;
+                check_target()?;
+                client
+                    .execute_queue_command(&queue.queue_id, command)
+                    .await
+                    .map_err(String::from)
+            }));
+            return Ok(());
+        }
         let queue_id = projection.queue().queue_id;
         self.pending_commands.push(Box::pin(async move {
             client

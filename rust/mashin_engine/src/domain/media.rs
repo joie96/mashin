@@ -55,6 +55,16 @@ where
     Option::<Vec<Item>>::deserialize(deserializer).map(Option::unwrap_or_default)
 }
 
+pub(crate) fn duration_seconds_from_number<Error: serde::de::Error>(
+    seconds: f64,
+) -> Result<u32, Error> {
+    if (0.0..=f64::from(u32::MAX)).contains(&seconds) {
+        Ok(seconds.trunc() as u32)
+    } else {
+        Err(Error::custom("duration is out of range"))
+    }
+}
+
 // One schema keeps typed values, field presence, serialization and partial merges in agreement.
 macro_rules! partial_media_model {
     ($(#[$attribute:meta])* $model:ident, $input:ident, $input_name:literal, $knowledge:ident {

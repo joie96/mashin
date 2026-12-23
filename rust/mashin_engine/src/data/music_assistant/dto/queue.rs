@@ -83,6 +83,37 @@ fn default_true() -> bool {
 #[cfg(test)]
 mod tests {
     use super::MusicAssistantQueue;
+    use crate::domain::media::MediaItem;
+
+    #[test]
+    fn deserializes_music_assistant_queue_with_float_durations() {
+        let queue: MusicAssistantQueue = serde_json::from_value(serde_json::json!({
+            "queue_id": "living-room",
+            "current_item": {
+                "queue_id": "living-room",
+                "queue_item_id": "track-1",
+                "name": "Track",
+                "duration": 273.0,
+                "streamdetails": {"provider": "test", "item_id": "track-1", "duration": 273.5},
+                "media_item": {
+                    "media_type": "track",
+                    "provider": "test",
+                    "item_id": "track-1",
+                    "name": "Track",
+                    "duration": 273.0
+                }
+            }
+        }))
+        .expect("deserialize durations in Music Assistant queue snapshot");
+
+        let item = queue.current_item.unwrap();
+        assert_eq!(item.duration, Some(273));
+        assert_eq!(item.streamdetails.unwrap().duration, Some(273));
+        let Some(MediaItem::Track(track)) = item.media_item else {
+            panic!("expected a track in the queue item");
+        };
+        assert_eq!(track.duration, 273);
+    }
 
     #[test]
     fn deserializes_music_assistant_queue_metadata_with_item_count() {

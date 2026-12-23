@@ -160,7 +160,7 @@ pub(crate) enum QueueOption {
 pub(crate) struct StreamDetails {
     pub(crate) provider: String,
     pub(crate) item_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_duration_seconds")]
     pub(crate) duration: Option<u32>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -169,7 +169,7 @@ pub(crate) struct QueueItem {
     pub(crate) queue_id: QueueId,
     pub(crate) queue_item_id: QueueItemId,
     pub(crate) name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_duration_seconds")]
     pub(crate) duration: Option<u32>,
     #[serde(default)]
     pub(crate) sort_index: u32,
@@ -183,6 +183,15 @@ pub(crate) struct QueueItem {
     pub(crate) index: u32,
     #[serde(default = "default_true")]
     pub(crate) available: bool,
+}
+
+fn deserialize_duration_seconds<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<f64>::deserialize(deserializer)?
+        .map(crate::domain::media::duration_seconds_from_number)
+        .transpose()
 }
 
 fn default_true() -> bool {

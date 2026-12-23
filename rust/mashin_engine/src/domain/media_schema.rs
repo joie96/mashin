@@ -124,6 +124,7 @@ macro_rules! media_schema {
             Track, TrackInput, "TrackInput", TrackKnowledge {
                 required { #[serde(flatten)] media: MediaItemFields }
                 partial {
+                    #[serde(deserialize_with = "deserialize_known_duration_seconds")]
                     duration: u32 = 0,
                     #[serde(deserialize_with = "deserialize_known_vec")]
                     artists: Vec<Artist> = Vec::new(),

@@ -100,6 +100,12 @@ fn deserialize_known_album_year<'de, Decoder: Deserializer<'de>>(
     deserialize_album_year(decoder).map(FieldKnowledge::Known)
 }
 
+fn deserialize_known_duration_seconds<'de, Decoder: Deserializer<'de>>(
+    decoder: Decoder,
+) -> Result<FieldKnowledge<u32>, Decoder::Error> {
+    duration_seconds_from_number(f64::deserialize(decoder)?).map(FieldKnowledge::Known)
+}
+
 #[derive(Deserialize)]
 struct PodcastInput {
     #[serde(flatten)]

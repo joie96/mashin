@@ -196,6 +196,30 @@ impl QueueController {
         Ok(mutation)
     }
 
+    // Target lookup may outlive the projection; bind it to the current connection.
+    pub(crate) fn guard_target_lookup(
+        &self,
+    ) -> Result<impl Fn() -> Result<(), String> + use<>, String> {
+        let state = self.state.clone();
+        let connection_revision = {
+            let state = state.lock().map_err(|_| "queue state lock poisoned")?;
+            if !state.is_connected || state.is_mutating {
+                return Err("remote queue is not ready for a media request".into());
+            }
+            state.connection_revision
+        };
+        Ok(move || {
+            let state = state.lock().map_err(|_| "queue state lock poisoned")?;
+            if !state.is_connected
+                || state.is_mutating
+                || state.connection_revision != connection_revision
+            {
+                return Err("remote queue changed during target lookup".into());
+            }
+            Ok(())
+        })
+    }
+
     // Read-only projections.
     pub(crate) fn queue(&self) -> Queue {
         self.state
@@ -496,6 +520,33 @@ fn project_remote_player(state: &QueueState) -> PlayerState {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn target_lookup_allows_refresh_but_rejects_connection_changes() {
+        let controller = QueueController {
+            state: Arc::new(Mutex::new(QueueState {
+                projection: QueueProjection::new(QueueId("player".into())),
+                player: None,
+                position: None,
+                player_revision: 0,
+                is_connected: true,
+                connection_revision: 0,
+                is_mutating: false,
+            })),
+            refresh_requested: Arc::new(Notify::new()),
+            worker: None,
+        };
+
+        assert!(!controller.is_synchronized());
+        assert!(controller.begin_mutation().is_err());
+        let check_target = controller.guard_target_lookup().unwrap();
+        assert!(check_target().is_ok());
+
+        controller.state.lock().unwrap().connection_revision += 1;
+        assert!(check_target().is_err());
+        controller.state.lock().unwrap().is_mutating = true;
+        assert!(controller.guard_target_lookup().is_err());
+    }
 
     #[test]
     fn local_bootstrap_keeps_raw_player_position() {

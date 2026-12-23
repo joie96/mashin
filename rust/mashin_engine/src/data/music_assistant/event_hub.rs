@@ -280,13 +280,25 @@ async fn connect_and_forward_events(
             Message::Close(_) => break,
             _ => continue,
         };
-        let Ok(payload) = serde_json::from_str::<Value>(&payload) else {
-            continue;
+        let payload = match serde_json::from_str::<Value>(&payload) {
+            Ok(payload) => payload,
+            Err(error) => {
+                EVENT_HUB_LOGGER.warn(format_args!(
+                    "Invalid Music Assistant event hub JSON: {:?} at line {}, column {}",
+                    error.classify(),
+                    error.line(),
+                    error.column()
+                ));
+                continue;
+            }
         };
-        let Some(event) = parse_event(payload) else {
-            continue;
-        };
-        let _ = event_sender.send(event);
+        match parse_event(payload) {
+            Ok(Some(event)) => {
+                let _ = event_sender.send(event);
+            }
+            Ok(None) => {}
+            Err(error) => EVENT_HUB_LOGGER.warn(error),
+        }
     }
     Err("Music Assistant event hub connection closed".to_string())
 }
@@ -322,47 +334,143 @@ fn websocket_url_for_music_assistant(base_url: &str) -> Result<String, String> {
     Ok(url.into())
 }
 
-fn parse_event(payload: Value) -> Option<ServerEvent> {
-    let event_name = payload.get("event")?.as_str()?.trim().to_ascii_lowercase();
-    let object_id = payload.get("object_id")?.as_str()?.trim();
-    if object_id.is_empty() {
-        return None;
+fn parse_event(payload: Value) -> Result<Option<ServerEvent>, String> {
+    if !payload.is_object() {
+        return Err("Invalid Music Assistant event hub message: expected a JSON object".into());
     }
+    let Some(event_name) = payload.get("event") else {
+        return Ok(None);
+    };
+    let event_name = event_name
+        .as_str()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .ok_or("Invalid Music Assistant event: expected a nonempty event name")?
+        .to_ascii_lowercase();
+    let object_id = payload
+        .get("object_id")
+        .and_then(Value::as_str)
+        .map(str::trim);
     let data = payload.get("data").cloned().unwrap_or(Value::Null);
-    match event_name.as_str() {
-        "favorite_updated" => Some(ServerEvent::FavoritesChanged),
-        "media_item_updated" if object_id.starts_with("library://playlist/") => {
+    let require_object_id = || {
+        object_id.filter(|id| !id.is_empty()).ok_or_else(|| {
+            format!("Invalid Music Assistant {event_name} event: expected a nonempty object_id")
+        })
+    };
+    let event = match event_name.as_str() {
+        "favorite_updated" => {
+            require_object_id()?;
+            Some(ServerEvent::FavoritesChanged)
+        }
+        "media_item_updated"
+            if object_id.is_some_and(|id| id.starts_with("library://playlist/")) =>
+        {
             Some(ServerEvent::PlaylistChanged(MediaId(
-                object_id
+                require_object_id()?
                     .trim_start_matches("library://playlist/")
                     .to_owned(),
             )))
         }
         "media_item_added" | "media_item_updated" | "media_item_deleted"
-            if object_id.starts_with("library://playlist/")
+            if object_id.is_some_and(|id| id.starts_with("library://playlist/"))
                 || data.get("media_type").and_then(Value::as_str) == Some("playlist") =>
         {
+            require_object_id()?;
             Some(ServerEvent::PlaylistsChanged)
         }
-        "queue_added" | "queue_updated" | "queue_settings_updated" => serde_json::from_value::<
-            crate::data::music_assistant::dto::queue::MusicAssistantQueue,
-        >(data)
-        .ok()
-        .map(Into::into)
-        .map(ServerEvent::QueueUpdated),
-        "queue_items_updated" => Some(ServerEvent::QueueItemsUpdated(QueueId(object_id.into()))),
-        "queue_removed" => Some(ServerEvent::QueueRemoved(QueueId(object_id.into()))),
+        "queue_added" | "queue_updated" | "queue_settings_updated" => {
+            require_object_id()?;
+            let queue = serde_json::from_value::<super::dto::queue::MusicAssistantQueue>(data)
+                .map_err(|error| event_data_error(&event_name, &error))?;
+            Some(ServerEvent::QueueUpdated(queue.into()))
+        }
+        "queue_items_updated" => Some(ServerEvent::QueueItemsUpdated(QueueId(
+            require_object_id()?.into(),
+        ))),
+        "queue_removed" => Some(ServerEvent::QueueRemoved(QueueId(
+            require_object_id()?.into(),
+        ))),
         "queue_time_updated" => Some(ServerEvent::QueueTimeUpdated {
-            queue_id: QueueId(object_id.into()),
-            elapsed_seconds: data.as_f64()?,
+            queue_id: QueueId(require_object_id()?.into()),
+            elapsed_seconds: data
+                .as_f64()
+                .ok_or("Invalid Music Assistant queue_time_updated event: expected numeric data")?,
         }),
-        "player_added" | "player_updated" => serde_json::from_value::<
-            crate::data::music_assistant::dto::player::MusicAssistantPlayer,
-        >(data)
-        .ok()
-        .map(Into::into)
-        .map(ServerEvent::PlayerUpdated),
-        "player_removed" => Some(ServerEvent::PlayerRemoved(PlayerId(object_id.into()))),
+        "player_added" | "player_updated" => {
+            require_object_id()?;
+            let player = serde_json::from_value::<super::dto::player::MusicAssistantPlayer>(data)
+                .map_err(|error| event_data_error(&event_name, &error))?;
+            Some(ServerEvent::PlayerUpdated(player.into()))
+        }
+        "player_removed" => Some(ServerEvent::PlayerRemoved(PlayerId(
+            require_object_id()?.into(),
+        ))),
         _ => None,
+    };
+    Ok(event)
+}
+
+fn event_data_error(event_name: &str, error: &serde_json::Error) -> String {
+    let message = error.to_string();
+    let reason = if message.starts_with("missing field ") {
+        message.as_str()
+    } else if message.starts_with("invalid type: ") {
+        "unexpected field type"
+    } else {
+        "invalid field value"
+    };
+    format!("Invalid Music Assistant {event_name} event data: {reason}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_event;
+    use crate::playback::server::ServerEvent;
+    use serde_json::json;
+
+    #[test]
+    fn reports_malformed_playback_events_without_payload_values() {
+        for (event, data, expected) in [
+            ("queue_updated", json!({}), "missing field `queue_id`"),
+            (
+                "player_updated",
+                json!({"player_id": {"private": "secret-value"}}),
+                "unexpected field type",
+            ),
+            (
+                "queue_time_updated",
+                json!("secret-value"),
+                "expected numeric data",
+            ),
+        ] {
+            let Err(error) = parse_event(json!({"event": event, "object_id": "id", "data": data}))
+            else {
+                panic!("expected a decode error for {event}");
+            };
+            assert!(error.contains(event));
+            assert!(error.contains(expected), "{error}");
+            assert!(!error.contains("secret-value"));
+        }
+    }
+
+    #[test]
+    fn dispatches_valid_events_and_ignores_unrelated_messages() {
+        assert!(matches!(parse_event(json!([])), Err(error) if error.contains("JSON object")));
+        assert!(matches!(
+            parse_event(json!({"event": "queue_items_updated", "object_id": "queue"})),
+            Ok(Some(ServerEvent::QueueItemsUpdated(queue_id))) if queue_id.as_str() == "queue"
+        ));
+        assert!(matches!(
+            parse_event(json!({"event": "queue_items_updated"})),
+            Err(error) if error.contains("object_id")
+        ));
+        assert!(matches!(
+            parse_event(json!({"event": "future_event"})),
+            Ok(None)
+        ));
+        assert!(matches!(
+            parse_event(json!({"message_id": "reply", "result": {}})),
+            Ok(None)
+        ));
     }
 }
