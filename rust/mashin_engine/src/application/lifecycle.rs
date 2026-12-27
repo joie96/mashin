@@ -38,17 +38,51 @@ impl Application {
             .command_serializer
             .lock()
             .map_err(|_| ApplicationError::internal("core command serializer lock poisoned"))?;
-        let mut coordinator = self
+        let coordinator = self
             .coordinator
             .lock()
             .map_err(|_| ApplicationError::internal("core coordinator lock poisoned"))?;
         let queue_before = coordinator.playback.queue();
         let player_state_before = coordinator.playback.player_state();
-        let restored = coordinator
-            .restore_persisted_session()
-            .map_err(ApplicationError::command_failed);
-        let should_load_session_data =
-            restored.as_ref().is_ok_and(|restored| *restored) && coordinator.user_data.is_none();
+        let candidate = if coordinator.session_configuration.is_some() {
+            None
+        } else {
+            coordinator.load_session_for_restore().map_err(ApplicationError::command_failed)?
+        };
+        let restored_generation = coordinator.session_generation;
+        drop(coordinator);
+        drop(_command_guard);
+
+        let is_rejected = candidate.as_ref().is_some_and(|session| {
+            let client = crate::data::music_assistant::client::MusicAssistantClient::new(
+                &session.music_assistant_url.0,
+                session.access_token.clone(),
+            );
+            self.runtime.block_on(client.is_session_rejected())
+        });
+
+        let _command_guard = self
+            .command_serializer
+            .lock()
+            .map_err(|_| ApplicationError::internal("core command serializer lock poisoned"))?;
+        let mut coordinator = self
+            .coordinator
+            .lock()
+            .map_err(|_| ApplicationError::internal("core coordinator lock poisoned"))?;
+        let restored = (|| {
+            if coordinator.session_generation == restored_generation {
+                if let Some(session) = candidate {
+                    if is_rejected {
+                        coordinator.logout()?;
+                    } else if coordinator.restore_session(session).is_err() {
+                        LOGGER.warn("Stored session could not be initialized; clearing local login data");
+                        coordinator.logout()?;
+                    }
+                }
+            }
+            Ok::<_, String>(coordinator.session_configuration.is_some())
+        })().map_err(ApplicationError::command_failed);
+        let should_load_session_data = restored == Ok(true) && coordinator.user_data.is_none();
         let accepted_generation = coordinator.session_generation;
         let events = collect_media_session_events(
             coordinator.media_session_state(),

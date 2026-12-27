@@ -10,7 +10,8 @@ use crate::domain::identifiers::UserId;
 use crate::domain::session::AccessToken;
 use crate::domain::settings::{default_local_output, DEFAULT_LOCAL_VOLUME};
 use crate::domain::settings::{
-    LogLevelPreference, LoginConfig, SelectedOutput, SessionConfig,
+    session_settings, LogLevelPreference, LoginConfig, SelectedOutput, SessionConfig,
+    SessionSettings,
 };
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -20,6 +21,9 @@ use tokio::task::{AbortHandle, JoinHandle};
 
 pub(crate) trait SessionStorage: Send {
     fn load_session(&self) -> Result<Option<SessionConfig>, String>;
+    fn load_session_settings(&self) -> Result<SessionSettings, String> {
+        self.load_session().map(|session| session_settings(session.as_ref()))
+    }
     fn save_session(&self, session: SessionConfig) -> Result<(), String>;
     fn clear_session(&self) -> Result<(), String>;
 }
@@ -311,13 +315,21 @@ impl ApplicationState {
         Ok(())
     }
 
-    pub(crate) fn restore_persisted_session(&mut self) -> Result<bool, String> {
-        if self.session_configuration.is_some() {
-            return Ok(true);
+    pub(crate) fn load_session_for_restore(&self) -> Result<Option<SessionConfig>, String> {
+        match self.session_storage.load_session() {
+            Ok(Some(session))
+                if session
+                    .access_token
+                    .as_ref()
+                    .is_some_and(|token| !token.as_str().trim().is_empty()) => Ok(Some(session)),
+            Ok(_) | Err(_) => {
+                self.session_storage.clear_session()?;
+                Ok(None)
+            }
         }
-        let Some(mut session) = self.session_storage.load_session()? else {
-            return Ok(false);
-        };
+    }
+
+    pub(crate) fn restore_session(&mut self, mut session: SessionConfig) -> Result<(), String> {
         session.selected_output = SelectedOutput::Local;
         crate::domain::settings::refresh_local_client_name(
             &mut session.local,
@@ -327,7 +339,7 @@ impl ApplicationState {
         crate::logging::set_minimum_level(session.log_level.as_str())?;
         self.invalidate_session_data();
         self.session_configuration = Some(session);
-        Ok(true)
+        Ok(())
     }
 
     pub(crate) fn commit_authenticated_session(
@@ -338,6 +350,11 @@ impl ApplicationState {
         if self.session_generation != expected_generation {
             return Err("session changed while authenticating".into());
         }
+        let mut session = session;
+        let settings = self.session_storage.load_session_settings()?;
+        session.theme = settings.theme;
+        session.accent_color = settings.accent_color;
+        session.log_level = settings.log_level;
         self.configure_session(session)
     }
 

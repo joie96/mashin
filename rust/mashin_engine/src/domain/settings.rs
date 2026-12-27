@@ -266,7 +266,7 @@ pub(crate) fn session_settings(session: Option<&SessionConfig>) -> SessionSettin
     let (music_assistant_url, username, audio_profile, theme, log_level) = match session {
         Some(session) => (
             session.music_assistant_url.0.clone(),
-            Some(session.username.clone()),
+            (!session.username.is_empty()).then(|| session.username.clone()),
             session.local.audio_profile,
             session.theme,
             session.log_level,

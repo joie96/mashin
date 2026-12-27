@@ -138,6 +138,53 @@ impl ConfigurationFile {
         self.write_document(&document)
     }
 
+    pub(crate) fn clear_session_identity(&self) -> Result<(), String> {
+        let mut document = self.read_document_for_session_cleanup()?;
+        let Some(session) = document.session.as_mut() else {
+            return Ok(());
+        };
+        if session.username.is_empty()
+            && session.user_id.is_none()
+            && session.selected_output == SelectedOutput::Local
+            && session.selected_remote_player_ids.is_empty()
+            && session.preferred_provider.is_none()
+        {
+            return Ok(());
+        }
+        session.username.clear();
+        session.user_id = None;
+        session.selected_output = SelectedOutput::Local;
+        session.selected_remote_player_ids.clear();
+        session.preferred_provider = None;
+        self.write_document(&document)
+    }
+
+    // Explicit cleanup can repair local session data without discarding readable app settings.
+    fn read_document_for_session_cleanup(&self) -> Result<ConfigurationDocument, String> {
+        let Some(contents) = self.read_contents()? else {
+            return Ok(ConfigurationDocument::default());
+        };
+        let Ok(mut json) = serde_json::from_slice::<serde_json::Value>(&contents) else {
+            let document = ConfigurationDocument::default();
+            self.write_document(&document)?;
+            return Ok(document);
+        };
+        if json.get("formatVersion").and_then(serde_json::Value::as_u64)
+            != Some(u64::from(CONFIGURATION_VERSION))
+        {
+            return Err("unsupported configuration version; the file was preserved".into());
+        }
+        if let Ok(document) = Self::decode_document(json.clone()) {
+            return Ok(document);
+        }
+        if let Some(root) = json.as_object_mut() {
+            root.remove("session");
+        }
+        let document = Self::decode_document(json)?;
+        self.write_document(&document)?;
+        Ok(document)
+    }
+
     // App preferences survive session replacement, rollback, and logout.
     pub(crate) fn get_update_channel(
         &self,
@@ -188,15 +235,23 @@ impl ConfigurationFile {
 
     // Serialization and replacement preserve unreadable or unsupported documents.
     fn read_document(&self) -> Result<ConfigurationDocument, String> {
-        let contents = match fs::read(self.path()?) {
-            Ok(contents) => contents,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(ConfigurationDocument::default());
-            }
-            Err(error) => return Err(format!("read configuration failed: {error}")),
+        let Some(contents) = self.read_contents()? else {
+            return Ok(ConfigurationDocument::default());
         };
-        let mut json: serde_json::Value = serde_json::from_slice(&contents)
+        let json = serde_json::from_slice(&contents)
             .map_err(|error| format!("decode app configuration: {error}"))?;
+        Self::decode_document(json)
+    }
+
+    fn read_contents(&self) -> Result<Option<Vec<u8>>, String> {
+        match fs::read(self.path()?) {
+            Ok(contents) => Ok(Some(contents)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => return Err(format!("read configuration failed: {error}")),
+        }
+    }
+
+    fn decode_document(mut json: serde_json::Value) -> Result<ConfigurationDocument, String> {
         if let Some(session) = json
             .get_mut("session")
             .and_then(serde_json::Value::as_object_mut)

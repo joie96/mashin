@@ -6,7 +6,7 @@ use crate::application::session::SessionStorage;
 use crate::configuration::{ConfigurationFile, SessionPreferences};
 use crate::domain::identifiers::UserId;
 use crate::domain::session::{AccessToken, MusicAssistantServerUrl};
-use crate::domain::settings::SessionConfig;
+use crate::domain::settings::{session_settings, SessionConfig, SessionSettings};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -79,6 +79,13 @@ impl SessionStorage for SplitSessionStorage {
         Ok(Some(preferences.into_session(credentials.access_token)))
     }
 
+    fn load_session_settings(&self) -> Result<SessionSettings, String> {
+        self.configuration.load().map(|preferences| {
+            let session = preferences.map(|preferences| preferences.into_session(None));
+            session_settings(session.as_ref())
+        })
+    }
+
     // A secure-store failure rolls back the file before runtime state can be committed.
     fn save_session(&self, session: SessionConfig) -> Result<(), String> {
         let credentials = serde_json::to_string(&SessionCredentials::from(&session))
@@ -97,9 +104,10 @@ impl SessionStorage for SplitSessionStorage {
         Ok(())
     }
 
-    // Signing out removes credentials, not the user's non-secret settings.
+    // Signing out removes the login identity, not the server address or app preferences.
     fn clear_session(&self) -> Result<(), String> {
-        self.credentials.clear()
+        self.credentials.clear()?;
+        self.configuration.clear_session_identity()
     }
 }
 
@@ -107,7 +115,7 @@ impl SessionStorage for SplitSessionStorage {
 mod tests {
     use super::*;
     use crate::configuration::tests::{session_config, TestDirectory};
-    use crate::domain::settings::UpdateChannel;
+    use crate::domain::settings::{SelectedOutput, UpdateChannel};
     use std::sync::{Arc, Mutex};
 
     #[derive(Default)]
@@ -174,7 +182,7 @@ mod tests {
         assert_eq!(store.load_session().unwrap(), None);
         let session = session_config();
         store.save_session(session.clone()).unwrap();
-        assert_eq!(store.load_session().unwrap(), Some(session));
+        assert_eq!(store.load_session().unwrap(), Some(session.clone()));
         let secure = credentials.read().unwrap().unwrap();
         assert!(secure.contains("secret-token"));
         assert!(!secure.contains("cacheBytes"));
@@ -184,7 +192,20 @@ mod tests {
         assert!(!config.contains("accessToken"));
         store.clear_session().unwrap();
         assert_eq!(store.load_session().unwrap(), None);
-        assert!(store.configuration.load().unwrap().is_some());
+        assert!(credentials.read().unwrap().is_none());
+        let settings = store.load_session_settings().unwrap();
+        assert_eq!(settings.music_assistant_url, session.music_assistant_url.0);
+        assert_eq!(settings.username, None);
+        let preferences = store.configuration.load().unwrap().unwrap();
+        assert_eq!(preferences.music_assistant_url, session.music_assistant_url);
+        assert_eq!(preferences.theme, session.theme);
+        assert!(preferences.username.is_empty());
+        assert!(preferences.user_id.is_none());
+        assert_eq!(preferences.selected_output, SelectedOutput::Local);
+        assert!(preferences.selected_remote_player_ids.is_empty());
+        assert!(preferences.preferred_provider.is_none());
+        store.save_session(session.clone()).unwrap();
+        assert_eq!(store.load_session().unwrap(), Some(session));
     }
 
     #[test]
@@ -257,6 +278,28 @@ mod tests {
         assert!(store.load_session().is_err());
         assert_eq!(credentials.read().unwrap(), original);
         assert_eq!(std::fs::read_to_string(path).unwrap(), "broken");
+    }
+
+    #[test]
+    fn clearing_an_unreadable_session_allows_a_fresh_login() {
+        let directory = TestDirectory::new();
+        let credentials = Arc::new(MemoryCredentials::default());
+        let store = store(&directory, &credentials);
+        let session = session_config();
+        let path = directory.0.join("config.json");
+        for document in ["broken", r#"{"formatVersion":1,"session":false,"updateChannel":"beta"}"#] {
+            store.save_session(session.clone()).unwrap();
+            std::fs::write(&path, document).unwrap();
+            assert!(store.load_session().is_err());
+            store.clear_session().unwrap();
+            assert!(credentials.read().unwrap().is_none());
+            assert_eq!(store.configuration.load().unwrap(), None);
+            if document.contains("updateChannel") {
+                assert_eq!(store.configuration.get_update_channel(UpdateChannel::Dev).unwrap(), UpdateChannel::Beta);
+            }
+            store.save_session(session.clone()).unwrap();
+            assert_eq!(store.load_session().unwrap(), Some(session.clone()));
+        }
     }
 
     #[test]

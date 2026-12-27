@@ -355,7 +355,8 @@ pub(super) mod tests {
             });
         coordinator.session_storage.save_session(session).unwrap();
 
-        assert!(coordinator.restore_persisted_session().unwrap());
+        let candidate = coordinator.load_session_for_restore().unwrap().unwrap();
+        coordinator.restore_session(candidate).unwrap();
         let restored = coordinator.session_configuration.as_ref().unwrap();
         assert_eq!(restored.selected_output, SelectedOutput::Local);
         assert_eq!(restored.selected_remote_player_ids, vec![remote_id]);
@@ -364,6 +365,80 @@ pub(super) mod tests {
             crate::playback::mode::PlaybackMode::Local
         );
         coordinator.playback.shutdown();
+    }
+
+    #[test]
+    fn restore_clears_rejected_tokens_but_preserves_them_when_the_server_fails() {
+        use crate::data::music_assistant::client::tests::server;
+        use serde_json::json;
+
+        for (status, should_restore) in [(401, false), (403, false), (503, true)] {
+            let (client, worker) = server(vec![("auth/me", json!({"test_http_status": status}))]);
+            let application = test_application();
+            let mut session = session_config();
+            session.music_assistant_url.0 = client.base_url().into();
+            application
+                .coordinator
+                .lock()
+                .unwrap()
+                .session_storage
+                .save_session(session.clone())
+                .unwrap();
+
+            let (is_restored, _) = application
+                .restore_persisted_session_and_collect_events()
+                .unwrap();
+            assert_eq!(is_restored, should_restore);
+            let coordinator = application.coordinator.lock().unwrap();
+            assert_eq!(coordinator.connection.is_some(), should_restore);
+            assert_eq!(
+                coordinator.session_storage.load_session().unwrap(),
+                should_restore.then_some(session)
+            );
+            drop(coordinator);
+            application.shutdown().unwrap();
+            assert_eq!(worker.join().unwrap()[0]["command"], "auth/me");
+        }
+    }
+
+    #[test]
+    fn a_rejected_session_can_be_replaced_by_a_new_login() {
+        use crate::application::commands::ApplicationCommand;
+        use crate::data::music_assistant::client::tests::server;
+        use serde_json::json;
+
+        let (client, worker) = server(vec![
+            ("auth/me", json!({"test_http_status": 401})),
+            ("auth/login", json!({
+                "access_token": "replacement-token",
+                "user": {"user_id": "replacement-user", "username": "replacement"}
+            })),
+            ("info", json!({
+                "server_id": "test-server", "server_version": "2.11.1",
+                "schema_version": 133, "min_supported_schema_version": 1
+            })),
+        ]);
+        let application = test_application();
+        let mut session = session_config();
+        session.music_assistant_url.0 = client.base_url().into();
+        {
+            let coordinator = application.coordinator.lock().unwrap();
+            coordinator.session_storage.save_session(session).unwrap();
+        }
+        assert!(!application.restore_persisted_session_and_collect_events().unwrap().0);
+        application.execute_command(ApplicationCommand::Login {
+            music_assistant_url: client.base_url().into(),
+            username: "replacement".into(),
+            password: "synthetic-password".into(),
+        }).unwrap();
+        let coordinator = application.coordinator.lock().unwrap();
+        let persisted = coordinator.session_storage.load_session().unwrap().unwrap();
+        assert_eq!(persisted.username, "replacement");
+        assert_eq!(persisted.access_token.unwrap().as_str(), "replacement-token");
+        drop(coordinator);
+        application.shutdown().unwrap();
+        let requests = worker.join().unwrap();
+        assert_eq!(requests[1]["command"], "auth/login");
     }
 
     #[test]

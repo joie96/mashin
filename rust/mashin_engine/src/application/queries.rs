@@ -240,11 +240,10 @@ impl Application {
         if let Some(session) = coordinator.session_configuration.as_ref() {
             return Ok(session_settings(Some(session)));
         }
-        let persisted_session = coordinator
+        coordinator
             .session_storage
-            .load_session()
-            .map_err(ApplicationError::command_failed)?;
-        Ok(session_settings(persisted_session.as_ref()))
+            .load_session_settings()
+            .map_err(ApplicationError::command_failed)
     }
 
     pub(crate) fn read_player_state(&self) -> Result<PlayerState, ApplicationError> {

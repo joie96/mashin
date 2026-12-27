@@ -59,7 +59,16 @@ impl Application {
                 username,
                 password,
             } => {
-                let generation = self.query_context()?.generation;
+                let generation = {
+                    let coordinator = self.coordinator.lock().map_err(|_| {
+                        ApplicationError::internal("core coordinator lock poisoned")
+                    })?;
+                    if coordinator.session_configuration.is_none() {
+                        coordinator.session_storage.clear_session()
+                            .map_err(ApplicationError::command_failed)?;
+                    }
+                    coordinator.session_generation
+                };
                 let session = self
                     .runtime
                     .block_on(super::session::authenticate(

@@ -199,6 +199,17 @@ impl MusicAssistantClient {
         self.get_server_info().await.is_ok()
     }
 
+    pub(crate) async fn is_session_rejected(&self) -> bool {
+        matches!(
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                self.execute_http_command::<Value>("auth/me", json!({})),
+            )
+            .await,
+            Ok(Err(HttpCommandError::Http { status: 401 | 403, .. }))
+        )
+    }
+
     pub(crate) async fn get_current_user(&self) -> Result<MusicAssistantUser, String> {
         self.execute_command("auth/me", json!({})).await
     }
