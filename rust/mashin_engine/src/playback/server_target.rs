@@ -1,6 +1,6 @@
 //! Shared player commands and server-owned queue projection; never owns local audio.
 
-use crate::domain::identifiers::{PlayerId, QueueItemId};
+use crate::domain::identifiers::{PlayerId, QueueId, QueueItemId};
 use crate::domain::media::MediaItem;
 use crate::playback::backend::PlaybackCommand;
 use crate::playback::mode::PlaybackMode;
@@ -286,19 +286,39 @@ impl ServerTarget {
             .as_ref()
             .ok_or("remote player is not configured")?;
         let client = configuration.connection.client();
+        if configuration.mode == PlaybackMode::Remote
+            && matches!(
+                command,
+                QueueCommand::PlayMedia {
+                    option: QueueOption::Play | QueueOption::Replace,
+                    ..
+                }
+            )
+        {
+            let check_request = projection.guard_media_request()?;
+            let player_queue_id = QueueId(configuration.player_id.0.clone());
+            self.pending_commands.push(Box::pin(async move {
+                check_request()?;
+                client
+                    .execute_queue_command(&player_queue_id, command)
+                    .await
+                    .map_err(String::from)
+            }));
+            return Ok(());
+        }
         if !projection.is_synchronized() {
             if !matches!(command, QueueCommand::PlayMedia { .. }) {
                 return Err("remote queue is synchronizing".into());
             }
-            let check_target = projection.guard_target_lookup()?;
+            let check_request = projection.guard_media_request()?;
             let player_id = configuration.player_id.clone();
             self.pending_commands.push(Box::pin(async move {
-                check_target()?;
+                check_request()?;
                 let queue = client
                     .get_active_queue(&player_id)
                     .await?
                     .ok_or("MA player has no active queue")?;
-                check_target()?;
+                check_request()?;
                 client
                     .execute_queue_command(&queue.queue_id, command)
                     .await
@@ -327,5 +347,152 @@ impl ServerTarget {
 impl Drop for ServerTarget {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::music_assistant::client::tests::{server, server_with_request_handler};
+    use crate::playback::server::{PlaybackServer, ServerEvent};
+    use serde_json::json;
+    use std::time::Duration;
+    use tokio::sync::{broadcast, oneshot};
+
+    struct TestConnection {
+        client: Arc<dyn PlaybackServer>,
+        events: broadcast::Sender<ServerEvent>,
+    }
+
+    impl PlaybackConnection for TestConnection {
+        fn server_url(&self) -> String {
+            String::new()
+        }
+
+        fn client(&self) -> Arc<dyn PlaybackServer> {
+            self.client.clone()
+        }
+
+        fn acquire_playback(
+            &self,
+            _runtime: &Handle,
+        ) -> Result<(broadcast::Receiver<ServerEvent>, bool), String> {
+            Ok((self.events.subscribe(), true))
+        }
+
+        fn release_playback(&self) {}
+    }
+
+    fn remote_target(client: impl PlaybackServer + 'static) -> ServerTarget {
+        let mut target = ServerTarget::new();
+        target
+            .configure(ServerTargetConfiguration {
+                player_id: PlayerId("speaker".into()),
+                mode: PlaybackMode::Remote,
+                connection: Arc::new(TestConnection {
+                    client: Arc::new(client),
+                    events: broadcast::channel(4).0,
+                }),
+                runtime: Handle::current(),
+            })
+            .unwrap();
+        target.activate().unwrap();
+        target
+    }
+
+    fn track() -> MediaItem {
+        serde_json::from_value(json!({
+            "media_type": "track", "item_id": "new", "name": "New", "provider": "library"
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn remote_media_starts_even_when_the_active_queue_cannot_be_parsed() {
+        let (snapshot_requested, snapshot_request) = oneshot::channel();
+        let mut snapshot_requested = Some(snapshot_requested);
+        let (client, worker) = server_with_request_handler(
+            vec![
+                (
+                    "player_queues/get_active_queue",
+                    json!({"queue_id": "group", "current_item": false}),
+                ),
+                ("player_queues/play_media", json!(null)),
+                ("player_queues/play_media", json!(null)),
+            ],
+            move |request| {
+                if request["command"] == "player_queues/get_active_queue" {
+                    snapshot_requested.take().unwrap().send(()).unwrap();
+                }
+            },
+        );
+        let mut target = remote_target(client);
+        tokio::time::timeout(Duration::from_secs(2), snapshot_request)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(target.play_queue_index(0).is_err());
+        for option in [QueueOption::Play, QueueOption::Replace] {
+            target
+                .queue_play_media(vec![track()], option, None, false)
+                .unwrap();
+            let command = target.take_pending_commands().pop().unwrap();
+            tokio::time::timeout(Duration::from_secs(2), command)
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        let requests = worker.join().unwrap();
+        assert_eq!(requests[1]["args"]["queue_id"], "speaker");
+        assert_eq!(requests[1]["args"]["option"], "play");
+        assert_eq!(requests[2]["args"]["queue_id"], "speaker");
+        assert_eq!(requests[2]["args"]["option"], "replace");
+    }
+
+    #[tokio::test]
+    async fn remote_media_targets_the_selected_player_but_queue_edits_target_the_group() {
+        let mut responses = Vec::new();
+        for _ in 0..2 {
+            responses.extend([
+                ("player_queues/get_active_queue", json!({"queue_id": "group"})),
+                (
+                    "players/get",
+                    json!({
+                        "player_id": "speaker", "name": "Speaker", "provider": "test",
+                        "type": "player", "available": true,
+                        "device_info": {"model": "model", "manufacturer": "manufacturer"}
+                    }),
+                ),
+                ("player_queues/items", json!([])),
+            ]);
+        }
+        responses.extend([
+            ("player_queues/play_media", json!(null)),
+            ("player_queues/play_index", json!(null)),
+        ]);
+        let (client, worker) = server(responses);
+        let mut target = remote_target(client);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !target.projection.as_ref().unwrap().is_synchronized() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        target
+            .queue_play_media(vec![track()], QueueOption::Play, None, false)
+            .unwrap();
+        target.play_queue_index(0).unwrap();
+        for command in target.take_pending_commands() {
+            tokio::time::timeout(Duration::from_secs(2), command)
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        let requests = worker.join().unwrap();
+        assert_eq!(requests[6]["command"], "player_queues/play_media");
+        assert_eq!(requests[6]["args"]["queue_id"], "speaker");
+        assert_eq!(requests[7]["command"], "player_queues/play_index");
+        assert_eq!(requests[7]["args"]["queue_id"], "group");
     }
 }

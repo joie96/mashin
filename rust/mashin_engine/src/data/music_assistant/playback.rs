@@ -15,6 +15,7 @@ use crate::playback::server::{
 use crate::playback::server::{ServerPlayer, ServerQueue};
 use futures_util::future::BoxFuture;
 use rand::seq::SliceRandom;
+use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -186,7 +187,7 @@ impl MusicAssistantClient {
         &self,
         player_id: &PlayerId,
     ) -> Result<MusicAssistantPlayer, String> {
-        self.execute_command("players/get", json!({"player_id": player_id}))
+        self.execute_playback_read("players/get", json!({"player_id": player_id}))
             .await
     }
 
@@ -194,7 +195,7 @@ impl MusicAssistantClient {
         &self,
         player_id: &PlayerId,
     ) -> Result<Option<MusicAssistantQueue>, String> {
-        self.execute_command(
+        self.execute_playback_read(
             "player_queues/get_active_queue",
             json!({"player_id": player_id}),
         )
@@ -214,11 +215,37 @@ impl MusicAssistantClient {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<QueueItem>, String> {
-        self.execute_command(
+        self.execute_playback_read(
             "player_queues/items",
             json!({ "queue_id": queue_id, "limit": limit, "offset": offset }),
         )
         .await
+    }
+
+    async fn execute_playback_read<Response: DeserializeOwned>(
+        &self,
+        command: &str,
+        arguments: Value,
+    ) -> Result<Response, String> {
+        let response: Value = self
+            .execute_http_command(command, arguments)
+            .await
+            .map_err(|error| {
+                let reason = match error {
+                    HttpCommandError::InvalidArguments { .. } => "invalid arguments".into(),
+                    HttpCommandError::Http { status, .. } => format!("HTTP {status}"),
+                    HttpCommandError::Transport {
+                        is_timeout: true, ..
+                    } => "request timed out".into(),
+                    HttpCommandError::Transport { .. } => "transport failed".into(),
+                    HttpCommandError::InvalidResponse { .. } => "invalid JSON".into(),
+                };
+                format!("Music Assistant command '{command}': {reason}")
+            })?;
+        serde_path_to_error::deserialize(response).map_err(|error| {
+            let path = error.path().to_string();
+            format!("Music Assistant command '{command}' returned invalid data at {path}")
+        })
     }
 }
 fn queue_command_request(
@@ -294,6 +321,26 @@ mod command_tests {
     use super::*;
     use crate::domain::media::MediaItem;
     use crate::playback::models::QueueOption;
+
+    #[tokio::test]
+    async fn queue_decode_error_reports_the_endpoint_and_field_without_its_value() {
+        let (client, worker) = super::super::client::tests::server(vec![(
+            "player_queues/get_active_queue",
+            json!({"queue_id": "group", "current_item": {
+                "queue_id": "group", "queue_item_id": "track", "name": "Track",
+                "duration": "private-response-value"
+            }}),
+        )]);
+        let error = client
+            .get_active_queue(&PlayerId("speaker".into()))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error,
+            "Music Assistant command 'player_queues/get_active_queue' returned invalid data at current_item.duration"
+        );
+        worker.join().unwrap();
+    }
 
     #[test]
     fn autoplay_replaces_upcoming_tracks_without_a_start_item() {

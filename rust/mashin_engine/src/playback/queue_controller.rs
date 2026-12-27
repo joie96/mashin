@@ -2,6 +2,7 @@
 //! The worker owns snapshot ordering; callers can only issue MA commands or read snapshots.
 
 use crate::domain::identifiers::{PlayerId, QueueId, QueueItemId};
+use crate::logging::Logger;
 use crate::playback::mode::PlaybackMode;
 use crate::playback::models::PlayState;
 use crate::playback::models::{MediaSessionState, PlaybackConnectionState, PlayerState, Queue};
@@ -13,6 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{broadcast, Notify};
 use tokio::task::JoinHandle;
+
+static LOGGER: Logger = Logger::new(module_path!());
 
 struct QueueState {
     projection: QueueProjection,
@@ -196,8 +199,8 @@ impl QueueController {
         Ok(mutation)
     }
 
-    // Target lookup may outlive the projection; bind it to the current connection.
-    pub(crate) fn guard_target_lookup(
+    // Deferred media requests must not outlive their playback connection.
+    pub(crate) fn guard_media_request(
         &self,
     ) -> Result<impl Fn() -> Result<(), String> + use<>, String> {
         let state = self.state.clone();
@@ -214,7 +217,7 @@ impl QueueController {
                 || state.is_mutating
                 || state.connection_revision != connection_revision
             {
-                return Err("remote queue changed during target lookup".into());
+                return Err("remote queue changed before the media request was sent".into());
             }
             Ok(())
         })
@@ -291,6 +294,7 @@ async fn run_projection(
         >,
     > = None;
     let mut retry_at = tokio::time::Instant::now();
+    let mut last_snapshot_error = None;
     loop {
         let should_refresh = {
             let state = state.lock().unwrap_or_else(|error| error.into_inner());
@@ -386,6 +390,7 @@ async fn run_projection(
                 snapshot = None;
                 match result {
                     (request, player_revision, Ok(response)) => {
+                        last_snapshot_error = None;
                         let mut state = state.lock().unwrap_or_else(|error| error.into_inner());
                         if !state.is_connected || request != state.projection.begin_snapshot() {
                             continue;
@@ -404,7 +409,11 @@ async fn run_projection(
                             }
                         }
                     }
-                    _ => {
+                    (_, _, Err(error)) => {
+                        if last_snapshot_error.as_ref() != Some(&error) {
+                            LOGGER.warn(format!("Queue snapshot failed: {error}"));
+                            last_snapshot_error = Some(error);
+                        }
                         retry_at = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
                     }
                 }
@@ -522,7 +531,7 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn target_lookup_allows_refresh_but_rejects_connection_changes() {
+    fn media_request_guard_allows_refresh_but_rejects_connection_changes() {
         let controller = QueueController {
             state: Arc::new(Mutex::new(QueueState {
                 projection: QueueProjection::new(QueueId("player".into())),
@@ -539,13 +548,13 @@ mod tests {
 
         assert!(!controller.is_synchronized());
         assert!(controller.begin_mutation().is_err());
-        let check_target = controller.guard_target_lookup().unwrap();
-        assert!(check_target().is_ok());
+        let check_request = controller.guard_media_request().unwrap();
+        assert!(check_request().is_ok());
 
         controller.state.lock().unwrap().connection_revision += 1;
-        assert!(check_target().is_err());
+        assert!(check_request().is_err());
         controller.state.lock().unwrap().is_mutating = true;
-        assert!(controller.guard_target_lookup().is_err());
+        assert!(controller.guard_media_request().is_err());
     }
 
     #[test]
