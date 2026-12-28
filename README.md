@@ -39,6 +39,10 @@ systems that support custom browse actions, the three-dot menu opens options
 for that track. Play it on its own, start a radio mix, queue it next or last,
 or add it to or remove it from favorites.
 
+Disconnecting Android Auto pauses playback on the phone. Remote speakers keep
+playing. When you reconnect, Android Auto's setting for starting music
+automatically determines whether it sends a Play command.
+
 ## Local Data
 
 Application data lives in `%LOCALAPPDATA%/Mashin` on Windows and

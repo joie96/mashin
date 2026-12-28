@@ -12,6 +12,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
@@ -61,6 +62,21 @@ class RustSessionPlayerTest {
         player.play()
         assertEquals(listOf("browse:track:test:new"), starts)
         assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun reconnectPlayIsForwardedWhileRustIsStillPausing() {
+        val playing = PlaybackSnapshot.empty().copy(
+            mediaItems = listOf(media("queue-1")), status = PlaybackStatus.Playing, positionMillis = 1234,
+        )
+        player.updateState(playing)
+        player.updateState(PlaybackSessionActions.projectPendingRequests(
+            playing, listOf(PlaybackRequest(PlaybackCommandKind.TransportPause)),
+        ))
+        assertFalse(player.playWhenReady)
+        assertTrue(requests.isEmpty())
+        player.play()
+        assertEquals(listOf(PlaybackRequest(PlaybackCommandKind.TransportPlay)), requests)
     }
 
     @Test
@@ -118,6 +134,7 @@ class RustSessionPlayerTest {
                 {"media_type":"track","item_id":"server-track","provider":"test","name":"Existing"}}]}
         """))
         player.updateState(snapshot)
+        assertNull(player.getMediaItemAt(0).mediaMetadata.extras)
         invokeCommand("handleSetMediaItems", snapshot.mediaItems, 0, C.TIME_UNSET).get()
         val media = JSONObject(requests.single().arguments).getJSONObject("request").getJSONArray("mediaItems")
         assertEquals("server-track", media.getJSONObject(0).getString("item_id"))
@@ -207,6 +224,28 @@ class RustSessionPlayerTest {
         player.updateState(snapshot.copy(status = PlaybackStatus.Playing))
         assertSame(playlist, projectedPlaylist())
         assertTrue(player.playWhenReady)
+    }
+
+    @Test
+    fun lateQueueReorderReachesMedia3EvenWhileTheSameTrackIsPlaying() {
+        val initial = PlaybackSnapshot.empty().copy(status = PlaybackStatus.Playing,
+            mediaItems = listOf(media("a"), media("b"), media("c")), currentIndex = 1, currentQueueItemId = "b")
+        player.updateState(initial)
+        var changes = 0
+        player.addListener(object : Player.Listener {
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                changes++
+            }
+        })
+        val refresh = PlaybackSnapshotRefresh({}, player::updateState)
+        refresh.requestRefresh()
+        refresh.requestRefresh()
+        refresh.onReadCompleted(initial)
+        refresh.onReadCompleted(initial.copy(mediaItems = listOf(media("c"), media("b"), media("a"))))
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(1, changes)
+        assertEquals("b", player.currentMediaItem?.mediaId)
+        assertEquals(listOf("c", "b", "a"), (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId })
     }
 
     @Test

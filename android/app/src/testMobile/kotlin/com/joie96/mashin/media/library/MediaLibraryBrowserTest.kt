@@ -159,6 +159,33 @@ class MediaLibraryBrowserTest {
         assertTrue(requests.isEmpty())
     }
 
+    // Only automotive controllers must receive complete lists regardless of the previous offset.
+    @Test
+    fun autoOpensEachTrackListAtTheBeginningWhileOtherBrowsersKeepPaging() {
+        val callback = PlaybackSessionCallback("com.joie96.mashin", browser) { error("Unexpected session command") }
+        val playlists = JSONArray()
+        for (name in listOf("first", "second")) {
+            playlists.put(item(name, "playlist"))
+            results["playlistTracks:$name"] = JSONArray().apply {
+                repeat(100) { put(item("$name-$it", "track")) }
+            }
+        }
+        userData = JSONObject().put("playlists", playlists)
+        val parents = children("node:playlists")
+        val first = checkNotNull(callback.onGetChildren(session, controller, parents.first().mediaId, 0, 1000, null)
+            .get(5, TimeUnit.SECONDS).value)
+        assertEquals("first-99", first.last().mediaMetadata.title)
+        callback.onUnsubscribe(session, controller, parents.first().mediaId).get()
+        val second = checkNotNull(callback.onGetChildren(session, controller, parents.last().mediaId, 8, 10, null)
+            .get(5, TimeUnit.SECONDS).value)
+        assertEquals(listOf("Abspielen", "Zufällige Wiedergabe", "second-0"), second.take(3).map { it.mediaMetadata.title })
+        assertEquals("second-99", second.last().mediaMetadata.title)
+        val other = MediaSession.ControllerInfo.createTestOnlyControllerInfo("other", 2, 1001, 0, 0, true, Bundle.EMPTY, true)
+        val page = checkNotNull(callback.onGetChildren(session, other, parents.last().mediaId, 8, 10, null)
+            .get(5, TimeUnit.SECONDS).value)
+        assertEquals(second.subList(80, 90), page)
+    }
+
     // Discover categories preserve the Flutter feed order and expose their actual media.
     @Test
     fun paginationMaterializesOnlyRequestedTracksAndReusesUnchangedProjections() {

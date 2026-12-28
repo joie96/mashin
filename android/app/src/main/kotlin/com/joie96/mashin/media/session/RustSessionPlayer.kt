@@ -267,9 +267,7 @@ internal class RustSessionPlayer(
     }
 
     // Resolve existing queue identities from the canonical playback snapshot.
-    private fun resolveMediaItem(mediaId: String): JSONObject? = snapshot.mediaItems
-        .firstOrNull { it.mediaId == mediaId }?.mediaMetadata?.extras
-        ?.getString(PlaybackSnapshotMapper.SERIALIZED_MEDIA_ITEM_KEY)?.let(::JSONObject)
-        ?: resolveLibraryMediaItem(mediaId)
+    private fun resolveMediaItem(mediaId: String): JSONObject? =
+        snapshot.serializedMediaByQueueId[mediaId]?.let(::JSONObject) ?: resolveLibraryMediaItem(mediaId)
 }
 

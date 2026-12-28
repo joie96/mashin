@@ -26,6 +26,7 @@ import com.joie96.mashin.media.session.PlaybackSessionActions
 import com.joie96.mashin.media.session.PlaybackSessionCommands
 import com.joie96.mashin.media.session.PlaybackSnapshot
 import com.joie96.mashin.media.session.PlaybackSnapshotMapper
+import com.joie96.mashin.media.session.PlaybackSnapshotRefresh
 import com.joie96.mashin.media.session.RustSessionPlayer
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -49,6 +50,7 @@ class PlaybackService : MediaLibraryService() {
     private var browser: MediaLibraryBrowser? = null
     private lateinit var notificationProvider: PlaybackNotificationProvider
     private lateinit var audioFocus: PlaybackAudioFocus
+    private lateinit var androidAutoConnection: AndroidAutoConnection
     private var coreSnapshot = PlaybackSnapshot.empty()
     private var snapshot = coreSnapshot
     private var artworkRevision = 0L
@@ -56,7 +58,7 @@ class PlaybackService : MediaLibraryService() {
     private var hasRestoredSession = false
     private var pendingPlaybackStarts = 0
     private var notificationUpdateGeneration = 0L
-    private var isSnapshotRefreshQueued = false
+    private val snapshotRefresh = PlaybackSnapshotRefresh(::scheduleSnapshotRead, ::applySnapshot)
     @Volatile private var isCoreReady = false
     private var isProcessingCommand = false
     private var isProcessingPlaybackStart = false
@@ -77,9 +79,7 @@ class PlaybackService : MediaLibraryService() {
         Log.d(TAG, "Creating playback service")
         notificationProvider = PlaybackNotificationProvider(this)
         setMediaNotificationProvider(notificationProvider)
-        audioFocus = PlaybackAudioFocus(this) {
-            dispatchCoreCommand(PlaybackRequest(PlaybackCommandKind.TransportPause))
-        }
+        audioFocus = PlaybackAudioFocus(this, ::pauseLocalPlayback)
         RustCoreBridge.initializeCore(applicationContext)
         val initializedBrowser = MediaLibraryBrowser(applicationContext, query = { kind, argument ->
             if (kind == "getUserData" && !isCoreReady) null else RustCoreBridge.query(kind, argument)
@@ -96,6 +96,7 @@ class PlaybackService : MediaLibraryService() {
         mediaLibrarySession = session
         addSession(session)
         PlaybackSessionLifecycle.shared.attachSession { stopSelf() }
+        androidAutoConnection = AndroidAutoConnection(this, ::pauseLocalPlayback)
         setListener(object : androidx.media3.session.MediaSessionService.Listener {
             override fun onForegroundServiceStartNotAllowedException() {
                 Log.e(TAG, "Foreground playback was rejected by Android")
@@ -150,6 +151,7 @@ class PlaybackService : MediaLibraryService() {
         pendingCommands.forEach { it.completion.set(failedResult("Playback service disconnected")) }
         pendingCommands.clear()
         RustCoreBridge.stopObservingEvents()
+        androidAutoConnection.close()
         audioFocus.release()
         if (wakeLock.isHeld) wakeLock.release()
         browser?.close()
@@ -169,6 +171,15 @@ class PlaybackService : MediaLibraryService() {
             } catch (error: Exception) {
                 Log.e(TAG, "Native shutdown failed", error)
             }
+        }
+    }
+
+    // Focus loss and projection loss can arrive together, including during a pending start.
+    private fun pauseLocalPlayback() {
+        if (isDestroyed) return
+        val requests = listOfNotNull(executingRequest) + pendingCommands.map { it.request }
+        if (PlaybackSessionActions.shouldPauseLocalPlayback(snapshot, requests)) {
+            dispatchCoreCommand(PlaybackRequest(PlaybackCommandKind.TransportPause))
         }
     }
 
@@ -362,26 +373,25 @@ class PlaybackService : MediaLibraryService() {
             return
         }
         browser?.onCoreEvent(eventType, catalogEvent = event)
-        if (eventType == "player_state_changed" && !isSnapshotRefreshQueued) {
-            val state = event.optJSONObject("player_state") ?: return
-            val updated = PlaybackSnapshotMapper.updatePlayerState(coreSnapshot, state)
-            if (updated != null) {
-                applySnapshot(updated)
-                return
+        when (eventType) {
+            "player_state_changed" -> event.optJSONObject("player_state")?.let {
+                snapshotRefresh.onPlayerState(coreSnapshot, it)
             }
+            "queue_changed", "user_data_changed", "user_data_favorites_changed", "user_data_metadata_changed" ->
+                snapshotRefresh.requestRefresh()
         }
-        if (isSnapshotRefreshQueued || eventType !in listOf("player_state_changed", "queue_changed", "user_data_changed", "user_data_favorites_changed", "user_data_metadata_changed")) return
-        isSnapshotRefreshQueued = true
+    }
+
+    private fun scheduleSnapshotRead() {
         coreExecutor.execute {
-            try {
-                val nextSnapshot = readSnapshot()
-                mainHandler.post {
-                    isSnapshotRefreshQueued = false
-                    if (!isDestroyed) applySnapshot(nextSnapshot)
-                }
+            val nextSnapshot = try {
+                readSnapshot()
             } catch (error: Exception) {
                 Log.e(TAG, "Snapshot refresh failed", error)
-                mainHandler.post { isSnapshotRefreshQueued = false }
+                null
+            }
+            mainHandler.post {
+                if (!isDestroyed) snapshotRefresh.onReadCompleted(nextSnapshot)
             }
         }
     }

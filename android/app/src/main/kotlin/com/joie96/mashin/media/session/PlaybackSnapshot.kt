@@ -25,6 +25,8 @@ internal data class PlaybackSnapshot(
     val serializedCurrentMediaItem: String? = null,
     val isCurrentItemFavorite: Boolean = false,
     val currentQueueItemId: String = "",
+    val reportedCurrentIndex: Int? = null,
+    val serializedMediaByQueueId: Map<String, String> = emptyMap(),
     val serializedRequestedMedia: String? = null,
     val reportedDurationMillis: Long? = null,
     val queueBufferedPositionMillis: Long? = null,

@@ -301,8 +301,8 @@ class PlaybackSessionCallbackTest {
                 openedCategories.getValue("search:artists?jazz").get(1, TimeUnit.SECONDS).resultCode)
             val page = callback.onGetSearchResult(session, controller, "jazz", 1, 1, null).get()
             assertEquals("search:albums?jazz", page.value?.single()?.mediaId)
-            repeat(2) {
-                val tracks = callback.onGetChildren(session, controller, "search:tracks?jazz", 0, 10, null)
+            for (requestedPage in listOf(0, 8)) {
+                val tracks = callback.onGetChildren(session, controller, "search:tracks?jazz", requestedPage, 10, null)
                     .get(1, TimeUnit.SECONDS).value!!
                 assertEquals(3, tracks.size)
                 assertEquals(trackId, tracks.last().mediaId)

@@ -60,6 +60,29 @@ class PlaybackSnapshotMapperTest {
     }
 
     @Test
+    fun queueCursorSurvivesMissingOrStaleItemIdsAndDetectsReordering() {
+        val queue = JSONObject("""{"currentIndex":1,"items":[
+            {"queue_item_id":"a","name":"First"},
+            {"queue_item_id":"b","name":"Second","duration":80}
+        ]}""")
+        val state = JSONObject().put("currentQueueItemId", JSONObject.NULL)
+        val snapshot = PlaybackSnapshotMapper.fromPlayerState(state, queue)
+        assertEquals(1, snapshot.currentIndex)
+        assertEquals(80000L, snapshot.durationMillis)
+        assertEquals(80000L, snapshot.mediaItems[1].mediaMetadata.durationMs)
+        state.put("currentQueueItemId", "missing")
+        assertEquals(1, PlaybackSnapshotMapper.fromPlayerState(state, queue).currentIndex)
+        state.put("currentQueueItemId", "a").put("currentIndex", 0)
+        val matched = PlaybackSnapshotMapper.fromPlayerState(state, queue)
+        assertEquals(0, matched.currentIndex)
+        assertNull(PlaybackSnapshotMapper.updatePlayerState(matched, state.put("currentIndex", 1)))
+        queue.remove("currentIndex")
+        state.remove("currentQueueItemId")
+        assertEquals(1, PlaybackSnapshotMapper.fromPlayerState(state, queue).currentIndex)
+        assertEquals(0, PlaybackSnapshotMapper.fromPlayerState(state.put("currentIndex", 20), queue).currentIndex)
+    }
+
+    @Test
     fun presentationChangesRequireFullSnapshotMapping() {
         val state = JSONObject("""{"currentQueueItemId":"queue:1","durationMillis":60000,"requestedMedia":{"name":"Chosen"}}""")
         val previous = PlaybackSnapshotMapper.fromPlayerState(state, JSONObject("{}"))

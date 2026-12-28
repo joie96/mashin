@@ -25,6 +25,21 @@ import org.robolectric.annotation.GraphicsMode
 class PlaybackSessionActionsTest {
     private val mediaItem = """{"media_type":"track","item_id":"track-1","provider":"library","uri":"library://track/track-1","name":"Track"}"""
 
+    // Projection and focus loss share a single local pause.
+    @Test
+    fun interruptionRespectsPendingTransportAndRemotePlayback() {
+        val playing = PlaybackSnapshot.empty().copy(status = PlaybackStatus.Playing)
+        val paused = playing.copy(status = PlaybackStatus.Paused)
+        val play = PlaybackRequest(PlaybackCommandKind.TransportPlay)
+        val pause = PlaybackRequest(PlaybackCommandKind.TransportPause)
+        assertTrue(PlaybackSessionActions.shouldPauseLocalPlayback(playing, emptyList()))
+        assertFalse(PlaybackSessionActions.shouldPauseLocalPlayback(paused, emptyList()))
+        assertTrue(PlaybackSessionActions.shouldPauseLocalPlayback(paused, listOf(play)))
+        assertFalse(PlaybackSessionActions.shouldPauseLocalPlayback(playing, listOf(play, pause)))
+        assertFalse(PlaybackSessionActions.shouldPauseLocalPlayback(playing.copy(isLocalPlayback = false), listOf(play)))
+        assertFalse(PlaybackSessionActions.shouldPauseLocalPlayback(playing, listOf(PlaybackRequest(PlaybackCommandKind.SelectRemotePlayer))))
+    }
+
     // State-aware icons and canonical command arguments.
     @Test
     fun buttonsReflectFavoriteShuffleAndEveryRepeatMode() {

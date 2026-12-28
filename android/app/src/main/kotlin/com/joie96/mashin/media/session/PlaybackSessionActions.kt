@@ -39,11 +39,32 @@ internal object PlaybackSessionActions {
         else -> null
     }
 
+    // The last pending transport intent wins when projection and audio focus change together.
+    fun shouldPauseLocalPlayback(snapshot: PlaybackSnapshot, requests: List<PlaybackRequest>): Boolean {
+        if (!snapshot.isLocalPlayback) return false
+        for (request in requests.asReversed()) {
+            when (request.kind) {
+                PlaybackCommandKind.TransportPause, PlaybackCommandKind.TransportStop,
+                PlaybackCommandKind.SelectRemotePlayer, PlaybackCommandKind.Shutdown,
+                PlaybackCommandKind.Logout -> return false
+                else -> if (request.canStartPlayback) return true
+            }
+        }
+        return snapshot.hasPlaybackIntent
+    }
+
     // Pending actions overlay the core snapshot in submission order.
     fun projectPendingRequests(snapshot: PlaybackSnapshot, requests: List<PlaybackRequest>): PlaybackSnapshot {
         var projected = projectFavoriteRequests(snapshot, requests)
         for (request in requests) {
             when (request.kind) {
+                PlaybackCommandKind.TransportPause -> {
+                    // A fast reconnect can send Play before Rust acknowledges the pause.
+                    if (projected.isLocalPlayback && projected.hasPlaybackIntent) {
+                        projected = projected.copy(status = PlaybackStatus.Paused)
+                    }
+                    continue
+                }
                 PlaybackCommandKind.SetAutoplay, PlaybackCommandKind.TransportShuffle,
                 PlaybackCommandKind.TransportRepeatMode -> Unit
                 else -> continue

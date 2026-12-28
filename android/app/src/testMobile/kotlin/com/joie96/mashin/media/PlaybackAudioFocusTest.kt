@@ -12,6 +12,24 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class PlaybackAudioFocusTest {
+    // Audio focus is scoped to the current uninterrupted playback session.
+    @Test
+    fun lateLossFromDisconnectedRouteCannotPauseANewStart() {
+        val context = RuntimeEnvironment.getApplication()
+        val manager = shadowOf(context.getSystemService(AudioManager::class.java))
+        var pauses = 0
+        val focus = PlaybackAudioFocus(context) { pauses++ }
+        assertTrue(focus.acquire())
+        val previous = manager.lastAudioFocusRequest.listener
+        focus.release()
+        assertTrue(focus.acquire())
+        previous.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
+        assertEquals(0, pauses)
+        assertNotSame(previous, manager.lastAudioFocusRequest.listener)
+        manager.lastAudioFocusRequest.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertEquals(1, pauses)
+    }
+
     @Test
     fun deniedFocusCanBeRetriedAndReleased() {
         val context = RuntimeEnvironment.getApplication()

@@ -143,6 +143,7 @@ internal class PlaybackSessionCallback(
         params: MediaLibraryService.LibraryParams?,
     ): ListenableFuture<LibraryResult<MediaItem>> = browser.onGetLibraryRoot(session, controller, params)
 
+    // Auto doesn't support paging. Never use a previous screen's page offset for a new list.
     override fun onGetChildren(
         session: MediaLibraryService.MediaLibrarySession,
         controller: MediaSession.ControllerInfo,
@@ -151,7 +152,11 @@ internal class PlaybackSessionCallback(
         pageSize: Int,
         params: MediaLibraryService.LibraryParams?,
     ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> =
-        browser.onGetChildren(session, controller, parentId, page, pageSize, params)
+        if (page >= 0 && pageSize > 0 && isAutoController(session, controller)) {
+            browser.onGetChildren(session, controller, parentId, 0, Int.MAX_VALUE, params)
+        } else {
+            browser.onGetChildren(session, controller, parentId, page, pageSize, params)
+        }
 
     override fun onGetItem(
         session: MediaLibraryService.MediaLibrarySession,

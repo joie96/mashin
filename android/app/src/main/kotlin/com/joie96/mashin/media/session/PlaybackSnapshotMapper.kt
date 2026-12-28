@@ -1,6 +1,5 @@
 package com.joie96.mashin.media.session
 
-import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -10,18 +9,21 @@ import org.json.JSONObject
 
 @UnstableApi
 internal object PlaybackSnapshotMapper {
-    const val SERIALIZED_MEDIA_ITEM_KEY = "mashin.serializedMediaItem"
-
     // Canonical Rust state is projected without native calls or a second queue owner.
     fun fromPlayerState(values: JSONObject, queue: JSONObject, userData: JSONObject? = null): PlaybackSnapshot {
         val queueItemId = values.optString("currentQueueItemId")
         val queueItems = queue.optJSONArray("items")
             ?.let { items -> (0 until items.length()).mapNotNull(items::optJSONObject) }
             ?: emptyList()
-        val currentQueueItem = queueItems.firstOrNull { it.optString("queue_item_id") == queueItemId }
+        val reportedIndex = values.optInt("currentIndex", -1).takeIf { it >= 0 }
+        val selectedIndex = queueItems.indexOfFirst { it.optString("queue_item_id") == queueItemId }
+            .takeIf { it >= 0 }
+            ?: queue.optInt("currentIndex", -1).takeIf { it in queueItems.indices }
+            ?: reportedIndex?.takeIf { it in queueItems.indices }
+        val currentQueueItem = selectedIndex?.let(queueItems::get)
         val requestedMedia = values.optJSONObject("requestedMedia")
         val currentMediaItem = requestedMedia ?: currentQueueItem?.optJSONObject("media_item")
-        val currentIndex = queueItems.indexOfFirst { it.optString("queue_item_id") == queueItemId }.coerceAtLeast(0)
+        val currentIndex = selectedIndex ?: 0
         val currentUri = currentMediaItem?.optString("uri")?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
         val favoriteCategory = when (currentMediaItem?.optString("media_type")) {
             "track" -> "tracks"
@@ -44,6 +46,8 @@ internal object PlaybackSnapshotMapper {
         val presentationItems = if (queueItems.isEmpty() && requestedMedia != null) {
             listOf(JSONObject().put("queue_item_id", queueItemId))
         } else queueItems
+        // Media3 forwards metadata extras to Auto for every row. Keep the full Rust payload local.
+        val serializedMediaByQueueId = HashMap<String, String>(presentationItems.size)
         val items = presentationItems.mapIndexed { index, queueItem ->
             val currentItem = if (requestedMedia != null && index == currentIndex) {
                 JSONObject().put("queue_item_id", queueItem.optString("queue_item_id"))
@@ -51,16 +55,19 @@ internal object PlaybackSnapshotMapper {
                     .put("media_item", requestedMedia)
             } else queueItem
             val mediaItem = currentItem.optJSONObject("media_item")
+            val id = currentItem.optString("queue_item_id")
+            if (mediaItem != null) serializedMediaByQueueId[id] = mediaItem.toString()
             MediaItem.Builder()
-                .setMediaId(currentItem.optString("queue_item_id"))
+                .setMediaId(id)
                 .setMediaMetadata(
                     MediaMetadata.Builder()
                         .setTitle(mediaItem?.optString("name")?.takeIf(String::isNotBlank) ?: currentItem.optString("name"))
                         .setArtist(mediaItem?.artistNames())
                         .setAlbumTitle(mediaItem?.optJSONObject("album")?.optString("name"))
                         .setArtworkUri(MediaArtworkContentProvider.buildUri(currentItem)?.let(android.net.Uri::parse))
-                        .setDurationMs(if (currentItem.optString("queue_item_id") == queueItemId) durationMillis else mediaItem?.optLong("duration")?.times(1_000L))
-                        .setExtras(mediaItem?.let { Bundle().apply { putString(SERIALIZED_MEDIA_ITEM_KEY, it.toString()) } })
+                        .setDurationMs(if (index == selectedIndex || (requestedMedia != null && index == currentIndex)) {
+                            durationMillis
+                        } else mediaItem?.optLong("duration")?.times(1_000L))
                         .build(),
                 )
                 .build()
@@ -85,6 +92,8 @@ internal object PlaybackSnapshotMapper {
             serializedCurrentMediaItem = currentMediaItem?.takeIf { userData != null && currentUri != null && favoriteCategory != null }?.toString(),
             isCurrentItemFavorite = isCurrentItemFavorite,
             currentQueueItemId = queueItemId,
+            reportedCurrentIndex = reportedIndex,
+            serializedMediaByQueueId = serializedMediaByQueueId,
             serializedRequestedMedia = requestedMedia?.toString(),
             reportedDurationMillis = values.optLong("durationMillis", -1L).takeIf { it > 0 },
             queueBufferedPositionMillis = queueBufferedPositionMillis,
@@ -95,6 +104,7 @@ internal object PlaybackSnapshotMapper {
     fun updatePlayerState(previous: PlaybackSnapshot, values: JSONObject): PlaybackSnapshot? {
         val reportedDurationMillis = values.optLong("durationMillis", -1L).takeIf { it > 0 }
         if (values.optString("currentQueueItemId") != previous.currentQueueItemId ||
+            values.optInt("currentIndex", -1).takeIf { it >= 0 } != previous.reportedCurrentIndex ||
             values.optJSONObject("requestedMedia")?.toString() != previous.serializedRequestedMedia ||
             reportedDurationMillis != previous.reportedDurationMillis) return null
         val positionMillis = values.optLong("positionMillis", 0L)

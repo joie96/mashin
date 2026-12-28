@@ -22,6 +22,8 @@ static LOGGER: crate::logging::Logger = crate::logging::Logger::new("audio-buffe
 const BUFFER_SUMMARY_INTERVAL: Duration = Duration::from_secs(5);
 
 trait OutputSink: Sized {
+    const RELEASE_ON_PAUSE: bool;
+
     fn new(format: &AudioFormat, volume: u8, is_muted: bool) -> Result<Self, String>;
     fn transport_play(&self) -> Result<(), String>;
     fn transport_pause(&self) -> Result<(), String>;
@@ -36,6 +38,8 @@ trait OutputSink: Sized {
 
 impl OutputSink for AudioOutput {
     // Native output configuration.
+    const RELEASE_ON_PAUSE: bool = cfg!(target_os = "android");
+
     fn new(format: &AudioFormat, volume: u8, is_muted: bool) -> Result<Self, String> {
         AudioOutput::new(format.sample_rate_hz, format.channels, volume, is_muted)
     }
@@ -288,7 +292,9 @@ impl<Sink: OutputSink> PipelineState<Sink> {
             AudioCommand::Pause { stream_id, .. } => {
                 self.require_stream(stream_id)?;
                 if self.should_play {
-                    if let Some(sink) = &self.sink {
+                    if Sink::RELEASE_ON_PAUSE {
+                        self.release_paused_output();
+                    } else if let Some(sink) = &self.sink {
                         sink.transport_pause()?;
                     }
                 }
@@ -423,17 +429,8 @@ impl<Sink: OutputSink> PipelineState<Sink> {
         self.pump_with(decode_chunk)
     }
 
-    fn pump_with(
-        &mut self,
-        decode: impl FnOnce(&EncodedChunk, &AudioFormat) -> Result<Arc<[i32]>, String>,
-    ) -> Result<Vec<AudioEvent>, String> {
-        if self.error.is_some() {
-            return Ok(Vec::new());
-        }
-        let Some(current) = self.cache.current() else {
-            return Ok(Vec::new());
-        };
-        let stream_id = current.descriptor.stream_id;
+    // Sample the device clock before dropping a route, including the final partial chunk.
+    fn update_position(&mut self) {
         if let Some(sink) = &self.sink {
             self.position_frame = self
                 .position_origin_frame
@@ -443,6 +440,38 @@ impl<Sink: OutputSink> PipelineState<Sink> {
                 self.position_frame = self.decoded_frames;
             }
         }
+    }
+
+    // A disconnected AAudio stream can reject pause or silently keep its old route.
+    // Reopen on Play using the cached chunk containing the last audible frame.
+    fn release_paused_output(&mut self) {
+        self.update_position();
+        self.sink = None;
+        if self.is_final_decoded && self.position_frame == self.decoded_frames {
+            return;
+        }
+        if let Some(current) = self.cache.current() {
+            let rate = u64::from(current.descriptor.output_format.sample_rate_hz);
+            self.decoded_chunk_index = self.position_frame / rate + 1;
+            self.position_origin_frame = self.position_frame;
+            self.decoded_frames = self.position_frame;
+            self.is_final_decoded = false;
+        }
+    }
+
+    // Decode at most one chunk per worker iteration.
+    fn pump_with(
+        &mut self,
+        decode: impl FnOnce(&EncodedChunk, &AudioFormat) -> Result<Arc<[i32]>, String>,
+    ) -> Result<Vec<AudioEvent>, String> {
+        if self.error.is_some() || (Sink::RELEASE_ON_PAUSE && !self.should_play) {
+            return Ok(Vec::new());
+        }
+        self.update_position();
+        let Some(current) = self.cache.current() else {
+            return Ok(Vec::new());
+        };
+        let stream_id = current.descriptor.stream_id;
         self.cache.release_played_chunks(self.position_frame);
         let mut events = Vec::new();
         if self.should_play && self.is_final_decoded && self.position_frame == self.decoded_frames {
@@ -494,6 +523,17 @@ impl<Sink: OutputSink> PipelineState<Sink> {
         };
         let format = current.descriptor.output_format.clone();
         let samples = decode(chunk, &format)?;
+        let samples = if self.decoded_frames > chunk.first_frame {
+            let offset =
+                (self.decoded_frames - chunk.first_frame) as usize * usize::from(format.channels);
+            Arc::from(
+                samples
+                    .get(offset..)
+                    .ok_or("invalid audio resume position")?,
+            )
+        } else {
+            samples
+        };
         if self.sink.is_none() {
             let sink = Sink::new(&format, self.volume_percent, self.is_muted)?;
             if !self.should_play {
@@ -507,7 +547,7 @@ impl<Sink: OutputSink> PipelineState<Sink> {
             sink.finish()?;
             self.is_final_decoded = true;
         }
-        self.decoded_frames += chunk.frame_count;
+        self.decoded_frames = chunk.first_frame + chunk.frame_count;
         self.decoded_chunk_index += 1;
         if self.should_play {
             self.state = AudioState::Playing;
@@ -774,17 +814,21 @@ mod tests {
     use crate::audio::models::test_stream;
     use std::cell::Cell;
 
-    struct FakeSink {
+    struct FakeSink<const RELEASE_ON_PAUSE: bool = false> {
         position: Cell<u64>,
         is_drained: Cell<bool>,
         is_playing: Cell<bool>,
+        enqueued_samples: Cell<usize>,
     }
-    impl OutputSink for FakeSink {
+    impl<const RELEASE: bool> OutputSink for FakeSink<RELEASE> {
+        const RELEASE_ON_PAUSE: bool = RELEASE;
+
         fn new(_: &AudioFormat, _: u8, _: bool) -> Result<Self, String> {
             Ok(Self {
                 position: Cell::new(0),
                 is_drained: Cell::new(false),
                 is_playing: Cell::new(true),
+                enqueued_samples: Cell::new(0),
             })
         }
         fn transport_play(&self) -> Result<(), String> {
@@ -799,7 +843,9 @@ mod tests {
             }
             Ok(())
         }
-        fn enqueue(&self, _: Arc<[i32]>) -> Result<(), String> {
+        fn enqueue(&self, samples: Arc<[i32]>) -> Result<(), String> {
+            self.enqueued_samples
+                .set(self.enqueued_samples.get() + samples.len());
             Ok(())
         }
         fn finish(&self) -> Result<(), String> {
@@ -853,6 +899,48 @@ mod tests {
                 thread: Mutex::new(Some(thread)),
             }),
         }
+    }
+
+    #[test]
+    fn android_pause_releases_output_until_play_and_resumes_at_the_audible_frame() {
+        let mut output = PipelineState::<FakeSink<true>>::new(1024, 30, false).unwrap();
+        let current = test_stream();
+        let stream_id = Some(current.stream_id);
+        output
+            .execute(AudioCommand::SetMedia {
+                current: Some(current.clone()),
+                prepared: Some(test_stream()),
+                media_revision: 1,
+                initial_output_state: AudioState::Playing,
+            })
+            .unwrap();
+        output.retain(chunk(current.stream_id)).unwrap();
+        let decode = |_: &EncodedChunk, _: &AudioFormat| Ok(Arc::<[i32]>::from([0; 960]));
+        output.pump_with(decode).unwrap();
+        let before = output.snapshot();
+        let sink = output.sink.as_ref().unwrap();
+        sink.position.set(123);
+        sink.is_playing.set(false);
+        output.execute(AudioCommand::Pause { stream_id }).unwrap();
+        output
+            .pump_with(|_, _| panic!("paused output reopened"))
+            .unwrap();
+        assert!(output.sink.is_none());
+        assert_eq!(output.state, AudioState::Paused);
+        assert_eq!(output.position_frame, 123);
+        output.execute(AudioCommand::Play { stream_id }).unwrap();
+        assert!(output.pump_with(decode).unwrap().is_empty());
+        let sink = output.sink.as_ref().unwrap();
+        assert_eq!(sink.enqueued_samples.get(), (480 - 123) * 2);
+        sink.position.set(10);
+        output.pump_with(decode).unwrap();
+        assert_eq!(output.position_frame, 133);
+        assert_eq!(output.decoded_frames, 480);
+        assert_eq!(output.snapshot().prepared, before.prepared);
+        assert_eq!(
+            output.snapshot().status.received_streams,
+            before.status.received_streams
+        );
     }
 
     #[test]
