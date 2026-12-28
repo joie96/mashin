@@ -446,7 +446,6 @@ class _RecommendationsSection extends StatelessWidget {
       builder: (BuildContext context, Widget? child) =>
           MediaSlideSectionMobile<Track>(
             title: 'Unsere Empfehlungen für dich',
-            startsTrackRadio: true,
             isLoading: controller.isLoadingRecommendations,
             items: controller.recommendationItems,
             emptyText: 'Keine Empfehlungen verfügbar.',
@@ -619,7 +618,6 @@ class _RecentListensSection extends StatelessWidget {
       builder: (BuildContext context, Widget? child) {
         return MediaRowSectionMobile<Track>(
           title: 'Kürzlich gespielt',
-          startsTrackRadio: true,
           isLoading: controller.isLoadingRecentListens,
           items: controller.recentListens,
           emptyText: 'Keine kürzlich gehörten Tracks verfügbar.',

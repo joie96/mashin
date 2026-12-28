@@ -1,11 +1,13 @@
 package com.joie96.mashin.media.session
 
+import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
+import com.joie96.mashin.media.library.TrackContextMenu
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
@@ -20,6 +22,7 @@ internal class RustSessionPlayer(
     private val resolveLibraryMediaItem: (String) -> JSONObject?,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
     private var snapshot = PlaybackSnapshot.empty()
+    private var isHandlingMenuEdit = false
     private var playlist = emptyList<MediaItemData>()
 
     // Snapshot projection is confined to the Media3 player looper.
@@ -43,6 +46,13 @@ internal class RustSessionPlayer(
         if (mediaItems.size == 1 && selectedItem?.mediaId?.let {
             it.startsWith("action:") || it.startsWith("artistRadio:") || it.startsWith("browse:track:")
         } == true) {
+            // Legacy Auto pairs a row selection with prepare/play in the same looper turn.
+            // Queue edits and favorites must leave paused playback and its position alone.
+            if (TrackContextMenu.isEdit(selectedItem.mediaId)) {
+                isHandlingMenuEdit = true
+                Handler(applicationLooper).post { isHandlingMenuEdit = false }
+                return startPlayback(selectedItem.mediaId)
+            }
             val selection = startPlayback(selectedItem.mediaId)
             if (startPositionMs <= 0L) return selection
             return Futures.transformAsync(
@@ -130,7 +140,7 @@ internal class RustSessionPlayer(
     override fun handlePrepare(): ListenableFuture<*> = Futures.immediateVoidFuture()
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
-        if (playWhenReady && (snapshot.mediaItems.isEmpty() || snapshot.hasPlaybackIntent)) {
+        if (playWhenReady && (isHandlingMenuEdit || snapshot.mediaItems.isEmpty() || snapshot.hasPlaybackIntent)) {
             return Futures.immediateVoidFuture()
         }
         return dispatchCommand(PlaybackRequest(if (playWhenReady) PlaybackCommandKind.TransportPlay else PlaybackCommandKind.TransportPause))
@@ -192,6 +202,9 @@ internal class RustSessionPlayer(
             JSONObject().put("volume", (volume.coerceIn(0f, 1f) * 100).toInt()).toString()))
 
     // Canonical snapshot projection.
+    override fun getPlaceholderState(placeholderState: State): State =
+        if (isHandlingMenuEdit) getState() else super.getPlaceholderState(placeholderState)
+
     override fun getState(): State {
         val commands = Player.Commands.Builder()
             .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)

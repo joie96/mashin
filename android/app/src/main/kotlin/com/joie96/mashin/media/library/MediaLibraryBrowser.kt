@@ -12,6 +12,7 @@ import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionResult
 import com.joie96.mashin.core.RustCoreBridge
 import com.joie96.mashin.core.NativeQueryRequests
 import com.joie96.mashin.media.artwork.MediaArtworkContentProvider
@@ -59,6 +60,8 @@ internal class MediaLibraryBrowser(
     private val serializedMediaItems = ConcurrentHashMap<String, String>()
     private val serializedTrackLists = ConcurrentHashMap<String, String>()
     private val trackStarts = ConcurrentHashMap<String, TrackStart>()
+    private val trackMenus = mutableMapOf<MediaSession.ControllerInfo, TrackContextMenu>()
+    val trackMenuButton = TrackContextMenu.button(resourceUri(R.drawable.more_vert))
     private val mediaProjections = ConcurrentHashMap<String, MediaProjection>()
     private val catalogSnapshots = ConcurrentHashMap<LibraryRead, Pair<String, JSONObject>>()
     @Volatile private var userDataProjection: Pair<String, JSONObject>? = null
@@ -171,6 +174,7 @@ internal class MediaLibraryBrowser(
         readRevision.incrementAndGet()
         pendingBrowses.forEach { it.result.cancel(false) }
         pendingBrowses.clear()
+        trackMenus.clear()
         deliveredParents.clear()
         pendingChanges.clear()
         deliveredValues.clear()
@@ -191,6 +195,7 @@ internal class MediaLibraryBrowser(
     }
 
     override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
+        trackMenus.remove(controller)
         subscriptions.remove(controller)
         parentConsumers[controller]?.toList()?.forEach { releaseParent(controller, it) }
         controllerSearches.remove(controller)?.let(::releaseSearchIfUnused)
@@ -241,6 +246,7 @@ internal class MediaLibraryBrowser(
             serializedMediaItems.clear()
             serializedTrackLists.clear()
             trackStarts.clear()
+            trackMenus.clear()
             libraryItemsById.clear()
             deliveredParents.keys.forEach { parent ->
                 activeSession.get()?.notifyChildrenChanged(parent, 0, null)
@@ -265,6 +271,13 @@ internal class MediaLibraryBrowser(
             }
         }
         if (eventType !in setOf("recommendations_changed", "user_data_changed", "user_data_favorites_changed", "user_data_metadata_changed")) return
+        if (eventType == "user_data_favorites_changed" || eventType == "user_data_changed") {
+            trackMenus.forEach { (controller, menu) ->
+                if (subscriptions[controller]?.contains(menu.node.mediaId) == true) {
+                    activeSession.get()?.let { notifyContentChanged(it, menu.node.mediaId, menu.itemCount) }
+                }
+            }
+        }
         updateParents((pendingBrowses.map { it.parentId } + deliveredParents.keys).filter { parent ->
             if (eventType == "user_data_favorites_changed") parent.startsWith("favorites:")
             else if (eventType == "user_data_changed" || eventType == "user_data_metadata_changed") parent.startsWith("favorites:") || parent == "node:playlists" || parent.startsWith("browse:playlist:")
@@ -273,6 +286,17 @@ internal class MediaLibraryBrowser(
     }
 
     // Controller media selection and canonical playback requests.
+    fun openTrackMenu(controller: MediaSession.ControllerInfo, args: Bundle): SessionResult {
+        val mediaId = args.getString(MediaConstants.EXTRA_KEY_MEDIA_ID)
+            ?: return SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE)
+        if (isClosed || !trackStarts.containsKey(mediaId)) return SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE)
+        val track = libraryItemsById[mediaId] ?: return SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE)
+        val serialized = serializedMediaItems[mediaId] ?: return SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE)
+        val menu = TrackContextMenu(identifierSequence.incrementAndGet(), track, serialized, ::resourceUri)
+        trackMenus[controller] = menu
+        return menu.navigationResult()
+    }
+
     override fun onSetMediaItems(
         mediaSession: MediaSession,
         controller: MediaSession.ControllerInfo,
@@ -280,6 +304,10 @@ internal class MediaLibraryBrowser(
         startIndex: Int,
         startPositionMs: Long,
     ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+        if (mediaItems.any { TrackContextMenu.isAction(it.mediaId) } &&
+            (!controller.isTrusted || mediaItems.size != 1)) {
+            return Futures.immediateFailedFuture(SecurityException("Invalid track menu selection"))
+        }
         val resolvedItems = mediaItems.map { item ->
             (libraryItemsById[item.mediaId] ?: item).buildUpon()
                 .setUri(android.net.Uri.Builder().scheme("mashin").authority("media").appendPath(item.mediaId).build())
@@ -289,6 +317,11 @@ internal class MediaLibraryBrowser(
     }
 
     fun startPlayback(mediaId: String): ListenableFuture<*> {
+        if (TrackContextMenu.isAction(mediaId)) {
+            val request = trackMenus.values.firstNotNullOfOrNull { it.request(mediaId) }
+                ?: return Futures.immediateFailedFuture<Any>(IllegalArgumentException("Unknown track menu action"))
+            return dispatchCommand(request)
+        }
         if (mediaId.startsWith("artistRadio:")) {
             val artist = serializedMediaItems[mediaId.removePrefix("artistRadio:")]
                 ?: return Futures.immediateFailedFuture<Any>(IllegalArgumentException("unknown Android media ID: $mediaId"))
@@ -300,7 +333,7 @@ internal class MediaLibraryBrowser(
                 PlaybackCommandKind.QueuePlayMedia,
                 JSONObject().put("request", JSONObject()
                     .put("mediaItems", JSONArray(serializedItems))
-                    .put("option", "play")
+                    .put("option", "replace")
                     .put("shuffle", mediaId.startsWith("action:shuffle:")))
                     .toString(),
             ))
@@ -318,7 +351,7 @@ internal class MediaLibraryBrowser(
             return dispatchCommand(PlaybackRequest(
                 PlaybackCommandKind.QueuePlayMedia,
                 JSONObject().put("request", JSONObject().put("mediaItems", JSONArray().put(JSONObject(serializedItem)))
-                    .put("option", "play")).toString(),
+                    .put("option", "replace")).toString(),
             ))
         }
         return Futures.immediateFailedFuture<Any>(IllegalArgumentException("unknown Android media ID: $mediaId"))
@@ -342,6 +375,14 @@ internal class MediaLibraryBrowser(
         params: MediaLibraryService.LibraryParams?,
     ): ListenableFuture<LibraryResult<com.google.common.collect.ImmutableList<MediaItem>>> {
         if (isClosed || page < 0 || pageSize <= 0) return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
+        if (TrackContextMenu.isMenu(parentId)) {
+            val menu = trackMenus[browser]?.takeIf { it.node.mediaId == parentId }
+                ?: return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
+            return trackRequest(browser, parentId, browseExecutor.submit<LibraryResult<ImmutableList<MediaItem>>> {
+                val items = menu.items(userDataSnapshot())
+                LibraryResult.ofItemList(pageItems(items, page, pageSize), params)
+            })
+        }
         activeSession = java.lang.ref.WeakReference(session)
         retainParent(browser, parentId)
         if (parentId in setOf("root", "node:home", "node:discover", "node:favorites") ||
@@ -372,7 +413,8 @@ internal class MediaLibraryBrowser(
         browser: MediaSession.ControllerInfo,
         mediaId: String,
     ): ListenableFuture<LibraryResult<MediaItem>> = Futures.immediateFuture(
-        libraryItemsById[mediaId]?.let { LibraryResult.ofItem(it, null) }
+        (libraryItemsById[mediaId] ?: trackMenus[browser]?.item(mediaId))
+            ?.let { LibraryResult.ofItem(it, null) }
             ?: LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE),
     )
 
@@ -856,6 +898,9 @@ internal class MediaLibraryBrowser(
                     }))
                     .setIsPlayable(mediaType == "track")
                     .setIsBrowsable(mediaType != "track")
+                    .apply {
+                        if (mediaType == "track") setSupportedCommands(listOf(TrackContextMenu.openCommand.customAction))
+                    }
                     .build(),
             )
             .build().also { libraryItemsById[mediaId] = it }

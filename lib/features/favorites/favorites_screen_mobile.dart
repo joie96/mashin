@@ -320,7 +320,6 @@ class _FavoritesScreenMobileState extends State<FavoritesScreenMobile> {
           padding: const EdgeInsets.fromLTRB(18, 0, 18, 32),
           sliver: MediaTableSectionMobile<Track>(
             title: 'Titel',
-            startsTrackRadio: true,
             items: _controller.tracks,
             isLoading: _controller.isLoading,
             emptyText: 'Keine favorisierten Titel.',

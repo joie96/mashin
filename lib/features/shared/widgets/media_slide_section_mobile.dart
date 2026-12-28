@@ -24,7 +24,6 @@ class MediaSlideSectionMobile<T> extends StatefulWidget {
   final int skeletonCount;
   final MashinCoreBridgeApi? coreBridge;
   final MashinCoreBridgeEvents? coreEvents;
-  final bool startsTrackRadio;
   final ValueChanged<T>? onItemTap;
   final ValueChanged<List<T>>? onSelectionMenuTap;
 
@@ -41,7 +40,6 @@ class MediaSlideSectionMobile<T> extends StatefulWidget {
     this.skeletonCount = 4,
     this.coreBridge,
     this.coreEvents,
-    this.startsTrackRadio = false,
     this.onItemTap,
     this.onSelectionMenuTap,
   });
@@ -111,15 +109,11 @@ class _MediaSlideSectionMobileState<T> extends State<MediaSlideSectionMobile<T>>
 
     unawaited(() async {
       try {
-        if (widget.startsTrackRadio && item is Track) {
-          await bridge.startRadio(<MediaItem>[item]);
-        } else {
-          await bridge.queuePlayMedia(
-            item is Track
-                ? playableItemsFrom<Track>(widget.items, startIndex: index)
-                : [item],
-          );
-        }
+        await bridge.queuePlayMedia(
+          item is Track
+              ? playableItemsFrom<Track>(widget.items, startIndex: index)
+              : [item],
+        );
       } catch (_) {
         // Keep row interactions responsive when playback rejects an item.
       }
@@ -136,7 +130,7 @@ class _MediaSlideSectionMobileState<T> extends State<MediaSlideSectionMobile<T>>
 
     final playItems = playableItemsFrom<MediaItem>(
       widget.items,
-      shouldStopAfterFirst: !_isTrackSection || widget.startsTrackRadio,
+      shouldStopAfterFirst: !_isTrackSection,
     );
     if (playItems.isEmpty) {
       return;
@@ -144,11 +138,7 @@ class _MediaSlideSectionMobileState<T> extends State<MediaSlideSectionMobile<T>>
 
     unawaited(() async {
       try {
-        if (widget.startsTrackRadio && _isTrackSection) {
-          await bridge.startRadio(playItems);
-        } else {
-          await bridge.queuePlayMedia(playItems);
-        }
+        await bridge.queuePlayMedia(playItems);
       } catch (_) {
         // Keep header interactions responsive when playback rejects an item.
       }
@@ -251,13 +241,13 @@ class _MediaSlideSectionMobileState<T> extends State<MediaSlideSectionMobile<T>>
           child: MobileSelectableSectionItem.forIndex(
             selection: _selectionController,
             index: index,
-            onTap:
-                (widget.onItemTap == null && !widget.startsTrackRadio) ||
-                    (item is Track && canPlay == false)
+            onTap: item is Track && canPlay == false
                 ? null
-                : () => widget.startsTrackRadio && item is Track
-                      ? _playItem(index)
-                      : widget.onItemTap?.call(item),
+                : item is Track && widget.coreBridge != null
+                ? () => _playItem(index)
+                : widget.onItemTap == null
+                ? null
+                : () => widget.onItemTap!(item),
             child: Opacity(
               opacity: canPlay == false ? 0.35 : 1,
               child: _MobileSlideCard<T>(

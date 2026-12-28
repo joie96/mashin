@@ -80,20 +80,19 @@ internal object PlaybackSessionActions {
 
     // Automotive hosts use the back slot for favorites and keep next available.
     fun buttons(snapshot: PlaybackSnapshot, isAutomotive: Boolean = false): List<CommandButton> = listOfNotNull(
-        CommandButton.Builder(if (snapshot.isCurrentItemFavorite) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
+        favoriteButton(snapshot.isCurrentItemFavorite, isAutomotive)
             .setSessionCommand(toggleCurrentItemFavorite)
             .setDisplayName(if (snapshot.isCurrentItemFavorite) "Favorit entfernen" else "Favorit hinzuf\u00fcgen")
             .setEnabled(snapshot.serializedCurrentMediaItem != null)
             .setSlots(if (isAutomotive) CommandButton.SLOT_BACK else CommandButton.SLOT_BACK_SECONDARY,
                 CommandButton.SLOT_OVERFLOW)
             .build(),
-        if (isAutomotive) CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-            .setCustomIconResId(if (snapshot.isAutoplayEnabled) R.drawable.ic_autoplay_on else R.drawable.ic_autoplay_off)
+        if (isAutomotive) customButton(if (snapshot.isAutoplayEnabled) R.drawable.ic_autoplay_on else R.drawable.ic_autoplay_off)
             .setSessionCommand(toggleAutoplay)
             .setDisplayName(if (snapshot.isAutoplayEnabled) "Autoplay ausschalten" else "Autoplay einschalten")
             .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
             .build() else null,
-        CommandButton.Builder(if (snapshot.isShuffleEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
+        shuffleButton(snapshot.isShuffleEnabled, isAutomotive)
             .setSessionCommand(toggleShuffle)
             .setDisplayName(if (snapshot.isShuffleEnabled) "Zufallsmodus ausschalten" else "Zufallsmodus einschalten")
             .apply {
@@ -101,11 +100,7 @@ internal object PlaybackSessionActions {
                 else setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
             }
             .build(),
-        CommandButton.Builder(when (snapshot.repeatMode) {
-            Player.REPEAT_MODE_ALL -> CommandButton.ICON_REPEAT_ALL
-            Player.REPEAT_MODE_ONE -> CommandButton.ICON_REPEAT_ONE
-            else -> CommandButton.ICON_REPEAT_OFF
-        })
+        repeatButton(snapshot.repeatMode, isAutomotive)
             .setSessionCommand(cycleRepeatMode)
             .setDisplayName(when (snapshot.repeatMode) {
                 Player.REPEAT_MODE_ALL -> "Wiederholung: Alle"
@@ -115,4 +110,27 @@ internal object PlaybackSessionActions {
             .setSlots(CommandButton.SLOT_OVERFLOW)
             .build(),
     )
+
+    // Auto gets tintable silhouettes. Other controllers keep their standard Media3 icons.
+    private fun favoriteButton(isFavorite: Boolean, isAutomotive: Boolean): CommandButton.Builder = when {
+        !isFavorite -> CommandButton.Builder(CommandButton.ICON_HEART_UNFILLED)
+        isAutomotive -> customButton(R.drawable.ic_favorite_checked)
+        else -> CommandButton.Builder(CommandButton.ICON_HEART_FILLED)
+    }
+
+    private fun shuffleButton(isEnabled: Boolean, isAutomotive: Boolean): CommandButton.Builder =
+        if (isAutomotive) customButton(if (isEnabled) R.drawable.shuffle_on else R.drawable.shuffle)
+        else CommandButton.Builder(if (isEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
+
+    private fun repeatButton(mode: Int, isAutomotive: Boolean): CommandButton.Builder = when (mode) {
+        Player.REPEAT_MODE_ALL -> if (isAutomotive) customButton(R.drawable.repeat_on)
+            else CommandButton.Builder(CommandButton.ICON_REPEAT_ALL)
+        Player.REPEAT_MODE_ONE -> if (isAutomotive) customButton(R.drawable.repeat_one_on)
+            else CommandButton.Builder(CommandButton.ICON_REPEAT_ONE)
+        else -> if (isAutomotive) customButton(R.drawable.repeat)
+            else CommandButton.Builder(CommandButton.ICON_REPEAT_OFF)
+    }
+
+    private fun customButton(@androidx.annotation.DrawableRes iconResId: Int): CommandButton.Builder =
+        CommandButton.Builder(CommandButton.ICON_UNDEFINED).setCustomIconResId(iconResId)
 }

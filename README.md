@@ -34,6 +34,11 @@ control playback from Android Auto. Mood playlists have the same recognizable
 symbols and colors as in the app. A connection to your Music Assistant server
 is required.
 
+Tap a track to play from that point to the end of the list. On Android Auto
+systems that support custom browse actions, the three-dot menu opens options
+for that track. Play it on its own, start a radio mix, queue it next or last,
+or add it to or remove it from favorites.
+
 ## Local Data
 
 Application data lives in `%LOCALAPPDATA%/Mashin` on Windows and

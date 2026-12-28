@@ -28,6 +28,7 @@ import org.robolectric.annotation.LooperMode
 class RustSessionPlayerTest {
     private val requests = mutableListOf<PlaybackRequest>()
     private val starts = mutableListOf<String>()
+    private var selectionResult: ListenableFuture<*> = Futures.immediateVoidFuture()
     private var response: ListenableFuture<*> = Futures.immediateVoidFuture()
     private lateinit var player: RustSessionPlayer
 
@@ -36,7 +37,7 @@ class RustSessionPlayerTest {
     fun initialize() {
         player = RustSessionPlayer(
             { request -> requests.add(request); response },
-            { mediaId -> starts.add(mediaId); Futures.immediateVoidFuture() },
+            { mediaId -> starts.add(mediaId); selectionResult },
             { mediaId -> if (mediaId in listOf("unknown", "queue-only")) null else JSONObject()
                 .put("media_type", "track").put("item_id", mediaId).put("provider", "test").put("name", mediaId) },
         )
@@ -60,6 +61,30 @@ class RustSessionPlayerTest {
         player.play()
         assertEquals(listOf("browse:track:test:new"), starts)
         assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun legacyTrackMenuEditsDoNotResumeAPausedQueue() {
+        player.updateState(PlaybackSnapshot.empty().copy(
+            mediaItems = listOf(media("queue-1")), status = PlaybackStatus.Paused, positionMillis = 1234,
+        ))
+        val action = "action:track:edit:next:trackMenu:1"
+        val completion = SettableFuture.create<Void?>()
+        selectionResult = completion
+        player.setMediaItem(media(action))
+        player.prepare()
+        player.play()
+        assertEquals("queue-1", player.currentMediaItem?.mediaId)
+        assertFalse(player.playWhenReady)
+        completion.set(null)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(listOf(action), starts)
+        assertTrue(requests.isEmpty())
+        assertFalse(player.playWhenReady)
+        assertEquals(1234L, player.currentPosition)
+        assertEquals("queue-1", player.currentMediaItem?.mediaId)
+        player.play()
+        assertEquals(PlaybackCommandKind.TransportPlay, requests.single().kind)
     }
 
     @Test

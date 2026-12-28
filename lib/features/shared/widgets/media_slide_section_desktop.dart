@@ -24,7 +24,6 @@ class MediaSlideSectionDesktop<T> extends StatefulWidget {
   final double coverSize;
   final MashinCoreBridgeApi? coreBridge;
   final MashinCoreBridgeEvents? coreEvents;
-  final bool startsTrackRadio;
   final DesktopRowAction<T>? onRowFavoriteTap;
   final DesktopRowFavoriteResolver<T>? isRowFavorite;
   final DesktopRowAction<T>? onRowMoreTap;
@@ -44,7 +43,6 @@ class MediaSlideSectionDesktop<T> extends StatefulWidget {
     this.coverSize = 200,
     this.coreBridge,
     this.coreEvents,
-    this.startsTrackRadio = false,
     this.onRowFavoriteTap,
     this.isRowFavorite,
     this.onRowMoreTap,
@@ -114,18 +112,11 @@ class _MediaSlideSectionDesktopState<T>
 
     unawaited(() async {
       try {
-        if (widget.startsTrackRadio && item is Track) {
-          await bridge.startRadio(<MediaItem>[item]);
-        } else {
-          await bridge.queuePlayMedia(
-            item is Track
-                ? playableItemsFrom<Track>(
-                    widget.items,
-                    startIndex: _currentIndex,
-                  )
-                : [item],
-          );
-        }
+        await bridge.queuePlayMedia(
+          item is Track
+              ? playableItemsFrom<Track>(widget.items, startIndex: _currentIndex)
+              : [item],
+        );
       } catch (_) {
         // Keep card interactions responsive when playback rejects an item.
       }
@@ -142,7 +133,7 @@ class _MediaSlideSectionDesktopState<T>
 
     final playItems = playableItemsFrom<MediaItem>(
       widget.items,
-      shouldStopAfterFirst: !_isTrackSection || widget.startsTrackRadio,
+      shouldStopAfterFirst: !_isTrackSection,
     );
     if (playItems.isEmpty) {
       return;
@@ -150,11 +141,7 @@ class _MediaSlideSectionDesktopState<T>
 
     unawaited(() async {
       try {
-        if (widget.startsTrackRadio && _isTrackSection) {
-          await bridge.startRadio(playItems);
-        } else {
-          await bridge.queuePlayMedia(playItems);
-        }
+        await bridge.queuePlayMedia(playItems);
       } catch (_) {
         // Keep header interactions responsive when playback rejects an item.
       }

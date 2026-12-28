@@ -915,6 +915,7 @@ class _DesktopListTrackTile extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: track.canPlay ? onTap : null,
+            onDoubleTap: track.canPlay ? onPlayTap : null,
             child: SizedBox(
               height: 64,
               child: Padding(

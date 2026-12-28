@@ -30,7 +30,6 @@ class MediaTableSectionMobile<T> extends StatefulWidget {
   final ValueChanged<List<T>>? onSelectionMenuTap;
   final MashinCoreBridgeApi coreBridge;
   final MashinCoreBridgeEvents coreEvents;
-  final bool startsTrackRadio;
   final Widget Function(Playlist playlist, TextStyle style)?
   playlistSubtitleBuilder;
 
@@ -49,7 +48,6 @@ class MediaTableSectionMobile<T> extends StatefulWidget {
     this.onSelectionMenuTap,
     required this.coreBridge,
     required this.coreEvents,
-    this.startsTrackRadio = false,
     this.playlistSubtitleBuilder,
   });
 
@@ -111,7 +109,7 @@ class _MediaTableSectionMobileState<T>
   void _onPlayAllTap() {
     final playItems = playableItemsFrom<MediaItem>(
       widget.items,
-      shouldStopAfterFirst: !_isTrackSection || widget.startsTrackRadio,
+      shouldStopAfterFirst: !_isTrackSection,
     );
     if (playItems.isEmpty) {
       return;
@@ -119,11 +117,7 @@ class _MediaTableSectionMobileState<T>
 
     unawaited(() async {
       try {
-        if (widget.startsTrackRadio && _isTrackSection) {
-          await widget.coreBridge.startRadio(playItems);
-        } else {
-          await widget.coreBridge.queuePlayMedia(playItems);
-        }
+        await widget.coreBridge.queuePlayMedia(playItems);
       } catch (_) {
         // Ignore failures to keep header interactions responsive.
       }
@@ -168,17 +162,12 @@ class _MediaTableSectionMobileState<T>
     }
 
     try {
-      if (widget.startsTrackRadio && item is Track) {
-        if (!canStartPlayback(item)) return false;
-        await widget.coreBridge.startRadio(<MediaItem>[item]);
-      } else {
-        final playItems = playableItemsFrom<MediaItem>(
-          widget.items,
-          startIndex: index,
-        );
-        if (playItems.isEmpty) return false;
-        await widget.coreBridge.queuePlayMedia(playItems);
-      }
+      final playItems = playableItemsFrom<MediaItem>(
+        widget.items,
+        startIndex: index,
+      );
+      if (playItems.isEmpty) return false;
+      await widget.coreBridge.queuePlayMedia(playItems);
       return true;
     } catch (_) {
       return false;

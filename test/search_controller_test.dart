@@ -733,14 +733,6 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pump();
     expect(coreBridge.query, 'jazz');
-    expect(
-      tester
-          .widget<MediaTableSectionMobile<Track>>(
-            find.byType(MediaTableSectionMobile<Track>),
-          )
-          .startsTrackRadio,
-      isTrue,
-    );
 
     await tester.pumpAndSettle();
     final tracks = find.byType(MediaTableSectionMobile<Track>);
@@ -898,14 +890,6 @@ void main() {
     await tester.pumpWidget(searchPage('jazz'));
     await tester.pumpAndSettle();
     expect(coreBridge.query, 'jazz');
-    expect(
-      tester
-          .widget<MediaTableSectionDesktop<Track>>(
-            find.byType(MediaTableSectionDesktop<Track>),
-          )
-          .startsTrackRadio,
-      isTrue,
-    );
     expect(find.byType(CustomScrollView), findsOneWidget);
 
     final ScrollPosition position = tester

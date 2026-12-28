@@ -25,7 +25,6 @@ class MediaRowSectionMobile<T> extends StatefulWidget {
   final int skeletonCount;
   final MashinCoreBridgeApi coreBridge;
   final MashinCoreBridgeEvents? coreEvents;
-  final bool startsTrackRadio;
   final ValueChanged<T>? onItemTap;
   final ValueChanged<List<T>>? onSelectionMenuTap;
   final bool showAlbumArtist;
@@ -43,7 +42,6 @@ class MediaRowSectionMobile<T> extends StatefulWidget {
     this.skeletonCount = 6,
     required this.coreBridge,
     this.coreEvents,
-    this.startsTrackRadio = false,
     this.onItemTap,
     this.onSelectionMenuTap,
     this.showAlbumArtist = true,
@@ -113,7 +111,7 @@ class _MediaRowSectionMobileState<T> extends State<MediaRowSectionMobile<T>>
   void _onPlayAllTap() {
     final playItems = playableItemsFrom<MediaItem>(
       widget.items,
-      shouldStopAfterFirst: !_isTrackSection || widget.startsTrackRadio,
+      shouldStopAfterFirst: !_isTrackSection,
     );
     if (playItems.isEmpty) {
       return;
@@ -121,11 +119,7 @@ class _MediaRowSectionMobileState<T> extends State<MediaRowSectionMobile<T>>
 
     unawaited(() async {
       try {
-        if (widget.startsTrackRadio && _isTrackSection) {
-          await widget.coreBridge.startRadio(playItems);
-        } else {
-          await widget.coreBridge.queuePlayMedia(playItems);
-        }
+        await widget.coreBridge.queuePlayMedia(playItems);
       } catch (_) {
         // Ignore failures to keep header interactions responsive.
       }
@@ -166,15 +160,11 @@ class _MediaRowSectionMobileState<T> extends State<MediaRowSectionMobile<T>>
 
     unawaited(() async {
       try {
-        if (widget.startsTrackRadio && item is Track) {
-          await widget.coreBridge.startRadio(<MediaItem>[item]);
-        } else {
-          await widget.coreBridge.queuePlayMedia(
-            item is Track
-                ? playableItemsFrom<MediaItem>(widget.items, startIndex: index)
-                : <MediaItem>[item],
-          );
-        }
+        await widget.coreBridge.queuePlayMedia(
+          item is Track
+              ? playableItemsFrom<Track>(widget.items, startIndex: index)
+              : <MediaItem>[item],
+        );
       } catch (_) {
         // Ignore failures to keep row interactions responsive.
       }
@@ -277,7 +267,7 @@ class _MediaRowSectionMobileState<T> extends State<MediaRowSectionMobile<T>>
             : MobileSelectableSectionItem.forIndex(
                 selection: _selectionController,
                 index: index,
-                onTap: widget.startsTrackRadio && items[index] is Track
+                onTap: items[index] is Track
                     ? () => _onPlayTap(index)
                     : _itemTapCallback(items[index]),
                 child: _buildMobileTypedRow(

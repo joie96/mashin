@@ -465,7 +465,6 @@ class _SearchScreenDesktopState extends State<SearchScreenDesktop> {
             MediaType.track,
             () => MediaTableSectionDesktop<Track>(
               title: 'Tracks',
-              startsTrackRadio: true,
               items: _controller.tracks,
               isLoading: _controller.isLoadingTracks,
               emptyText: 'Keine Tracks gefunden.',

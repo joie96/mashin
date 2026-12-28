@@ -314,7 +314,7 @@ void main() {
     expect(selection.isSelectionModeActive, isFalse);
   });
 
-  testWidgets('a mobile radio header stops at the first track until shuffle', (
+  testWidgets('a mobile track header queues all tracks without starting radio', (
     tester,
   ) async {
     final bridge = _RecommendationBridge();
@@ -326,11 +326,10 @@ void main() {
         theme: AppTheme.light(),
         home: Scaffold(
           body: MediaSlideSectionMobile<Track>(
-            title: 'Radio',
+            title: 'Tracks',
             items: tracks,
             isLoading: false,
             emptyText: 'Empty',
-            startsTrackRadio: true,
             coreBridge: bridge,
           ),
         ),
@@ -341,12 +340,11 @@ void main() {
     Finder headerButton(IconData icon) => find.byWidgetPredicate(
       (widget) => widget is SectionHeaderIconButton && widget.icon == icon,
     );
-    track.playabilityReads = 0;
     await tester.tap(headerButton(Icons.play_arrow));
     await tester.pumpAndSettle();
-    expect(bridge.radioSeeds, [track]);
-    expect(track.playabilityReads, lessThan(30));
-    expect(bridge.playedItems, isEmpty);
+    expect(bridge.radioSeeds, isEmpty);
+    expect(bridge.playedItems, tracks);
+    expect(bridge.didShuffle, isFalse);
     await tester.tap(headerButton(Icons.shuffle));
     await tester.pumpAndSettle();
     expect(bridge.playedItems, tracks);
@@ -1470,21 +1468,22 @@ void main() {
       );
       expect(find.byIcon(Icons.more_vert_outlined), findsNWidgets(3));
       await tester.tap(find.byIcon(Icons.more_vert_outlined).first);
-      await tester.pumpAndSettle();
+      await tester.pumpAndSettle(kDoubleTapTimeout);
       expect(menuCount, 1);
       expect(selected, [tracks[0]]);
       await tester.tap(find.byType(MediaTableCover).first);
-      await tester.pumpAndSettle();
+      await tester.pumpAndSettle(kDoubleTapTimeout);
       expect(selected, [tracks[0]]);
       expect(bridge.playedItems, tracks);
       await tester.tap(find.text('Track 0'));
-      await tester.pumpAndSettle();
+      await tester.pumpAndSettle(kDoubleTapTimeout);
       expect(selected, [tracks[0]]);
       expect(find.byIcon(Icons.more_vert_outlined), findsNothing);
       expect(find.byIcon(Icons.check), findsOneWidget);
       expect(SelectionController.instance.isVisible, isTrue);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await tester.tap(find.text('Track 1'));
+      await tester.pumpAndSettle(kDoubleTapTimeout);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pumpAndSettle();
       expect(selected, tracks.take(2).toList());
@@ -1505,7 +1504,7 @@ void main() {
           )
           .first;
       await tester.tap(checkedBox);
-      await tester.pumpAndSettle();
+      await tester.pumpAndSettle(kDoubleTapTimeout);
       expect(selected, [tracks[1]]);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
@@ -1514,10 +1513,17 @@ void main() {
       expect(find.byIcon(Icons.more_vert_outlined), findsNWidgets(3));
       expect(SelectionController.instance.isVisible, isFalse);
       await tester.tap(find.text('Track 2'));
-      await tester.pumpAndSettle();
+      await tester.pumpAndSettle(kDoubleTapTimeout);
       await tester.tap(find.byIcon(Icons.check));
-      await tester.pumpAndSettle();
+      await tester.pumpAndSettle(kDoubleTapTimeout);
       expect(selected, isEmpty);
+      final secondRow = tester.getCenter(find.text('Track 1'));
+      await tester.tapAt(secondRow, kind: PointerDeviceKind.mouse);
+      await tester.pump(kDoubleTapMinTime);
+      await tester.tapAt(secondRow, kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expect(bridge.playedItems, tracks.sublist(1));
+      expect(bridge.radioSeeds, isEmpty);
       expect(find.byIcon(Icons.more_vert_outlined), findsNWidgets(3));
       await tester.tap(find.text('Track 0'));
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -1645,9 +1651,10 @@ void main() {
         await tester.ensureVisible(find.text('top0'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('top0'));
-        await tester.pumpAndSettle();
+        await tester.pumpAndSettle(kDoubleTapTimeout);
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.tap(find.text('top1'));
+        await tester.pumpAndSettle(kDoubleTapTimeout);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await tester.pumpAndSettle();
         expect(SelectionController.instance.selectedCount, 2);
@@ -1930,7 +1937,7 @@ void main() {
               kind: PointerDeviceKind.mouse,
               buttons: secondary ? kSecondaryMouseButton : kPrimaryMouseButton,
             );
-            await tester.pumpAndSettle();
+            await tester.pumpAndSettle(kDoubleTapTimeout);
           }
 
           Future<void> checkActions() async {
@@ -1981,7 +1988,7 @@ void main() {
           await mouse.moveTo(coverPosition);
           await tester.pumpAndSettle();
           await tester.tapAt(coverPosition, kind: PointerDeviceKind.mouse);
-          await tester.pumpAndSettle();
+          await tester.pumpAndSettle(kDoubleTapTimeout);
           expect(selected, [track]);
           await click(find.byIcon(Icons.check).last);
           expect(selected, isEmpty);
@@ -2895,6 +2902,7 @@ void main() {
           matching: find.byTooltip('Weitere Optionen'),
         ),
       );
+      await tester.pumpAndSettle(kDoubleTapTimeout);
       expect(menuIndex, 7);
       await tester.tap(find.byTooltip('Nächste Seite'));
       await tester.pumpAndSettle();
@@ -3497,7 +3505,9 @@ void main() {
           expect(cover.item, same(track));
           expect(cover.imageSize, 80);
           await tester.tap(find.byTooltip('Weitere Optionen'));
+          await tester.pumpAndSettle(kDoubleTapTimeout);
           await tester.tap(find.text('A long track title'));
+          await tester.pumpAndSettle(kDoubleTapTimeout);
           expect(tester.takeException(), isNull);
         }
         expect(menuCount, 3);

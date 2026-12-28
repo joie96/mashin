@@ -6,8 +6,10 @@ import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionResult
 import com.joie96.mashin.media.session.PlaybackCommandKind
 import com.joie96.mashin.media.session.PlaybackRequest
+import com.joie96.mashin.media.session.PlaybackSessionCallback
 import com.joie96.mashin.media.session.RustSessionPlayer
 import com.google.common.util.concurrent.Futures
 import java.util.concurrent.CountDownLatch
@@ -77,6 +79,84 @@ class MediaLibraryBrowserTest {
         player.release()
         browser.close()
         queryFixture.close()
+    }
+
+    // Auto opens a separate menu while the track row keeps its original list playback.
+    @Test
+    fun trackMenuTargetsOnlyTheSelectedTrackAndSurvivesLeavingTheSourceList() {
+        val tracks = JSONArray().put(item("first", "track")).put(item("second", "track")).put(item("third", "track"))
+        userData = JSONObject().put("favorites", JSONObject().put("tracks", tracks))
+        val rows = children("favorites:tracks")
+        val button = browser.trackMenuButton
+        assertEquals("more_vert", button.iconUri?.lastPathSegment)
+        assertTrue(rows.take(2).all { it.mediaMetadata.supportedCommands.isEmpty() })
+        val command = checkNotNull(button.sessionCommand)
+        assertTrue(rows.drop(2).all { it.mediaMetadata.supportedCommands == listOf(command.customAction) })
+        val selected = rows[3]
+        val callback = PlaybackSessionCallback("com.joie96.mashin", browser) { error("Unexpected session command") }
+        assertTrue(callback.onConnect(session, controller).availableSessionCommands.contains(command))
+        val args = Bundle().apply { putString(MediaConstants.EXTRA_KEY_MEDIA_ID, selected.mediaId) }
+        val result = callback.onCustomCommand(session, controller, command, args).get()
+        assertEquals(SessionResult.RESULT_SUCCESS, result.resultCode)
+        val nodeId = checkNotNull(result.extras.getString("androidx.media.utils.extras.KEY_CUSTOM_BROWSER_ACTION_RESULT_BROWSE_NODE"))
+        val node = checkNotNull(callback.onGetItem(session, controller, nodeId).get().value)
+        assertEquals("second", node.mediaMetadata.title)
+        assertEquals(true, node.mediaMetadata.isBrowsable)
+        assertEquals(false, node.mediaMetadata.isPlayable)
+        assertTrue(requests.isEmpty())
+
+        browser.startPlayback(selected.mediaId).get()
+        val queued = JSONObject(requests.single().arguments).getJSONObject("request").getJSONArray("mediaItems")
+        assertEquals(listOf("second", "third"), (0 until queued.length()).map { queued.getJSONObject(it).getString("item_id") })
+        callback.onUnsubscribe(session, controller, "favorites:tracks").get()
+        val actions = children(nodeId)
+        assertEquals(listOf("Abspielen", "Radio starten", "Als Nächstes spielen", "Als Letztes spielen", "Favorit entfernen"),
+            actions.map { it.mediaMetadata.title })
+        assertEquals(listOf("play_arrow", "radio", "play_next", "last_page", "favorite_fill1"),
+            actions.map { it.mediaMetadata.artworkUri?.lastPathSegment })
+        assertTrue(actions.all { it.mediaMetadata.isPlayable == true && it.mediaMetadata.supportedCommands.isEmpty() })
+        assertEquals(1, requests.size)
+        for ((index, action) in actions.withIndex()) {
+            browser.startPlayback(action.mediaId).get()
+            val request = requests.last()
+            val payload = JSONObject(request.arguments)
+            val arguments = payload.optJSONObject("request") ?: payload
+            val items = arguments.getJSONArray("mediaItems")
+            assertEquals(1, items.length())
+            assertEquals("second", items.getJSONObject(0).getString("item_id"))
+            when (index) {
+                1 -> assertEquals(PlaybackCommandKind.StartRadio, request.kind)
+                4 -> {
+                    assertEquals(PlaybackCommandKind.SetUserDataFavorites, request.kind)
+                    assertFalse(arguments.getBoolean("favorite"))
+                }
+                else -> {
+                    assertEquals(PlaybackCommandKind.QueuePlayMedia, request.kind)
+                    assertEquals(mapOf(0 to "replace", 2 to "next", 3 to "add")[index], arguments.getString("option"))
+                }
+            }
+        }
+        userData = JSONObject().put("favorites", JSONObject().put("tracks", JSONArray()))
+        val addFavorite = children(nodeId).last()
+        assertEquals("Favorit hinzufügen", addFavorite.mediaMetadata.title)
+        browser.startPlayback(addFavorite.mediaId).get()
+        assertTrue(JSONObject(requests.last().arguments).getBoolean("favorite"))
+        browser.onCoreEvent("session_changed")
+        assertEquals(LibraryResult.RESULT_ERROR_BAD_VALUE, callback.onGetItem(session, controller, nodeId).get().resultCode)
+        assertThrows(java.util.concurrent.ExecutionException::class.java) { browser.startPlayback(actions.first().mediaId).get() }
+    }
+
+    @Test
+    fun menuRejectsNonTracksAndUntrustedControllers() {
+        val callback = PlaybackSessionCallback("com.joie96.mashin", browser) { error("Unexpected session command") }
+        val command = TrackContextMenu.openCommand
+        val args = Bundle().apply { putString(MediaConstants.EXTRA_KEY_MEDIA_ID, children("root").first().mediaId) }
+        assertEquals(SessionResult.RESULT_ERROR_BAD_VALUE, callback.onCustomCommand(session, controller, command, args).get().resultCode)
+        val untrusted = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+            "com.google.android.projection.gearhead", 1, 2000, 0, 0, false, Bundle.EMPTY, true)
+        assertFalse(callback.onConnect(session, untrusted).availableSessionCommands.contains(command))
+        assertEquals(SessionResult.RESULT_ERROR_PERMISSION_DENIED, callback.onCustomCommand(session, untrusted, command, args).get().resultCode)
+        assertTrue(requests.isEmpty())
     }
 
     // Discover categories preserve the Flutter feed order and expose their actual media.
@@ -398,7 +478,9 @@ class MediaLibraryBrowserTest {
             tracks.map { it.mediaMetadata.title.toString() })
         assertEquals(true, tracks.last().mediaMetadata.isPlayable)
         browser.startPlayback(tracks.first().mediaId).get(5, TimeUnit.SECONDS)
-        val mediaItems = JSONObject(requests.single().arguments).getJSONObject("request").getJSONArray("mediaItems")
+        val request = JSONObject(requests.single().arguments).getJSONObject("request")
+        assertEquals("replace", request.getString("option"))
+        val mediaItems = request.getJSONArray("mediaItems")
         assertEquals(1, mediaItems.length())
         assertEquals("rediscovered-track", mediaItems.getJSONObject(0).getString("item_id"))
     }

@@ -1,9 +1,13 @@
 package com.joie96.mashin.media.session
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.os.Bundle
 import androidx.media3.common.Player
 import androidx.media3.session.CommandButton
 import androidx.media3.session.SessionCommand
+import com.joie96.mashin.R
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,7 +16,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -52,6 +58,60 @@ class PlaybackSessionActionsTest {
             val request = PlaybackSessionActions.request(PlaybackSessionActions.toggleAutoplay, state)!!
             assertEquals(PlaybackCommandKind.SetAutoplay, request.kind)
             assertEquals(!state.isAutoplayEnabled, JSONObject(request.arguments).getBoolean("enabled"))
+        }
+    }
+
+    @Test
+    fun automotiveIconsReflectFavoriteAutoplayShuffleAndAllRepeatModes() {
+        val snapshot = PlaybackSnapshot.empty().copy(serializedCurrentMediaItem = mediaItem)
+        val off = PlaybackSessionActions.buttons(snapshot, isAutomotive = true)
+        assertEquals(CommandButton.ICON_HEART_UNFILLED, off.first().icon)
+        assertEquals(listOf(R.drawable.ic_autoplay_off, R.drawable.shuffle, R.drawable.repeat),
+            off.drop(1).map { it.iconResId })
+        val enabled = snapshot.copy(isCurrentItemFavorite = true, isAutoplayEnabled = true,
+            isShuffleEnabled = true, repeatMode = Player.REPEAT_MODE_ALL)
+        val on = PlaybackSessionActions.buttons(enabled, isAutomotive = true)
+        assertEquals(listOf(R.drawable.ic_favorite_checked, R.drawable.ic_autoplay_on,
+            R.drawable.shuffle_on, R.drawable.repeat_on), on.map { it.iconResId })
+        assertTrue(on.all { it.icon == CommandButton.ICON_UNDEFINED && it.isEnabled })
+        val single = PlaybackSessionActions.buttons(enabled.copy(repeatMode = Player.REPEAT_MODE_ONE), isAutomotive = true)
+        assertEquals(R.drawable.repeat_one_on, single.last().iconResId)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun automotiveIconsKeepTheirCutoutsWhenTintedByTheHost() {
+        val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        fun render(icon: Int) {
+            bitmap.eraseColor(Color.TRANSPARENT)
+            val drawable = checkNotNull(RuntimeEnvironment.getApplication().getDrawable(icon)).mutate()
+            drawable.setBounds(0, 0, bitmap.width, bitmap.height)
+            drawable.setTint(Color.WHITE)
+            drawable.draw(canvas)
+        }
+        try {
+            for ((off, on, glyphY) in listOf(
+                Triple(R.drawable.ic_autoplay_off, R.drawable.ic_autoplay_on, 40),
+                Triple(R.drawable.shuffle, R.drawable.shuffle_on, 48),
+                Triple(R.drawable.repeat, R.drawable.repeat_on, 24),
+            )) {
+                render(off)
+                assertEquals(Color.TRANSPARENT, bitmap.getPixel(12, 12))
+                assertEquals(Color.WHITE, bitmap.getPixel(48, glyphY))
+                render(on)
+                assertEquals(Color.WHITE, bitmap.getPixel(12, 12))
+                assertEquals(Color.TRANSPARENT, bitmap.getPixel(48, glyphY))
+            }
+            render(R.drawable.repeat_one_on)
+            assertEquals(Color.WHITE, bitmap.getPixel(12, 12))
+            assertEquals(Color.TRANSPARENT, bitmap.getPixel(48, 48))
+            render(R.drawable.ic_favorite_checked)
+            assertEquals(Color.TRANSPARENT, bitmap.getPixel(12, 12))
+            assertEquals(Color.WHITE, bitmap.getPixel(48, 24))
+            assertEquals(Color.TRANSPARENT, bitmap.getPixel(52, 50))
+        } finally {
+            bitmap.recycle()
         }
     }
 

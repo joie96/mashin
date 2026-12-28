@@ -40,7 +40,6 @@ class MediaRowSectionDesktop<T> extends StatefulWidget {
   final int skeletonCount;
   final MashinCoreBridgeApi coreBridge;
   final MashinCoreBridgeEvents? coreEvents;
-  final bool startsTrackRadio;
   final bool enableSelection;
   final DesktopRowAction<T>? onRowMoreTap;
   final DesktopRowMoreAnchorAction<T>? onRowMoreAnchorTap;
@@ -66,7 +65,6 @@ class MediaRowSectionDesktop<T> extends StatefulWidget {
     this.skeletonCount = 8,
     required this.coreBridge,
     this.coreEvents,
-    this.startsTrackRadio = false,
     this.enableSelection = true,
     this.onRowMoreTap,
     this.onRowMoreAnchorTap,
@@ -480,18 +478,11 @@ class _MediaRowSectionDesktopState<T> extends State<MediaRowSectionDesktop<T>> {
 
     unawaited(() async {
       try {
-        if (widget.startsTrackRadio && item is Track) {
-          await widget.coreBridge.startRadio(<MediaItem>[item]);
-        } else {
-          await widget.coreBridge.queuePlayMedia(
-            item is Track
-                ? playableItemsFrom<MediaItem>(
-                    widget.items,
-                    startIndex: absoluteIndex,
-                  )
-                : <MediaItem>[item],
-          );
-        }
+        await widget.coreBridge.queuePlayMedia(
+          item is Track
+              ? playableItemsFrom<Track>(widget.items, startIndex: absoluteIndex)
+              : <MediaItem>[item],
+        );
       } catch (_) {
         // Ignore failures to keep row interactions responsive.
       }
@@ -501,7 +492,7 @@ class _MediaRowSectionDesktopState<T> extends State<MediaRowSectionDesktop<T>> {
   void _onPlayAllTap() {
     final playItems = playableItemsFrom<MediaItem>(
       widget.items,
-      shouldStopAfterFirst: !_isTrackSection || widget.startsTrackRadio,
+      shouldStopAfterFirst: !_isTrackSection,
     );
     if (playItems.isEmpty) {
       return;
@@ -509,11 +500,7 @@ class _MediaRowSectionDesktopState<T> extends State<MediaRowSectionDesktop<T>> {
 
     unawaited(() async {
       try {
-        if (widget.startsTrackRadio && _isTrackSection) {
-          await widget.coreBridge.startRadio(playItems);
-        } else {
-          await widget.coreBridge.queuePlayMedia(playItems);
-        }
+        await widget.coreBridge.queuePlayMedia(playItems);
       } catch (_) {
         // Ignore failures to keep header interactions responsive.
       }

@@ -343,25 +343,19 @@ mod command_tests {
     }
 
     #[test]
-    fn autoplay_replaces_upcoming_tracks_without_a_start_item() {
-        let track = serde_json::from_value(json!({
-            "media_type": "track", "item_id": "next", "provider": "source", "name": "Next",
-        }))
-        .unwrap();
-        let (name, payload) = queue_command_request(
-            &QueueId("queue".into()),
-            QueueCommand::PlayMedia {
-                media: vec![track],
-                option: QueueOption::ReplaceNext,
-                start_item: None,
-                shuffle: false,
-            },
-        )
-        .unwrap();
-        assert_eq!(name, "play_media");
-        assert_eq!(payload["option"], "replace_next");
-        assert_eq!(payload["media"][0]["item_id"], "next");
-        assert!(payload["start_item"].is_null());
+    fn autoplay_sends_only_the_requested_setting() {
+        for is_enabled in [true, false] {
+            let (name, payload) = queue_command_request(
+                &QueueId("queue".into()),
+                QueueCommand::Autoplay(is_enabled),
+            )
+            .unwrap();
+            assert_eq!(name, "autoplay");
+            assert_eq!(
+                payload,
+                json!({"queue_id": "queue", "autoplay_enabled": is_enabled})
+            );
+        }
     }
 
     #[test]

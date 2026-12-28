@@ -275,7 +275,6 @@ class _HomeScreenDesktopState extends State<HomeScreenDesktop> {
         builder: (BuildContext context, Widget? child) =>
             MediaSlideSectionDesktop<Track>(
               title: 'Unsere Empfehlungen für dich',
-              startsTrackRadio: true,
               isLoading: _controller.isLoadingRecommendations,
               items: _controller.recommendationItems,
               emptyText: 'Keine Empfehlungen verfügbar.',
@@ -434,7 +433,6 @@ class _HomeScreenDesktopState extends State<HomeScreenDesktop> {
       builder: (BuildContext context, Widget? child) =>
           MediaRowSectionDesktop<Track>(
             title: 'Kürzlich gespielt',
-            startsTrackRadio: true,
             isLoading: _controller.isLoadingRecentListens,
             items: _controller.recentListens,
             emptyText: 'Keine kürzlich gehörten Tracks verfügbar.',

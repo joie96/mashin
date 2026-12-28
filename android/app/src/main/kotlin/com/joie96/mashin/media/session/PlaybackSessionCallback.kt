@@ -10,6 +10,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.joie96.mashin.media.library.MediaLibraryBrowser
+import com.joie96.mashin.media.library.TrackContextMenu
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -37,6 +38,7 @@ internal class PlaybackSessionCallback(
         isAutomotive: Boolean): MediaSession.ConnectionResult {
         val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
         if (controller.packageName == packageName) commands.add(PlaybackSessionCommands.execute)
+        if (isAutoController(session, controller)) commands.add(TrackContextMenu.openCommand)
         if (controller.packageName == packageName || controller.isTrusted || session.isMediaNotificationController(controller)) {
             PlaybackSessionActions.commands.forEach(commands::add)
             if (isAutomotive) commands.add(PlaybackSessionActions.toggleAutoplay)
@@ -93,7 +95,13 @@ internal class PlaybackSessionCallback(
         args: Bundle,
     ): ListenableFuture<SessionResult> {
         return try {
-            if (customCommand.customAction == PlaybackSessionCommands.execute.customAction) {
+            if (customCommand.customAction == TrackContextMenu.openCommand.customAction) {
+                if (!isAutoController(session, controller)) {
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
+                } else {
+                    Futures.immediateFuture(browser.openTrackMenu(controller, args))
+                }
+            } else if (customCommand.customAction == PlaybackSessionCommands.execute.customAction) {
                 if (controller.packageName != packageName) {
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
                 } else {
