@@ -4,8 +4,8 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pub_semver/pub_semver.dart';
 
@@ -30,10 +30,18 @@ enum UpdateTarget {
   };
 }
 
+typedef InstalledRelease = ({Version version, int build});
+
 class AppUpdate {
-  const AppUpdate({required this.version, required this.notes, this.package});
+  const AppUpdate({
+    required this.version,
+    required this.build,
+    required this.notes,
+    this.package,
+  });
 
   final Version version;
+  final int build;
   final String notes;
   final AppUpdatePackage? package;
 }
@@ -74,7 +82,9 @@ class AppUpdateService {
   // App-wide update channel configuration.
   Future<UpdateChannel> getUpdateChannel() async =>
       _activeCoreBridge.getUpdateChannel(
-        defaultChannel: UpdateChannel.fromVersion(await getInstalledVersion()),
+        defaultChannel: UpdateChannel.fromVersion(
+          (await getInstalledRelease()).version,
+        ),
       );
 
   Future<void> saveUpdateChannel(UpdateChannel channel) =>
@@ -83,39 +93,36 @@ class AppUpdateService {
   // Release discovery and version selection.
   Future<AppUpdate?> checkForUpdate() async {
     final target = updateTarget ?? UpdateTarget.current;
-    final currentVersion = await getInstalledVersion();
+    final installed = await getInstalledRelease();
     return findUpdate(
-      currentVersion: currentVersion,
+      currentBuild: installed.build,
       target: target,
       channel: await _activeCoreBridge.getUpdateChannel(
-        defaultChannel: UpdateChannel.fromVersion(currentVersion),
+        defaultChannel: UpdateChannel.fromVersion(installed.version),
       ),
     );
   }
 
-  Future<Version> getInstalledVersion() async {
-    String version;
-    if (Platform.isWindows) {
-      final metadata = File.fromUri(
-        File(
-          Platform.resolvedExecutable,
-        ).parent.uri.resolve('data/release.json'),
-      );
-      if (await metadata.exists()) {
-        final data =
-            jsonDecode(await metadata.readAsString()) as Map<String, dynamic>;
-        version = data['version'] as String;
-      } else {
-        version = (await PackageInfo.fromPlatform()).version;
+  // Release builds compile both fields from the same generated release.json.
+  Future<InstalledRelease> getInstalledRelease() async {
+    const version = String.fromEnvironment('version');
+    const build = int.fromEnvironment('build');
+    if (version.isNotEmpty) {
+      if (!_isBuildStamp(build)) {
+        throw const FormatException('Invalid UTC build');
       }
-    } else {
-      version = (await PackageInfo.fromPlatform()).version;
+      return (version: Version.parse(version), build: build);
     }
-    return Version.parse(version);
+
+    // Direct flutter run builds only have the checked-in product version.
+    final config =
+        jsonDecode(await rootBundle.loadString('release.json'))
+            as Map<String, dynamic>;
+    return (version: Version.parse(config['version'] as String), build: 0);
   }
 
   Future<AppUpdate?> findUpdate({
-    required Version currentVersion,
+    required int currentBuild,
     required UpdateTarget? target,
     required UpdateChannel channel,
   }) async {
@@ -142,20 +149,21 @@ class AppUpdateService {
             final release = value as Map<String, dynamic>;
             if (release['draft'] == true) continue;
             final tag = release['tag_name'] as String;
-            final version = Version.parse(
-              tag.startsWith('v') ? tag.substring(1) : tag,
-            );
-            if (_compareVersions(version, currentVersion) <= 0 ||
-                !channel.allows(
-                  version,
-                  isPrerelease: release['prerelease'] == true,
-                ) ||
-                (newest != null &&
-                    _compareVersions(version, newest.version) <= 0)) {
+            if (!_releaseTag.hasMatch(tag)) continue;
+            final version = Version.parse(tag.substring(1));
+            if (!channel.allows(
+              version,
+              isPrerelease: release['prerelease'] == true,
+            )) {
+              continue;
+            }
+            final build = _releaseBuild(release['assets']);
+            if (build == null || build <= (newest?.build ?? currentBuild)) {
               continue;
             }
             newest = AppUpdate(
               version: version,
+              build: build,
               notes: switch (release['body']) {
                 String notes => notes,
                 _ => '',
@@ -300,23 +308,36 @@ class AppUpdateService {
     );
   }
 
-  // Match the installer version ordering in build_release.ps1: dev, beta, stable.
-  static int _compareVersions(Version left, Version right) {
-    final baseOrder = Version(
-      left.major,
-      left.minor,
-      left.patch,
-    ).compareTo(Version(right.major, right.minor, right.patch));
-    if (baseOrder != 0) return baseOrder;
-    int channelOrder(Version version) =>
-        switch (version.preRelease.firstOrNull) {
-          'dev' => 0,
-          'beta' => 1,
-          null => 2,
-          _ => -1,
-        };
-    final channelComparison = channelOrder(left).compareTo(channelOrder(right));
-    return channelComparison == 0 ? left.compareTo(right) : channelComparison;
+  // GitHub lists the release.json label with the packages, avoiding a request per release.
+  static final _releaseTag = RegExp(
+    r'^v\d+\.\d+\.\d+(?:-(?:dev|beta)\.[1-9]\d*)?$',
+  );
+  static final _buildLabel = RegExp(r'^Build (\d{14})$');
+
+  static int? _releaseBuild(Object? assets) {
+    if (assets is! List) return null;
+    final metadata = assets.whereType<Map<String, dynamic>>().where(
+      (asset) => asset['name'] == 'release.json',
+    );
+    if (metadata.length != 1) return null;
+    final label = metadata.single['label'];
+    if (label is! String) return null;
+    final match = _buildLabel.firstMatch(label);
+    if (match == null) return null;
+    final stamp = int.parse(match[1]!);
+    return _isBuildStamp(stamp) ? stamp : null;
+  }
+
+  static bool _isBuildStamp(int stamp) {
+    final digits = stamp.toString();
+    if (digits.length != 14) return false;
+    final utc = DateTime.tryParse(
+      '${digits.substring(0, 8)}T${digits.substring(8)}Z',
+    );
+    // DateTime accepts overflowing days and months, so verify a round trip.
+    return utc != null &&
+        utc.toIso8601String().replaceAll(RegExp('[^0-9]'), '') ==
+            '${digits}000';
   }
 
   // The app session owns the bridge and its single native event callback.

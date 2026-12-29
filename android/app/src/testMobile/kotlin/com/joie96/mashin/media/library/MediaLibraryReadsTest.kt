@@ -79,8 +79,8 @@ class MediaLibraryReadsTest {
     }
 
     @Test
-    fun everyReadAcceptsKnownEmptyBeforeRefreshAndRetainsItOnFailure() {
-        LibraryReadKind.entries.filter { it.command != "recommendations" }.forEach { kind ->
+    fun everyListReadAcceptsKnownEmptyBeforeRefreshAndRetainsItOnFailure() {
+        LibraryReadKind.entries.filter { it.command != "recommendations" && it != LibraryReadKind.Artist }.forEach { kind ->
             val remote = SettableFuture.create<String>()
             val read = LibraryRead(kind, if (kind == LibraryReadKind.Recent) null else "id", "provider")
             val reads = MediaLibraryReads { command, _ -> assertEquals(kind.command, command); remote }

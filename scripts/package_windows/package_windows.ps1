@@ -28,7 +28,8 @@ foreach ($required in @('mashin.exe', 'mashin_engine.dll', 'flutter_windows.dll'
     if (-not (Test-Path (Join-Path $BundleDirectory $required))) { throw "Incomplete Windows bundle: $required is missing." }
 }
 $bundleMetadata = Get-Content (Join-Path $BundleDirectory 'data/release.json') -Raw | ConvertFrom-Json
-if ($bundleMetadata.version -cne $metadata.Version -or $bundleMetadata.buildNumber -ne $metadata.BuildNumber -or $bundleMetadata.architecture -cne $Architecture) {
+if ($bundleMetadata.version -cne $metadata.Version -or $bundleMetadata.build -ne $metadata.Build -or
+    $bundleMetadata.buildNumber -ne $metadata.BuildNumber -or $bundleMetadata.architecture -cne $Architecture) {
     throw 'Bundle metadata does not match the requested release. Rebuild the app first.'
 }
 $files = @(Get-ChildItem $BundleDirectory -Recurse -File | Where-Object { $_.Extension -notin @('.pdb', '.exp', '.lib') } | Sort-Object FullName)
@@ -51,7 +52,7 @@ New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $OutputDirectory = (Resolve-Path $OutputDirectory).Path
 $hash = [Security.Cryptography.SHA256]::Create()
 try {
-    $identity = $hash.ComputeHash([Text.Encoding]::UTF8.GetBytes("$($metadata.UpgradeCode)/$($metadata.Version)/$Architecture"))
+    $identity = $hash.ComputeHash([Text.Encoding]::UTF8.GetBytes("$($metadata.UpgradeCode)/$($metadata.Version)/$($metadata.Build)/$Architecture"))
     $productCode = [guid]::new([byte[]]$identity[0..15]).ToString('D')
     $document = [xml]'<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"><Fragment><DirectoryRef Id="INSTALLFOLDER"/><ComponentGroup Id="AppFiles"/></Fragment></Wix>'
     $namespace = $document.DocumentElement.NamespaceURI

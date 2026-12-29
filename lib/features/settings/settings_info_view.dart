@@ -396,11 +396,13 @@ class _SettingsInfoViewState extends State<SettingsInfoView> {
   Future<void> _loadVersion() async {
     setState(() => _isLoadingChannel = true);
     try {
-      final version = await _service.getInstalledVersion();
+      final installed = await _service.getInstalledRelease();
       if (!mounted) return;
       setState(() {
-        _version = '$version';
-        _installedVersion = version;
+        _version = installed.build == 0
+            ? '${installed.version}'
+            : '${installed.version} (Build ${installed.build})';
+        _installedVersion = installed.version;
       });
       final channel = await _service.getUpdateChannel();
       if (mounted) {

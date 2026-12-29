@@ -23,7 +23,8 @@ class _UpdateService extends Fake implements AppUpdateService {
   Completer<File>? pendingDownload;
 
   @override
-  Future<Version> getInstalledVersion() async => Version(1, 0, 0);
+  Future<InstalledRelease> getInstalledRelease() async =>
+      (version: Version(1, 0, 0), build: 20261229090000);
 
   @override
   Future<UpdateChannel> getUpdateChannel() async => UpdateChannel.stable;
@@ -72,6 +73,7 @@ Widget _app({
 );
 
 AppUpdate _update() => AppUpdate(
+  build: 20261229100000,
   version: Version.parse('0.0.2-beta.5'),
   notes: 'Release notes',
   package: AppUpdatePackage(
@@ -82,11 +84,115 @@ AppUpdate _update() => AppUpdate(
   ),
 );
 
+Map<String, String> _buildAsset(int build) => {
+  'name': 'release.json',
+  'label': 'Build $build',
+};
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('reads the installed release supplied by the build', () async {
+    final release = await AppUpdateService().getInstalledRelease();
+    const version = String.fromEnvironment('version');
+    if (version.isEmpty) {
+      final config =
+          jsonDecode(await File('release.json').readAsString())
+              as Map<String, dynamic>;
+      expect(release.version.toString(), config['version']);
+      expect(release.build, 0);
+    } else {
+      expect(release.version.toString(), version);
+      expect(release.build, const int.fromEnvironment('build'));
+    }
+  });
+
+  // Release order is independent of GitHub response order and channel rank.
+  Map<String, Object> release(String version, int build) => {
+    'tag_name': 'v$version',
+    'prerelease': version.contains('-'),
+    'assets': [_buildAsset(build)],
+  };
+  Future<AppUpdate?> next(
+    int installed,
+    UpdateChannel channel,
+    List<Object> releases,
+  ) => AppUpdateService(
+    createClient: () =>
+        MockClient((_) async => http.Response(jsonEncode(releases), 200)),
+  ).findUpdate(currentBuild: installed, target: null, channel: channel);
+
+  test(
+    'dev follows later builds across channels and the same base version',
+    () async {
+      final first = release('0.0.5-dev.1', 20261229090000);
+      final beta = release('0.0.5-beta.4', 20261229100000);
+      final dev = release('0.0.5-dev.2', 20261229110000);
+      final stable = release('0.0.5', 20261229120000);
+      final releases = [dev, first, beta, release('9.9.9', 20261228000000)];
+      expect(
+        (await next(20261229090000, UpdateChannel.dev, [first, beta]))?.version,
+        Version.parse('0.0.5-beta.4'),
+      );
+      expect(
+        (await next(20261229100000, UpdateChannel.dev, releases))?.version,
+        Version.parse('0.0.5-dev.2'),
+      );
+      expect(
+        (await next(20261229110000, UpdateChannel.dev, [
+          ...releases,
+          stable,
+        ]))?.build,
+        20261229120000,
+      );
+      expect(await next(20261229110000, UpdateChannel.dev, releases), isNull);
+    },
+  );
+
+  test('beta and stable only see their own channel', () async {
+    final releases = [
+      release('0.0.5-dev.3', 20261229120000),
+      release('0.0.5', 20261229110000),
+      release('0.0.5-beta.4', 20261229100000),
+    ];
+    expect(
+      (await next(20261229090000, UpdateChannel.beta, releases))?.build,
+      20261229100000,
+    );
+    expect(await next(20261229100000, UpdateChannel.beta, releases), isNull);
+    expect(
+      (await next(20261229090000, UpdateChannel.stable, releases))?.build,
+      20261229110000,
+    );
+    expect(await next(20261229110000, UpdateChannel.stable, releases), isNull);
+  });
+
+  test(
+    'ignores drafts, unsupported tags and missing or invalid build metadata',
+    () async {
+      expect(
+        await next(20261229090000, UpdateChannel.dev, [
+          {'tag_name': 'v1.0.0', 'published_at': '2027-01-01T00:00:00Z'},
+          {...release('1.0.1', 20261229100000), 'draft': true},
+          release('1.0.2-rc.1', 20261229110000),
+          release('1.0.3', 20270230090000),
+          {
+            'tag_name': 'v1.0.4',
+            'assets': [
+              _buildAsset(20261229110000),
+              _buildAsset(20261229120000),
+            ],
+          },
+        ]),
+        isNull,
+      );
+    },
+  );
+
   testWidgets('TV update search opens a dialog operable with the remote', (
     tester,
   ) async {
     final release = AppUpdate(
+      build: 20261229100000,
       version: Version(2, 0, 0),
       notes: List.generate(40, (index) => 'Release note $index').join('\n\n'),
       package: AppUpdatePackage(
@@ -118,6 +224,7 @@ void main() {
     await tester.pumpAndSettle();
     await press(LogicalKeyboardKey.select);
     expect(find.text('Update 2.0.0 verfügbar'), findsOneWidget);
+    expect(find.text('Build 20261229100000'), findsOneWidget);
     expect(hasFocus('Abbrechen'), isTrue);
 
     await press(LogicalKeyboardKey.arrowUp);
@@ -151,7 +258,11 @@ void main() {
     tester,
   ) async {
     final service = _UpdateService()
-      ..update = AppUpdate(version: Version(2, 0, 0), notes: 'Release notes');
+      ..update = AppUpdate(
+        build: 20261229100000,
+        version: Version(2, 0, 0),
+        notes: 'Release notes',
+      );
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.dark(),
@@ -239,6 +350,7 @@ void main() {
       {
         'tag_name': 'v1.1.0',
         'assets': [
+          _buildAsset(20261229100000),
           for (final package in [...otherPackages, ...installers.values])
             for (final name in [package, '$package.sha256'])
               {
@@ -256,7 +368,7 @@ void main() {
 
     for (final installer in installers.entries) {
       final update = await service.findUpdate(
-        currentVersion: Version(1, 0, 0),
+        currentBuild: 20261229090000,
         target: installer.key,
         channel: UpdateChannel.stable,
       );
@@ -283,13 +395,17 @@ void main() {
         {
           'tag_name': 'v1.1.0',
           'assets': [
+            _buildAsset(20261229100000),
             asset('v1.1.0', olderPackage),
             asset('v1.1.0', '$olderPackage.sha256'),
           ],
         },
         {
           'tag_name': 'v1.2.0',
-          'assets': [asset('v1.2.0', newestPackage)],
+          'assets': [
+            _buildAsset(20261229110000),
+            asset('v1.2.0', newestPackage),
+          ],
         },
         {'tag_name': 'v1.3.0', 'draft': true},
         {'tag_name': 'v1.3.0-beta.1', 'prerelease': true},
@@ -300,7 +416,7 @@ void main() {
       );
 
       final update = await service.findUpdate(
-        currentVersion: Version(1, 0, 0),
+        currentBuild: 20261229090000,
         target: UpdateTarget.androidTvArm64,
         channel: UpdateChannel.stable,
       );

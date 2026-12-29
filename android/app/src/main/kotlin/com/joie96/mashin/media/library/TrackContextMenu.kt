@@ -15,13 +15,14 @@ import com.joie96.mashin.media.session.PlaybackSnapshotMapper
 import org.json.JSONArray
 import org.json.JSONObject
 
-// Keep just the selected track when Auto unsubscribes from the source list during navigation.
+// The fallback also retains the list position when Auto unsubscribes during navigation.
 @UnstableApi
 internal class TrackContextMenu(
-    id: Long,
+    id: String,
     track: MediaItem,
     private val serializedTrack: String,
     private val resourceUri: (Int) -> Uri,
+    private val playFromTrack: (() -> PlaybackRequest)? = null,
 ) {
     companion object {
         private const val MENU_PREFIX = "trackMenu:"
@@ -44,6 +45,7 @@ internal class TrackContextMenu(
 
     private enum class Action(val key: String, val label: String, val icon: Int) {
         Play("play", "Abspielen", R.drawable.play_arrow),
+        PlayFromHere("fromHere", "Ab hier Abspielen", R.drawable.playlist_play),
         Radio("radio", "Radio starten", R.drawable.radio),
         Next("edit:next", "Als Nächstes spielen", R.drawable.play_next),
         Add("edit:add", "Als Letztes spielen", R.drawable.last_page),
@@ -79,8 +81,14 @@ internal class TrackContextMenu(
             (0 until favorites.length()).any { index ->
                 favorites.optJSONObject(index)?.let { PlaybackSnapshotMapper.hasSameMediaIdentity(track, it) } == true
             }
-        val actions = listOf(Action.Play, Action.Radio, Action.Next, Action.Add,
-            if (isFavorite) Action.Unfavorite else Action.Favorite).associateWith { action ->
+        val actions = buildList {
+            if (playFromTrack != null) add(Action.PlayFromHere)
+            add(Action.Play)
+            add(Action.Radio)
+            add(Action.Next)
+            add(Action.Add)
+            add(if (isFavorite) Action.Unfavorite else Action.Favorite)
+        }.associateWith { action ->
             MediaItem.Builder()
                 .setMediaId(actionId(action))
                 .setMediaMetadata(MediaMetadata.Builder()
@@ -95,11 +103,12 @@ internal class TrackContextMenu(
         return actions.values.toList()
     }
 
-    // Every command targets only this track, even when it came from a multi-track search result.
+    // Only the fallback's first action replaces the normal tap on a track row.
     fun request(mediaId: String): PlaybackRequest? {
         val action = visibleActions.entries.firstOrNull { it.value.mediaId == mediaId }?.key ?: return null
         val arguments = JSONObject().put("mediaItems", JSONArray().put(JSONObject(serializedTrack)))
         return when (action) {
+            Action.PlayFromHere -> playFromTrack?.invoke()
             Action.Radio -> PlaybackRequest(PlaybackCommandKind.StartRadio, arguments.toString())
             Action.Favorite, Action.Unfavorite -> PlaybackRequest(PlaybackCommandKind.SetUserDataFavorites,
                 arguments.put("favorite", action == Action.Favorite).toString())

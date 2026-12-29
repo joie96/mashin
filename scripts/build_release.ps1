@@ -13,35 +13,12 @@ if ($Publish -and ($Platforms.Count -ne $productionPlatforms.Count -or @($produc
     throw "Publishing requires all platforms: $($productionPlatforms -join ', '). Use the Build Release & Publish: All Platforms task."
 }
 $workspaceRoot = Split-Path -Parent $PSScriptRoot
-$metadata = Get-Content (Join-Path $workspaceRoot 'release.json') -Raw | ConvertFrom-Json
-if ($metadata.version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(dev|beta)\.([1-9][0-9]*))?$') {
-    throw 'Version must be major.minor.patch, major.minor.patch-beta.N or major.minor.patch-dev.N.'
-}
-$major = [long]$Matches[1]
-$minor = [long]$Matches[2]
-$patch = [long]$Matches[3]
-$channel = if ($Matches[4]) { $Matches[4] } else { 'stable' }
-$sequence = if ($Matches[5]) { [long]$Matches[5] } else { 0 }
-if ($major -gt 255 -or $minor -gt 255 -or $patch -gt 64 -or $sequence -gt 399) {
-    throw 'Release version limits: major/minor <= 255, patch <= 64, prerelease sequence <= 399.'
-}
-$channelOrder = switch ($channel) {
-    'dev' { $sequence }
-    'beta' { 400 + $sequence }
-    'stable' { 999 }
-}
-$buildNumber = (($major * 256 + $minor) * 65 + $patch) * 1000 + $channelOrder
-if ($buildNumber -gt 2100000000) {
-    throw 'Version exceeds the Android versionCode limit of 2100000000.'
-}
-$metadata | Add-Member -NotePropertyName BuildNumber -NotePropertyValue $buildNumber
-$metadata | Add-Member -NotePropertyName WindowsBuildNumber -NotePropertyValue $channelOrder
-$metadata | Add-Member -NotePropertyName MsiVersion -NotePropertyValue "$major.$minor.$($patch * 1000 + $channelOrder)"
-$metadata | Add-Member -NotePropertyName Channel -NotePropertyValue $channel
-$metadata | Add-Member -NotePropertyName Tag -NotePropertyValue "v$($metadata.version)"
+$metadata = & (Join-Path $PSScriptRoot 'release_metadata.ps1')
+$releaseDirectory = Join-Path $workspaceRoot "build/releases/$($metadata.Tag)"
+$releaseFile = Join-Path $releaseDirectory 'release.json'
 
 # Windows compilation owns Flutter artifacts and CRT staging; MSI resources stay in package_windows.
-function Invoke-WindowsReleaseBuild([string]$Architecture, [pscustomobject]$Release, [string]$OutputDirectory) {
+function Invoke-WindowsReleaseBuild([string]$Architecture, [pscustomobject]$Release, [string]$ReleaseFile, [string]$OutputDirectory) {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
     $installation = & $vswhere -latest -prerelease -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     if (-not $installation) { throw 'Visual Studio C++ build tools are required.' }
@@ -52,7 +29,7 @@ function Invoke-WindowsReleaseBuild([string]$Architecture, [pscustomobject]$Rele
     $flutterRoot = Split-Path -Parent (Split-Path -Parent (Get-Command flutter -ErrorAction Stop).Source)
     & flutter precache --windows | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Flutter Windows artifact download failed.' }
-    & flutter build windows --release --config-only --target lib/main_desktop.dart "--build-name=$($Release.Version)" "--build-number=$($Release.WindowsBuildNumber)" | Out-Host
+    & flutter build windows --release --config-only --target lib/main_desktop.dart "--build-name=$($Release.MsiVersion)" '--build-number=0' "--dart-define-from-file=$ReleaseFile" | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Flutter Windows configuration failed.' }
     $cache = Get-ChildItem "$workspaceRoot/build/windows/*/CMakeCache.txt" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $cache) { throw 'Flutter CMake configuration is missing.' }
@@ -98,13 +75,19 @@ function Invoke-WindowsReleaseBuild([string]$Architecture, [pscustomobject]$Rele
     foreach ($runtimeName in $runtimeNames) {
         if (-not (Test-Path (Join-Path $runtimeDirectory.FullName $runtimeName))) { throw "Missing Visual C++ runtime: $runtimeName" }
     }
-    $bundleMetadata = @{ version = $Release.Version; buildNumber = $Release.BuildNumber; architecture = $Architecture } | ConvertTo-Json
+    $bundleMetadata = @{ version = $Release.Version; build = $Release.Build; buildNumber = $Release.BuildNumber; architecture = $Architecture } | ConvertTo-Json
     [IO.File]::WriteAllText((Join-Path $buildDirectory 'runner/Release/data/release.json'), $bundleMetadata)
     & (Join-Path $PSScriptRoot 'package_windows/package_windows.ps1') -Architecture $Architecture -Release $Release -OutputDirectory $OutputDirectory
 }
 
 # Publishing must distinguish a missing release from authentication or network failures.
-function Assert-GitHubReleaseAbsent([string]$Repository, [string]$Tag) {
+function Get-MashinReleases([string]$Repository) {
+    $response = & gh api "repos/$Repository/releases" --paginate --slurp
+    if ($LASTEXITCODE -ne 0) { throw 'Could not load previous releases.' }
+    $response -join "`n" | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object { $_ }
+}
+
+function Assert-GitHubReleaseAbsent([string]$Repository, [string]$Tag, [long]$Build) {
     $previousErrorPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
@@ -115,9 +98,14 @@ function Assert-GitHubReleaseAbsent([string]$Repository, [string]$Tag) {
     }
     if ($exitCode -eq 0) { throw "GitHub release $Tag already exists. Use a new version in release.json." }
     if ($response -match '^HTTP/\S+\s+404(?:\s|$)') {
-        $releaseTags = @(& gh api "repos/$Repository/releases" --paginate --jq '.[].tag_name')
-        if ($LASTEXITCODE -ne 0) { throw 'Could not check existing GitHub release drafts.' }
-        if ($Tag -cin $releaseTags) { throw "GitHub release or draft $Tag already exists. Inspect it before retrying or use a new version." }
+        foreach ($existing in (Get-MashinReleases $Repository)) {
+            if ($existing.tag_name -ceq $Tag) { throw "GitHub release or draft $Tag already exists." }
+            foreach ($asset in $existing.assets) {
+                if ($asset.name -ceq 'release.json' -and $asset.label -cmatch '^Build ([0-9]{14})$' -and [long]$Matches[1] -ge $Build) {
+                    throw "Release $($existing.tag_name) already has an equal or newer build. Check the build machine's UTC clock."
+                }
+            }
+        }
         return
     }
     throw "Could not check GitHub release $Tag. Check gh authentication, repository access and network connectivity."
@@ -132,12 +120,10 @@ function Get-ReleaseNotes(
     [ValidateSet('dev', 'beta', 'stable')]
     [string]$Channel
 ) {
-    $releaseResponse = & gh api "repos/$Repository/releases" --paginate --slurp
-    if ($LASTEXITCODE -ne 0) { throw 'Could not load previous releases for the release notes.' }
-    $releases = @($releaseResponse -join "`n" | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object { $_ })
+    $releases = @(Get-MashinReleases $Repository)
     $previousTagPattern = switch ($Channel) {
         'dev' { '^v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:dev|beta)\.[0-9]+)?$' }
-        'beta' { '^v[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[0-9]+)?$' }
+        'beta' { '^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$' }
         'stable' { '^v[0-9]+\.[0-9]+\.[0-9]+$' }
     }
     $previousRelease = $releases | Where-Object {
@@ -201,7 +187,7 @@ try {
         $repository = "$($Matches[1])/$($Matches[2])"
         & gh api "repos/$repository" --silent | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'Cannot access the GitHub repository. Run gh auth login and check repository access.' }
-        Assert-GitHubReleaseAbsent -Repository $repository -Tag $metadata.Tag
+        Assert-GitHubReleaseAbsent -Repository $repository -Tag $metadata.Tag -Build $metadata.Build
         $publishCommit = & git rev-parse HEAD
         if ($LASTEXITCODE -ne 0) { throw 'Could not resolve the source commit.' }
         $localTag = @(& git tag --list $metadata.Tag)
@@ -235,9 +221,11 @@ try {
     }
     & flutter pub get
     if ($LASTEXITCODE -ne 0) { throw 'Flutter dependency resolution failed.' }
+    New-Item -ItemType Directory -Path $releaseDirectory -Force | Out-Null
+    [IO.File]::WriteAllText($releaseFile, $metadata.ReleaseJson)
     foreach ($platform in $Platforms) {
-        Write-Host "Building $($metadata.Version)+$($metadata.BuildNumber) for $platform"
-        $outputDirectory = Join-Path $workspaceRoot "build/releases/$($metadata.Tag)/$platform"
+        Write-Host "Building $($metadata.Version) (UTC build $($metadata.Build)) for $platform"
+        $outputDirectory = Join-Path $releaseDirectory $platform
         $uiTarget = switch ($platform) {
             'android-arm64' { 'mobile' }
             'android-tv-arm64' { 'tv' }
@@ -255,7 +243,7 @@ try {
         New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
         if ($platform.StartsWith('windows-')) {
             $architecture = $platform.Substring('windows-'.Length)
-            $artifacts = @(Invoke-WindowsReleaseBuild -Architecture $architecture -Release $metadata -OutputDirectory $outputDirectory)
+            $artifacts = @(Invoke-WindowsReleaseBuild -Architecture $architecture -Release $metadata -ReleaseFile $releaseFile -OutputDirectory $outputDirectory)
         } else {
             $signingEnvironment = @{}
             foreach ($name in @('MASHIN_ANDROID_KEYSTORE', 'MASHIN_ANDROID_KEYSTORE_PASSWORD', 'MASHIN_ANDROID_KEY_ALIAS', 'MASHIN_ANDROID_KEY_PASSWORD')) {
@@ -270,7 +258,7 @@ try {
                 $env:MASHIN_ANDROID_KEYSTORE_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($storePointer)
                 $env:MASHIN_ANDROID_KEY_ALIAS = 'mashin'
                 $env:MASHIN_ANDROID_KEY_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($keyPointer)
-                & flutter build apk --release --flavor $uiTarget --target "lib/main_$uiTarget.dart" --target-platform android-arm64 "--build-name=$($metadata.Version)" "--build-number=$($metadata.BuildNumber)"
+                & flutter build apk --release --flavor $uiTarget --target "lib/main_$uiTarget.dart" --target-platform android-arm64 "--build-name=$($metadata.Version)" "--build-number=$($metadata.BuildNumber)" "--dart-define-from-file=$releaseFile"
                 if ($LASTEXITCODE -ne 0) { throw "Android $uiTarget release build failed." }
             } finally {
                 foreach ($name in $signingEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $signingEnvironment[$name]) }
@@ -291,6 +279,7 @@ try {
             [IO.File]::WriteAllText("$artifact.sha256", "$checksum  $([IO.Path]::GetFileName($artifact))`n")
             $manifest = [ordered]@{
                 version = $metadata.Version
+                build = $metadata.Build
                 buildNumber = $metadata.BuildNumber
                 channel = $metadata.Channel
                 target = $platform
@@ -311,12 +300,14 @@ try {
     if ($Publish) {
         $builtCommit = & git rev-parse HEAD
         if ($LASTEXITCODE -ne 0 -or $builtCommit -cne $publishCommit) { throw 'Source commit changed during the build. Nothing was published.' }
-        Assert-GitHubReleaseAbsent -Repository $repository -Tag $metadata.Tag
+        Assert-GitHubReleaseAbsent -Repository $repository -Tag $metadata.Tag -Build $metadata.Build
         $releaseNotes = Get-ReleaseNotes -Repository $repository -Tag $metadata.Tag -Commit $publishCommit -Channel $metadata.Channel
+        if ([IO.File]::ReadAllText($releaseFile) -cne $metadata.ReleaseJson) { throw 'Build metadata changed during the build. Nothing was published.' }
         if (-not $hasRemoteTag) {
             & git push $metadata.repository "refs/tags/$($metadata.Tag):refs/tags/$($metadata.Tag)" | Out-Host
             if ($LASTEXITCODE -ne 0) { throw 'Could not push the release tag. Nothing was published.' }
         }
+        $releaseAssets.Add("$releaseFile#Build $($metadata.Build)")
         $releaseArguments = @('release', 'create', $metadata.Tag) + $releaseAssets.ToArray() + @('--repo', $repository, '--verify-tag', '--draft', '--title', "Mashin $($metadata.Version)", '--notes', $releaseNotes)
         if ($metadata.Channel -ne 'stable') { $releaseArguments += '--prerelease' }
         & gh @releaseArguments | Out-Host

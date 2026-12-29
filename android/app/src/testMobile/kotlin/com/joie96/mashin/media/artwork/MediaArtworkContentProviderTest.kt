@@ -27,6 +27,25 @@ import org.robolectric.util.ReflectionHelpers
 @Config(sdk = [35])
 @LooperMode(LooperMode.Mode.LEGACY)
 class MediaArtworkContentProviderTest {
+    // Car hosts can open the icon directly as a bitmap without resolving package resources.
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun trackMenuIconProvidesADecodablePng() {
+        val provider = MediaArtworkContentProvider()
+        provider.attachInfo(RuntimeEnvironment.getApplication(), ProviderInfo().apply { authority = MediaArtworkContentProvider.AUTHORITY })
+        val uri = MediaArtworkContentProvider.trackMenuIcon
+        assertEquals("image/png", provider.getType(uri))
+        val bytes = readPipe(provider, uri)
+        val bitmap = checkNotNull(android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
+        try {
+            assertEquals(96, bitmap.width)
+            assertEquals(0, bitmap.getPixel(0, 0))
+            assertEquals(255, android.graphics.Color.alpha(bitmap.getPixel(48, 48)))
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun moodArtworkProducesDecodedPngWithoutNativeImageQueries() {

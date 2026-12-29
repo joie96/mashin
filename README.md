@@ -38,6 +38,9 @@ Tap a track to play from that point to the end of the list. On Android Auto
 systems that support custom browse actions, the three-dot menu opens options
 for that track. Play it on its own, start a radio mix, queue it next or last,
 or add it to or remove it from favorites.
+If the car reports no support for actions next to a track, tapping the track
+opens its menu directly. Choose **Ab hier Abspielen** to play from that track
+through the rest of the list or **Abspielen** to play just that track.
 
 Disconnecting Android Auto pauses playback on the phone. Remote speakers keep
 playing. When you reconnect, Android Auto's setting for starting music

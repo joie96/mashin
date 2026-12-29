@@ -22,23 +22,12 @@ internal class PlaybackSessionCallback(
     private val readSnapshot: () -> PlaybackSnapshot = { PlaybackSnapshot.empty() },
     private val dispatchCommand: (PlaybackRequest) -> ListenableFuture<SessionResult>,
 ) : MediaLibraryService.MediaLibrarySession.Callback {
-    private val legacyAutoControllers = mutableSetOf<MediaSession.ControllerInfo>()
-
     // Session access: app-only lifecycle commands, standard media access for other controllers.
     override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-        val isAuto = isAutoController(session, controller)
-        if (isAuto && controller.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION &&
-            legacyAutoControllers.add(controller) && legacyAutoControllers.size == 1) {
-            updatePlatformControls(session)
-        }
-        return connectionResult(session, controller, usesAutomotiveLayout(session, controller))
-    }
-
-    private fun connectionResult(session: MediaSession, controller: MediaSession.ControllerInfo,
-        isAutomotive: Boolean): MediaSession.ConnectionResult {
+        val isAutomotive = isAutoController(session, controller)
         val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
         if (controller.packageName == packageName) commands.add(PlaybackSessionCommands.execute)
-        if (isAutoController(session, controller)) commands.add(TrackContextMenu.openCommand)
+        if (isAutomotive) commands.add(TrackContextMenu.openCommand)
         if (controller.packageName == packageName || controller.isTrusted || session.isMediaNotificationController(controller)) {
             PlaybackSessionActions.commands.forEach(commands::add)
             if (isAutomotive) commands.add(PlaybackSessionActions.toggleAutoplay)
@@ -55,9 +44,8 @@ internal class PlaybackSessionCallback(
             .build()
     }
 
-    // Legacy Android Auto reads the shared platform playback state through the notification controller.
+    // Keep platform controls at their phone defaults even when a legacy browser stays connected.
     override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
-        if (legacyAutoControllers.remove(controller) && legacyAutoControllers.isEmpty()) updatePlatformControls(session)
         browser.onDisconnected(session, controller)
     }
 
@@ -67,25 +55,15 @@ internal class PlaybackSessionCallback(
         val automotiveButtons by lazy { PlaybackSessionActions.buttons(snapshot, isAutomotive = true) }
         for (controller in session.connectedControllers) {
             if (controller.controllerVersion != MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION &&
-                usesAutomotiveLayout(session, controller)) {
+                isAutoController(session, controller)) {
                 session.setMediaButtonPreferences(controller, automotiveButtons)
             }
         }
     }
 
-    private fun updatePlatformControls(session: MediaSession) {
-        val controller = session.mediaNotificationControllerInfo ?: return
-        val result = connectionResult(session, controller, isAutomotive = legacyAutoControllers.isNotEmpty())
-        session.setAvailableCommands(controller, result.availableSessionCommands, result.availablePlayerCommands)
-        session.setMediaButtonPreferences(controller, PlaybackSessionActions.buttons(readSnapshot(), legacyAutoControllers.isNotEmpty()))
-    }
-
-    private fun usesAutomotiveLayout(session: MediaSession, controller: MediaSession.ControllerInfo): Boolean =
-        isAutoController(session, controller) ||
-            (legacyAutoControllers.isNotEmpty() && session.isMediaNotificationController(controller))
-
     private fun isAutoController(session: MediaSession, controller: MediaSession.ControllerInfo): Boolean =
-        controller.isTrusted && (session.isAutoCompanionController(controller) || session.isAutomotiveController(controller))
+        controller.isTrusted && !session.isMediaNotificationController(controller) &&
+            (session.isAutoCompanionController(controller) || session.isAutomotiveController(controller))
 
     // Custom commands preserve the service's asynchronous acknowledgement.
     override fun onCustomCommand(
@@ -153,7 +131,7 @@ internal class PlaybackSessionCallback(
         params: MediaLibraryService.LibraryParams?,
     ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> =
         if (page >= 0 && pageSize > 0 && isAutoController(session, controller)) {
-            browser.onGetChildren(session, controller, parentId, 0, Int.MAX_VALUE, params)
+            browser.autoChildren(session, controller, parentId, params)
         } else {
             browser.onGetChildren(session, controller, parentId, page, pageSize, params)
         }

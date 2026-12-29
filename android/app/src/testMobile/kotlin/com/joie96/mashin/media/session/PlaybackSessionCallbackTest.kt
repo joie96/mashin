@@ -162,7 +162,7 @@ class PlaybackSessionCallbackTest {
     }
 
     @Test
-    fun legacyAutoUsesThePlatformLayoutOnlyWhileConnected() {
+    fun legacyAutoLeavesPhoneTransportAndCustomActionsIntact() {
         val context = RuntimeEnvironment.getApplication()
         val browser = MediaLibraryBrowser(context) { Futures.immediateVoidFuture() }
         val player = RustSessionPlayer({ Futures.immediateVoidFuture() }, browser::startPlayback, browser::resolveLibraryMediaItem)
@@ -176,10 +176,14 @@ class PlaybackSessionCallbackTest {
                     putBoolean(androidx.media3.session.MediaController.KEY_MEDIA_NOTIFICATION_CONTROLLER_FLAG, true)
                 }, true)
             assertTrue(session.isMediaNotificationController(notification))
-            callback.onConnect(session, auto)
+            val automotive = callback.onConnect(session, auto)
+            assertTrue(automotive.availableSessionCommands.contains(PlaybackSessionActions.toggleAutoplay))
             val connected = callback.onConnect(session, notification)
-            assertFalse(connected.availablePlayerCommands.contains(Player.COMMAND_SEEK_TO_PREVIOUS))
-            assertTrue(connected.availableSessionCommands.contains(PlaybackSessionActions.toggleAutoplay))
+            assertTrue(connected.availablePlayerCommands.contains(Player.COMMAND_SEEK_TO_PREVIOUS))
+            assertTrue(connected.availablePlayerCommands.contains(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM))
+            assertTrue(connected.availablePlayerCommands.contains(Player.COMMAND_SEEK_TO_NEXT))
+            assertFalse(connected.availableSessionCommands.contains(PlaybackSessionActions.toggleAutoplay))
+            PlaybackSessionActions.commands.forEach { assertTrue(connected.availableSessionCommands.contains(it)) }
             callback.onDisconnected(session, auto)
             val disconnected = callback.onConnect(session, notification)
             assertTrue(disconnected.availablePlayerCommands.contains(Player.COMMAND_SEEK_TO_PREVIOUS))
@@ -294,7 +298,7 @@ class PlaybackSessionCallbackTest {
             assertFalse(openedCategories.getValue("search:albums?jazz").isDone)
             val trackId = checkNotNull(openedCategories.getValue("search:tracks?jazz")
                 .get(1, TimeUnit.SECONDS).value?.last()?.mediaId)
-            assertEquals("track-1", browser.resolveLibraryMediaItem(trackId)?.getString("item_id"))
+            assertEquals("Result", callback.onGetItem(session, controller, trackId).get().value?.mediaMetadata?.title)
             assertEquals("browse:playlist:library:playlist-1", openedCategories.getValue("search:playlists?jazz")
                 .get(1, TimeUnit.SECONDS).value?.single()?.mediaId)
             assertEquals(LibraryResult.RESULT_ERROR_UNKNOWN,
@@ -306,8 +310,8 @@ class PlaybackSessionCallbackTest {
                     .get(1, TimeUnit.SECONDS).value!!
                 assertEquals(3, tracks.size)
                 assertEquals(trackId, tracks.last().mediaId)
-                assertTrue(tracks.last().mediaMetadata.isPlayable == true)
-                assertEquals("track", browser.resolveLibraryMediaItem(tracks.last().mediaId)?.getString("media_type"))
+                assertTrue(tracks.last().mediaMetadata.isBrowsable == true)
+                assertTrue(tracks.last().mediaMetadata.isPlayable == false)
             }
             assertEquals(LibraryResult.RESULT_ERROR_BAD_VALUE,
                 callback.onGetSearchResult(session, controller, "jazz", -1, 10, null).get().resultCode)

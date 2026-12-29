@@ -305,13 +305,22 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
             children: [
               Padding(
                 padding: EdgeInsets.all(padding),
-                child: Text(
-                  'Update ${widget.update.version} verfügbar',
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    color: palette.textPrimary,
-                    fontSize: isDesktop ? 24 : 20,
-                    fontWeight: FontWeight.w600,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Update ${widget.update.version} verfügbar',
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        color: palette.textPrimary,
+                        fontSize: isDesktop ? 24 : 20,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(
+                      'Build ${widget.update.build}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
                 ),
               ),
               Divider(height: 1, color: palette.border),

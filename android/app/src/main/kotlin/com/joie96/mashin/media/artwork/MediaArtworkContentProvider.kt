@@ -6,6 +6,9 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
+import com.joie96.mashin.R
 import com.joie96.mashin.core.RustCoreBridge
 import org.json.JSONObject
 import java.util.Base64
@@ -13,6 +16,7 @@ import java.util.Base64
 open class MediaArtworkContentProvider : ContentProvider() {
     companion object {
         internal const val AUTHORITY = com.joie96.mashin.BuildConfig.APPLICATION_ID + ".mediaart"
+        internal val trackMenuIcon = Uri.parse("content://$AUTHORITY/icons/more_vert")
         private const val REQUEST_PARAMETER = "request"
         private const val INLINE_PARAMETER = "inline"
         private const val MAX_INLINE_URI_LENGTH = 2048
@@ -97,20 +101,25 @@ open class MediaArtworkContentProvider : ContentProvider() {
 
     override fun onCreate(): Boolean = true
 
-    override fun getType(uri: Uri): String = if (MoodPlaylistArtwork.keyFromUri(uri) != null) "image/png" else "image/*"
+    override fun getType(uri: Uri): String =
+        if (uri == trackMenuIcon || MoodPlaylistArtwork.keyFromUri(uri) != null) "image/png" else "image/*"
 
     // Media3 receives a one-shot descriptor without retaining artwork files.
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
         if (mode != "r") return null
-        MoodPlaylistArtwork.keyFromUri(uri)?.let { key ->
-            return openPipeHelper(uri, "image/png", null, key) { output, _, _, _, _ ->
+        // The car host decodes image bytes and may not be able to inflate an app vector XML.
+        val mood = MoodPlaylistArtwork.keyFromUri(uri)
+        if (uri == trackMenuIcon || mood != null) {
+            return openPipeHelper(uri, "image/png", null, uri) { output, _, _, _, _ ->
                 runCatching {
                     ParcelFileDescriptor.AutoCloseOutputStream(output).use { stream ->
-                        val bitmap = MoodPlaylistArtwork.render(checkNotNull(context), key)
+                        val app = checkNotNull(context)
+                        val bitmap = if (mood != null) MoodPlaylistArtwork.render(app, mood)
+                            else checkNotNull(ContextCompat.getDrawable(app, R.drawable.more_vert)).toBitmap(96, 96)
                         try { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream) }
                         finally { bitmap.recycle() }
                     }
-                }.onFailure { error -> Log.w(TAG, "Unable to render mood artwork: ${error::class.java.simpleName}") }
+                }.onFailure { error -> Log.w(TAG, "Unable to render browse artwork: ${error::class.java.simpleName}") }
             }
         }
         val request = uri.getQueryParameter(REQUEST_PARAMETER)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null

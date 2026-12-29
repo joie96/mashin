@@ -12,6 +12,7 @@ internal enum class LibraryReadKind(val command: String, val catalog: String, va
     Recent("recentlyPlayedTracks", "RecentlyPlayed", "Tracks", "track"),
     AlbumTracks("albumTracks", "AlbumTracks", "Tracks", "track"),
     PlaylistTracks("playlistTracks", "PlaylistTracks", "Tracks", "track"),
+    Artist("artist", "Artist", "Artist", "artist"),
     ArtistAlbums("artistAlbums", "ArtistAlbums", "Albums", "album"),
     ArtistTopTracks("artistTopTracks", "ArtistTopTracks", "Tracks", "track"),
     SimilarArtists("similarArtists", "SimilarArtists", "Artists", "artist"),
@@ -149,7 +150,10 @@ internal class MediaLibraryReads(private val query: (String, String?) -> Listena
                     }
                 }
             } else if (event.optString("type") == "catalog_updated") {
-                event.optJSONObject("value")?.optJSONArray(read.kind.value)?.let { accept(read, observation, it.toString()) }
+                val value = event.optJSONObject("value") ?: return@forEach
+                val result = if (read.kind == LibraryReadKind.Artist) value.optJSONObject(read.kind.value)
+                    else value.optJSONArray(read.kind.value)
+                result?.let { accept(read, observation, it.toString()) }
             }
         }
     }
@@ -183,6 +187,8 @@ internal class MediaLibraryReads(private val query: (String, String?) -> Listena
                     try {
                         if (read.kind.command == "recommendations") {
                             acceptRecommendation(read, created, JSONObject(checkNotNull(value)))
+                        } else if (read.kind == LibraryReadKind.Artist) {
+                            accept(read, created, JSONObject(checkNotNull(value)).toString())
                         } else {
                             accept(read, created, JSONArray(checkNotNull(value)).toString())
                             completeCatalog(read, created)

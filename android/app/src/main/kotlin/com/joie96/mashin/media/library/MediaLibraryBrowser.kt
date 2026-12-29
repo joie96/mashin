@@ -61,7 +61,8 @@ internal class MediaLibraryBrowser(
     private val serializedTrackLists = ConcurrentHashMap<String, String>()
     private val trackStarts = ConcurrentHashMap<String, TrackStart>()
     private val trackMenus = mutableMapOf<MediaSession.ControllerInfo, TrackContextMenu>()
-    val trackMenuButton = TrackContextMenu.button(resourceUri(R.drawable.more_vert))
+    val trackMenuButton = TrackContextMenu.button(MediaArtworkContentProvider.trackMenuIcon)
+    private val fallbackMenus = ConcurrentHashMap<MediaSession.ControllerInfo, Map<String, TrackContextMenu>>()
     private val mediaProjections = ConcurrentHashMap<String, MediaProjection>()
     private val catalogSnapshots = ConcurrentHashMap<LibraryRead, Pair<String, JSONObject>>()
     @Volatile private var userDataProjection: Pair<String, JSONObject>? = null
@@ -69,7 +70,15 @@ internal class MediaLibraryBrowser(
     private val deliveredParents = ConcurrentHashMap<String, List<String>>()
     private var activeSession = java.lang.ref.WeakReference<MediaLibraryService.MediaLibrarySession>(null)
     private data class LibraryChildren(val items: List<MediaItem>, val isLoading: Boolean = false)
-    private data class TrackStart(val tracks: List<JSONObject>, val index: Int)
+    private class TrackStart(private val tracks: List<JSONObject>, private val index: Int) {
+        fun request() = PlaybackRequest(
+            PlaybackCommandKind.QueuePlayMedia,
+            JSONObject().put("request", JSONObject()
+                .put("mediaItems", JSONArray(tracks.drop(index)))
+                .put("option", "replace")
+                .put("shuffle", false)).toString(),
+        )
+    }
     private inner class MediaProjection(
         val source: String,
         val includeTrackListActions: Boolean,
@@ -175,6 +184,7 @@ internal class MediaLibraryBrowser(
         pendingBrowses.forEach { it.result.cancel(false) }
         pendingBrowses.clear()
         trackMenus.clear()
+        fallbackMenus.clear()
         deliveredParents.clear()
         pendingChanges.clear()
         deliveredValues.clear()
@@ -196,6 +206,7 @@ internal class MediaLibraryBrowser(
 
     override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
         trackMenus.remove(controller)
+        fallbackMenus.remove(controller)
         subscriptions.remove(controller)
         parentConsumers[controller]?.toList()?.forEach { releaseParent(controller, it) }
         controllerSearches.remove(controller)?.let(::releaseSearchIfUnused)
@@ -247,6 +258,7 @@ internal class MediaLibraryBrowser(
             serializedTrackLists.clear()
             trackStarts.clear()
             trackMenus.clear()
+            fallbackMenus.clear()
             libraryItemsById.clear()
             deliveredParents.keys.forEach { parent ->
                 activeSession.get()?.notifyChildrenChanged(parent, 0, null)
@@ -292,7 +304,7 @@ internal class MediaLibraryBrowser(
         if (isClosed || !trackStarts.containsKey(mediaId)) return SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE)
         val track = libraryItemsById[mediaId] ?: return SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE)
         val serialized = serializedMediaItems[mediaId] ?: return SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE)
-        val menu = TrackContextMenu(identifierSequence.incrementAndGet(), track, serialized, ::resourceUri)
+        val menu = TrackContextMenu(identifierSequence.incrementAndGet().toString(), track, serialized, ::resourceUri)
         trackMenus[controller] = menu
         return menu.navigationResult()
     }
@@ -338,15 +350,7 @@ internal class MediaLibraryBrowser(
                     .toString(),
             ))
         }
-        trackStarts[mediaId]?.let { start ->
-            return dispatchCommand(PlaybackRequest(
-                PlaybackCommandKind.QueuePlayMedia,
-                JSONObject().put("request", JSONObject()
-                    .put("mediaItems", JSONArray(start.tracks.drop(start.index)))
-                    .put("option", "replace")
-                    .put("shuffle", false)).toString(),
-            ))
-        }
+        trackStarts[mediaId]?.let { return dispatchCommand(it.request()) }
         serializedMediaItems[mediaId]?.let { serializedItem ->
             return dispatchCommand(PlaybackRequest(
                 PlaybackCommandKind.QueuePlayMedia,
@@ -364,6 +368,36 @@ internal class MediaLibraryBrowser(
         params: MediaLibraryService.LibraryParams?,
     ): ListenableFuture<LibraryResult<MediaItem>> {
         return Futures.immediateFuture(LibraryResult.ofItem(libraryItem("root", "Mashin", false), params))
+    }
+
+    // Keep the source list playable for other controllers. Only Auto's fallback rows open menus.
+    fun autoChildren(
+        session: MediaLibraryService.MediaLibrarySession,
+        controller: MediaSession.ControllerInfo,
+        parentId: String,
+        params: MediaLibraryService.LibraryParams?,
+    ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+        val needsFallback = controller.maxCommandsForMediaItems == 0
+        if (needsFallback && TrackContextMenu.isMenu(parentId)) {
+            fallbackMenus[controller]?.get(parentId)?.let { trackMenus[controller] = it }
+        }
+        val children = onGetChildren(session, controller, parentId, 0, Int.MAX_VALUE, params)
+        if (!needsFallback || TrackContextMenu.isMenu(parentId)) return children
+        return Futures.transform(children, { result ->
+            val rows = result.value ?: return@transform result
+            val menus = mutableMapOf<String, TrackContextMenu>()
+            val items = rows.map { item ->
+                val start = trackStarts[item.mediaId] ?: return@map item
+                val track = serializedMediaItems[item.mediaId] ?: return@map item
+                val menu = TrackContextMenu(item.mediaId, item, track, ::resourceUri, start::request)
+                menus[menu.node.mediaId] = menu
+                menu.node
+            }
+            if (menus.isEmpty()) return@transform result
+            // Auto can unsubscribe from the source before requesting the selected menu.
+            fallbackMenus[controller] = menus
+            LibraryResult.ofItemList(items, params)
+        }, MoreExecutors.directExecutor())
     }
 
     override fun onGetChildren(
@@ -399,10 +433,12 @@ internal class MediaLibraryBrowser(
         }
         val result = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
         val request = PendingBrowse(parentId, page, pageSize, params, result)
-        pendingBrowses.add(request)
-        result.addListener({ pendingBrowses.remove(request) }, MoreExecutors.directExecutor())
         browseExecutor.execute {
+            if (isClosed || result.isDone) return@execute
+            // A previous failure can still have a refresh queued when a list is reopened.
             parentReads[parentId]?.let(catalogReads::retryFailed)
+            pendingBrowses.add(request)
+            result.addListener({ pendingBrowses.remove(request) }, MoreExecutors.directExecutor())
             completeBrowse(request)
         }
         return trackRequest(browser, parentId, result)
@@ -413,7 +449,8 @@ internal class MediaLibraryBrowser(
         browser: MediaSession.ControllerInfo,
         mediaId: String,
     ): ListenableFuture<LibraryResult<MediaItem>> = Futures.immediateFuture(
-        (libraryItemsById[mediaId] ?: trackMenus[browser]?.item(mediaId))
+        (libraryItemsById[mediaId] ?: trackMenus[browser]?.item(mediaId)
+            ?: fallbackMenus[browser]?.get(mediaId)?.node)
             ?.let { LibraryResult.ofItem(it, null) }
             ?: LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE),
     )
@@ -571,7 +608,11 @@ internal class MediaLibraryBrowser(
 
     private fun catalogValue(parentId: String, read: LibraryRead): String? = synchronized(parentOwnership) {
         if (isClosed || parentConsumers.values.none { parentId in it }) return null
-        parentReads[parentId] = read
+        val previous = parentReads.put(parentId, read)
+        if (previous != null && previous != read && previous !in parentReads.values) {
+            catalogReads.release(previous)
+            catalogSnapshots.remove(previous)
+        }
         val value = catalogReads.results(read)
         return if (value.isDone) Futures.getDone(value) else null
     }
@@ -833,24 +874,52 @@ internal class MediaLibraryBrowser(
     }
 
     private fun referencedItems(parentId: String, referenceId: String, kind: LibraryReadKind): LibraryChildren {
+        parentReads[parentId]?.takeIf { it.kind == kind }?.let { return catalogItems(parentId, it) }
         val reference = serializedMediaItems[referenceId] ?: return LibraryChildren(emptyList())
         val item = JSONObject(reference)
-        val fallbackIconResource = when (kind) {
-            LibraryReadKind.ArtistAlbums -> R.drawable.playlist_play
-            LibraryReadKind.SimilarArtists -> R.drawable.favorite
-            else -> null
-        }
-        val read = LibraryRead(kind, item.getString("item_id"), item.getString("provider"))
-        return catalogItems(parentId, read, fallbackIconResource)
+        val original = LibraryRead(kind, item.getString("item_id"), item.getString("provider"))
+        if (kind != LibraryReadKind.ArtistAlbums) return catalogItems(parentId, original)
+
+        // Search and recommendation summaries can omit the artist's provider mappings.
+        val artist = if (original.provider == "library" && item.optJSONArray("provider_mappings").let { it == null || it.length() == 0 }) {
+            try {
+                catalogSnapshot(parentId, original.copy(kind = LibraryReadKind.Artist))
+                    ?: return LibraryChildren(emptyList(), true)
+            } catch (_: java.util.concurrent.ExecutionException) {
+                item
+            }
+        } else item
+        return catalogItems(parentId, artistAlbumsRead(artist, original))
     }
 
-    private fun catalogItems(parentId: String, read: LibraryRead, fallbackIconResource: Int? = null): LibraryChildren {
+    // Library artist IDs only return saved albums. Match the detail page's provider selection.
+    private fun artistAlbumsRead(artist: JSONObject, original: LibraryRead): LibraryRead {
+        val provider = original.provider
+        val mappings = artist.optJSONArray("provider_mappings") ?: JSONArray()
+        val available = (0 until mappings.length()).mapNotNull(mappings::optJSONObject).filter {
+            it.optBoolean("available", true) && it.optString("item_id").isNotBlank() &&
+                it.optString("provider_instance").isNotBlank() && it.optString("provider_instance") != "library" &&
+                it.optString("provider_domain") != "library"
+        }
+        val mapping = if (provider == "library" && available.isNotEmpty()) {
+            val preferred = if (available.size > 1) query("getSessionSettings", null)?.let(::JSONObject)
+                ?.optJSONObject("preferredProvider") else null
+            available.firstOrNull { it.optString("provider_instance") == preferred?.optString("providerInstance") }
+                ?: available.firstOrNull { it.optString("provider_domain") == preferred?.optString("providerDomain") }
+                ?: available.first()
+        } else available.firstOrNull {
+            it.optString("provider_instance") == provider || it.optString("provider_domain") == provider
+        }
+        return if (mapping == null) original else
+            original.copy(itemId = mapping.getString("item_id"), provider = mapping.getString("provider_instance"))
+    }
+
+    private fun catalogItems(parentId: String, read: LibraryRead): LibraryChildren {
         val value = catalogValue(parentId, read) ?: return LibraryChildren(emptyList(), true)
         return LibraryChildren(mediaItemsFromJson(
             parentId,
             value,
             includeTrackListActions = read.kind.mediaType == "track",
-            fallbackIconResource = fallbackIconResource,
             mediaType = read.kind.mediaType,
         ), catalogReads.shouldWaitForEmptyResult(read))
     }
@@ -859,8 +928,10 @@ internal class MediaLibraryBrowser(
         if (!serializedMediaItems.containsKey(parentId)) return emptyList()
         return listOf(
             libraryItem("artistRadio:$parentId", "Artist-Radio", true, iconResource = R.drawable.radio),
-            libraryItem("artistAlbums:$parentId", "Alben", false, iconResource = R.drawable.album),
-            libraryItem("similarArtists:$parentId", "Ähnliche Artists", false, iconResource = R.drawable.artist),
+            libraryItem("artistAlbums:$parentId", "Alben", false,
+                browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM, iconResource = R.drawable.album),
+            libraryItem("similarArtists:$parentId", "Ähnliche Artists", false,
+                browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM, iconResource = R.drawable.artist),
             libraryItem("artistTopTracks:$parentId", "Top-Tracks", false, iconResource = R.drawable.music_note),
         )
     }

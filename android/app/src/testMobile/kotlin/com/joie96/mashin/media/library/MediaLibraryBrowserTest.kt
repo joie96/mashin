@@ -54,6 +54,8 @@ class MediaLibraryBrowserTest {
             if (kind == "recommendations") {
                 recommendationViews.add(JSONObject(checkNotNull(argument)).getString("view"))
                 JSONObject().put("folders", folders).put("is_loading", isLoadingRecommendations).toString()
+            } else if (kind == "getSessionSettings") {
+                """{"preferredProvider":{"providerInstance":"preferred","providerDomain":"service"}}"""
             } else if (kind == "getUserData") {
                 userData.toString()
             } else if (kind == "recentlyPlayedTracks") {
@@ -61,7 +63,8 @@ class MediaLibraryBrowserTest {
             } else {
                 val reference = JSONObject(checkNotNull(argument))
                 references.add(kind to reference)
-                results["$kind:${reference.getString("itemId")}"]?.toString() ?: "[]"
+                val result = results["$kind:${reference.getString("itemId")}"]
+                if (kind == "artist") result?.getJSONObject(0)?.toString() else result?.toString() ?: "[]"
             }
         }
         browser = MediaLibraryBrowser(context, query = queryCore,
@@ -70,7 +73,8 @@ class MediaLibraryBrowserTest {
             request -> requests.add(request); Futures.immediateVoidFuture()
         }
         player = RustSessionPlayer({ Futures.immediateVoidFuture() }, browser::startPlayback, browser::resolveLibraryMediaItem)
-        session = MediaLibrarySession.Builder(context, player, browser).build()
+        session = MediaLibrarySession.Builder(context, player, browser)
+            .setCommandButtonsForMediaItems(listOf(browser.trackMenuButton)).build()
     }
 
     @After
@@ -86,14 +90,19 @@ class MediaLibraryBrowserTest {
     fun trackMenuTargetsOnlyTheSelectedTrackAndSurvivesLeavingTheSourceList() {
         val tracks = JSONArray().put(item("first", "track")).put(item("second", "track")).put(item("third", "track"))
         userData = JSONObject().put("favorites", JSONObject().put("tracks", tracks))
-        val rows = children("favorites:tracks")
+        val callback = PlaybackSessionCallback("com.joie96.mashin", browser) { error("Unexpected session command") }
+        // Media3's controller test factory otherwise hardcodes a host with no inline actions.
+        org.robolectric.util.ReflectionHelpers.setField(controller, "maxCommandsForMediaItems", 1)
+        val rows = checkNotNull(callback.onGetChildren(session, controller, "favorites:tracks", 0, 100, null)
+            .get(5, TimeUnit.SECONDS).value)
+        assertEquals(5, rows.size)
         val button = browser.trackMenuButton
+        assertEquals("content", button.iconUri?.scheme)
         assertEquals("more_vert", button.iconUri?.lastPathSegment)
         assertTrue(rows.take(2).all { it.mediaMetadata.supportedCommands.isEmpty() })
         val command = checkNotNull(button.sessionCommand)
         assertTrue(rows.drop(2).all { it.mediaMetadata.supportedCommands == listOf(command.customAction) })
         val selected = rows[3]
-        val callback = PlaybackSessionCallback("com.joie96.mashin", browser) { error("Unexpected session command") }
         assertTrue(callback.onConnect(session, controller).availableSessionCommands.contains(command))
         val args = Bundle().apply { putString(MediaConstants.EXTRA_KEY_MEDIA_ID, selected.mediaId) }
         val result = callback.onCustomCommand(session, controller, command, args).get()
@@ -183,7 +192,8 @@ class MediaLibraryBrowserTest {
         val other = MediaSession.ControllerInfo.createTestOnlyControllerInfo("other", 2, 1001, 0, 0, true, Bundle.EMPTY, true)
         val page = checkNotNull(callback.onGetChildren(session, other, parents.last().mediaId, 8, 10, null)
             .get(5, TimeUnit.SECONDS).value)
-        assertEquals(second.subList(80, 90), page)
+        assertEquals(second.subList(80, 90).map { it.mediaMetadata.title }, page.map { it.mediaMetadata.title })
+        assertTrue(page.all { it.mediaMetadata.isPlayable == true })
     }
 
     // Discover categories preserve the Flutter feed order and expose their actual media.
@@ -583,6 +593,73 @@ class MediaLibraryBrowserTest {
         assertEquals("home-track", children("home:recommendations").last().mediaMetadata.title)
         assertEquals("explore-track", children("discover:globalTracks").last().mediaMetadata.title)
         assertEquals(listOf("home", "explore"), recommendationViews)
+    }
+
+    @Test
+    fun libraryArtistSummaryResolvesProviderBeforeLoadingAlbums() {
+        val artist = item("42", "artist").put("provider", "library")
+        folders.put(folder("global_top_artists", artist))
+        results["artist:42"] = JSONArray().put(JSONObject(artist.toString()).put("provider_mappings",
+            JSONArray().put(JSONObject("""{"item_id":"artist-id","provider_instance":"streaming"}"""))))
+        results["artistAlbums:artist-id"] = JSONArray().put(item("album", "album"))
+        val sections = children(children("discover:globalArtists").single().mediaId)
+        repeat(2) { assertEquals("album", children(sections[1].mediaId).single().mediaMetadata.title) }
+        assertEquals(listOf("artist", "artistAlbums"), references.map { it.first })
+        assertEquals("streaming", references.last().second.getString("provider"))
+    }
+
+    @Test
+    fun artistAlbumGridUsesThePreferredAvailableServiceInsteadOfLibraryIds() {
+        val mappings = JSONArray().put(JSONObject("""{"item_id":"other","provider_instance":"other"}"""))
+            .put(JSONObject("""{"item_id":"mapped","provider_instance":"preferred","provider_domain":"service"}"""))
+        val artist = item("42", "artist").put("provider", "library").put("provider_mappings", mappings)
+        folders.put(folder("global_top_artists", artist))
+        results["artistAlbums:mapped"] = JSONArray().put(item("album", "album"))
+        val sections = children(children("discover:globalArtists").single().mediaId)
+        for (section in sections.slice(1..2)) {
+            assertEquals(MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM,
+                section.mediaMetadata.extras?.getInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE))
+        }
+        assertEquals("album", children(sections[1].mediaId).single().mediaMetadata.title)
+        assertEquals("preferred", references.last().second.getString("provider"))
+    }
+
+    @Test
+    fun hostsWithoutInlineActionsOpenTheTrackMenuDirectlyAndCanPlayFromTheSelectedRow() {
+        userData = JSONObject().put("favorites", JSONObject().put("tracks",
+            JSONArray().put(item("first", "track")).put(item("second", "track")).put(item("third", "track"))))
+        val callback = PlaybackSessionCallback("com.joie96.mashin", browser) { error("Unexpected session command") }
+        fun browse(id: String) = checkNotNull(callback.onGetChildren(session, controller, id, 0, 100, null)
+            .get(5, TimeUnit.SECONDS).value)
+        val rows = browse("favorites:tracks")
+        assertEquals(listOf("Abspielen", "Zufällige Wiedergabe", "first", "second", "third"),
+            rows.map { it.mediaMetadata.title })
+        assertTrue(rows.take(2).all { it.mediaMetadata.isPlayable == true })
+        assertTrue(rows.drop(2).all { it.mediaMetadata.isBrowsable == true &&
+            it.mediaMetadata.isPlayable == false && it.mediaMetadata.supportedCommands.isEmpty() })
+        val selected = rows[3]
+        callback.onUnsubscribe(session, controller, "favorites:tracks").get()
+        assertEquals(selected, callback.onGetItem(session, controller, selected.mediaId).get().value)
+        val actions = browse(selected.mediaId)
+        assertTrue(requests.isEmpty())
+        assertEquals(listOf("Ab hier Abspielen", "Abspielen", "Radio starten", "Als Nächstes spielen",
+            "Als Letztes spielen", "Favorit entfernen"), actions.map { it.mediaMetadata.title })
+        assertTrue(actions.all { it.mediaMetadata.isPlayable == true && it.mediaMetadata.isBrowsable == false })
+        browser.startPlayback(actions[0].mediaId).get()
+        val fromHere = JSONObject(requests.single().arguments).getJSONObject("request")
+        assertEquals("replace", fromHere.getString("option"))
+        assertFalse(fromHere.getBoolean("shuffle"))
+        val items = fromHere.getJSONArray("mediaItems")
+        assertEquals(listOf("second", "third"), (0 until items.length()).map { items.getJSONObject(it).getString("item_id") })
+        browser.startPlayback(actions[1].mediaId).get()
+        val single = JSONObject(requests.last().arguments).getJSONObject("request").getJSONArray("mediaItems")
+        assertEquals(1, single.length())
+        assertEquals("second", single.getJSONObject(0).getString("item_id"))
+        browser.startPlayback(actions[2].mediaId).get()
+        assertEquals(PlaybackCommandKind.StartRadio, requests.last().kind)
+        assertEquals("second", JSONObject(requests.last().arguments).getJSONArray("mediaItems").getJSONObject(0).getString("item_id"))
+        browser.onDisconnected(session, controller)
+        assertEquals(LibraryResult.RESULT_ERROR_BAD_VALUE, callback.onGetItem(session, controller, selected.mediaId).get().resultCode)
     }
 
     @Test

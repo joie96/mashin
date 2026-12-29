@@ -27,7 +27,6 @@ import 'package:mashin/features/shared/widgets/media_slide_section_tv.dart';
 import 'package:mashin/features/shared/widgets/media_table_section_tv.dart';
 import 'package:mashin/features/shared/widgets/session_media_tile_tv.dart';
 import 'package:mashin/main_tv.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 
 class _TvCatalog extends Fake implements MashinCoreBridge {
   final played = <MediaItem>[];
@@ -1424,13 +1423,6 @@ void main() {
   testWidgets('TV settings apply manual accent and display app information', (
     tester,
   ) async {
-    PackageInfo.setMockInitialValues(
-      appName: 'Mashin',
-      packageName: 'test.mashin',
-      version: '1.2.3',
-      buildNumber: '1',
-      buildSignature: '',
-    );
     final session = _TvSession();
     await _launch(tester, const Size(960, 540), session: session);
     await tester.tap(_navigation(TvDestination.settings));

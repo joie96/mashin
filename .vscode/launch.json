@@ -6,7 +6,7 @@
       "type": "dart",
       "request": "launch",
       "program": "lib/main_mobile.dart",
-      "toolArgs": ["--flavor", "mobile", "--dart-define=MASHIN_LOG_LEVEL=debug"],
+      "toolArgs": ["--dart-define-from-file=build/debug/release.json", "--flavor", "mobile", "--dart-define=MASHIN_LOG_LEVEL=debug"],
       "preLaunchTask": "Build Debug: Android Mobile arm64"
     },
     {
@@ -14,7 +14,7 @@
       "type": "dart",
       "request": "launch",
       "program": "lib/main_mobile.dart",
-      "toolArgs": ["--flavor", "mobile", "--dart-define=MASHIN_LOG_LEVEL=trace"],
+      "toolArgs": ["--dart-define-from-file=build/debug/release.json", "--flavor", "mobile", "--dart-define=MASHIN_LOG_LEVEL=trace"],
       "preLaunchTask": "Build Debug: Android Mobile arm64"
     },
     {
@@ -22,7 +22,7 @@
       "type": "dart",
       "request": "launch",
       "program": "lib/main_tv.dart",
-      "toolArgs": ["--flavor", "tv", "--dart-define=MASHIN_LOG_LEVEL=debug"],
+      "toolArgs": ["--dart-define-from-file=build/debug/release.json", "--flavor", "tv", "--dart-define=MASHIN_LOG_LEVEL=debug"],
       "preLaunchTask": "Build Debug: Android TV arm64"
     },
     {
@@ -30,7 +30,7 @@
       "type": "dart",
       "request": "launch",
       "program": "lib/main_tv.dart",
-      "toolArgs": ["--flavor", "tv", "--dart-define=MASHIN_LOG_LEVEL=trace"],
+      "toolArgs": ["--dart-define-from-file=build/debug/release.json", "--flavor", "tv", "--dart-define=MASHIN_LOG_LEVEL=trace"],
       "preLaunchTask": "Build Debug: Android TV arm64"
     },
     {
@@ -39,7 +39,7 @@
       "request": "launch",
       "program": "lib/main_desktop.dart",
       "deviceId": "windows",
-      "toolArgs": ["--dart-define=MASHIN_LOG_LEVEL=debug"],
+      "toolArgs": ["--dart-define-from-file=build/debug/release.json", "--dart-define=MASHIN_LOG_LEVEL=debug"],
       "preLaunchTask": "Prepare Debug: Windows x64"
     },
     {
@@ -48,7 +48,7 @@
       "request": "launch",
       "program": "lib/main_desktop.dart",
       "deviceId": "windows",
-      "toolArgs": ["--dart-define=MASHIN_LOG_LEVEL=trace"],
+      "toolArgs": ["--dart-define-from-file=build/debug/release.json", "--dart-define=MASHIN_LOG_LEVEL=trace"],
       "preLaunchTask": "Prepare Debug: Windows x64"
     },
     {
@@ -57,7 +57,7 @@
       "request": "launch",
       "program": "lib/main_desktop.dart",
       "deviceId": "windows",
-      "toolArgs": ["--dart-define=MASHIN_LOG_LEVEL=debug"],
+      "toolArgs": ["--dart-define-from-file=build/debug/release.json", "--dart-define=MASHIN_LOG_LEVEL=debug"],
       "preLaunchTask": "Prepare Debug: Windows arm64"
     },
     {
@@ -66,7 +66,7 @@
       "request": "launch",
       "program": "lib/main_desktop.dart",
       "deviceId": "windows",
-      "toolArgs": ["--dart-define=MASHIN_LOG_LEVEL=trace"],
+      "toolArgs": ["--dart-define-from-file=build/debug/release.json", "--dart-define=MASHIN_LOG_LEVEL=trace"],
       "preLaunchTask": "Prepare Debug: Windows arm64"
     }
   ]
