@@ -1,7 +1,10 @@
 package com.joie96.mashin.media.library
 
 import android.os.Bundle
+import android.os.Looper
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
@@ -10,8 +13,12 @@ import androidx.media3.session.SessionResult
 import com.joie96.mashin.media.session.PlaybackCommandKind
 import com.joie96.mashin.media.session.PlaybackRequest
 import com.joie96.mashin.media.session.PlaybackSessionCallback
+import com.joie96.mashin.media.session.PlaybackSnapshot
+import com.joie96.mashin.media.session.PlaybackStatus
 import com.joie96.mashin.media.session.RustSessionPlayer
 import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -35,11 +42,13 @@ class MediaLibraryBrowserTest {
     private val folders = JSONArray()
     private val requests = mutableListOf<PlaybackRequest>()
     private val contentChanges = mutableListOf<Pair<String, Int>>()
+    private val notifiedSessions = mutableListOf<MediaLibrarySession>()
     private val references = mutableListOf<Pair<String, JSONObject>>()
     private val recommendationViews = mutableListOf<String>()
     private val results = mutableMapOf<String, JSONArray>()
     @Volatile private var isLoadingRecommendations = false
     @Volatile private var userData = JSONObject()
+    private var playbackCompletion: ListenableFuture<*> = Futures.immediateVoidFuture()
     private lateinit var browser: MediaLibraryBrowser
     private lateinit var player: RustSessionPlayer
     private lateinit var session: MediaLibrarySession
@@ -68,9 +77,12 @@ class MediaLibraryBrowserTest {
             }
         }
         browser = MediaLibraryBrowser(context, query = queryCore,
-            notifyContentChanged = { _, parent, count -> contentChanges.add(parent to count) },
+            notifyContentChanged = { target, parent, count ->
+                notifiedSessions.add(target)
+                contentChanges.add(parent to count)
+            },
             catalogQuery = { kind, argument -> Futures.immediateFuture(checkNotNull(queryCore(kind, argument))) }) {
-            request -> requests.add(request); Futures.immediateVoidFuture()
+            request -> requests.add(request); playbackCompletion
         }
         player = RustSessionPlayer({ Futures.immediateVoidFuture() }, browser::startPlayback, browser::resolveLibraryMediaItem)
         session = MediaLibrarySession.Builder(context, player, browser)
@@ -153,6 +165,57 @@ class MediaLibraryBrowserTest {
         browser.onCoreEvent("session_changed")
         assertEquals(LibraryResult.RESULT_ERROR_BAD_VALUE, callback.onGetItem(session, controller, nodeId).get().resultCode)
         assertThrows(java.util.concurrent.ExecutionException::class.java) { browser.startPlayback(actions.first().mediaId).get() }
+    }
+
+    @Test
+    fun directAutoTrackSelectionStartsAfterTheHostLeavesTheList() {
+        userData = JSONObject().put("favorites", JSONObject().put("tracks",
+            JSONArray().put(item("first", "track")).put(item("second", "track")).put(item("third", "track"))))
+        val callback = PlaybackSessionCallback("com.joie96.mashin", browser) { error("Unexpected session command") }
+        org.robolectric.util.ReflectionHelpers.setField(controller, "maxCommandsForMediaItems", 1)
+        val rows = checkNotNull(callback.onGetChildren(session, controller, "favorites:tracks", 0, 100, null)
+            .get(5, TimeUnit.SECONDS).value)
+        val selected = rows[3]
+        callback.onUnsubscribe(session, controller, "favorites:tracks").get()
+
+        assertTrue(selected.mediaMetadata.isPlayable == true && selected.mediaMetadata.isBrowsable == false)
+        assertEquals(selected, callback.onGetItem(session, controller, selected.mediaId).get().value)
+        assertAutoPlaybackSelection(callback, selected, PlaybackCommandKind.QueuePlayMedia)
+        val tracks = JSONObject(requests.single().arguments).getJSONObject("request").getJSONArray("mediaItems")
+        assertEquals(listOf("second", "third"), (0 until tracks.length()).map { tracks.getJSONObject(it).getString("item_id") })
+
+        callback.onDisconnected(session, controller)
+        assertEquals(LibraryResult.RESULT_ERROR_BAD_VALUE, callback.onGetItem(session, controller, selected.mediaId).get().resultCode)
+    }
+
+    @Test
+    fun autoMenuPlaybackPublishesTheTrackInBothMenuModes() {
+        userData = JSONObject().put("favorites", JSONObject().put("tracks", JSONArray().put(item("track", "track"))))
+        val callback = PlaybackSessionCallback("com.joie96.mashin", browser) { error("Unexpected session command") }
+        for (limit in listOf(0, 1)) {
+            org.robolectric.util.ReflectionHelpers.setField(controller, "maxCommandsForMediaItems", limit)
+            val row = checkNotNull(callback.onGetChildren(session, controller, "favorites:tracks", 0, 100, null)
+                .get(5, TimeUnit.SECONDS).value).last()
+            val menuId = if (limit == 0) row.mediaId else {
+                val args = Bundle().apply { putString(MediaConstants.EXTRA_KEY_MEDIA_ID, row.mediaId) }
+                val result = callback.onCustomCommand(session, controller, TrackContextMenu.openCommand, args).get()
+                assertEquals(SessionResult.RESULT_SUCCESS, result.resultCode)
+                checkNotNull(result.extras.getString("androidx.media.utils.extras.KEY_CUSTOM_BROWSER_ACTION_RESULT_BROWSE_NODE"))
+            }
+            callback.onUnsubscribe(session, controller, "favorites:tracks").get()
+            val actions = checkNotNull(callback.onGetChildren(session, controller, menuId, 0, 100, null)
+                .get(5, TimeUnit.SECONDS).value)
+            assertTrue(requests.isEmpty())
+            val playbackActions = actions.filter { it.mediaMetadata.title in setOf("Ab hier Abspielen", "Abspielen", "Radio starten") }
+            assertEquals(if (limit == 0) 3 else 2, playbackActions.size)
+            for (action in playbackActions) {
+                assertTrue(action.mediaMetadata.isPlayable == true && action.mediaMetadata.isBrowsable == false)
+                val kind = if (action.mediaMetadata.title == "Radio starten") PlaybackCommandKind.StartRadio
+                    else PlaybackCommandKind.QueuePlayMedia
+                assertAutoPlaybackSelection(callback, action, kind, expectedTitle = "track", expectedArtwork = row.mediaMetadata.artworkUri)
+                requests.clear()
+            }
+        }
     }
 
     @Test
@@ -365,6 +428,30 @@ class MediaLibraryBrowserTest {
         assertEquals(listOf("private", "new"), children("node:playlists").map { it.mediaMetadata.title.toString() })
         val secondPage = browser.onGetChildren(session, controller, "node:playlists", 1, 1, null)
         assertEquals("new", checkNotNull(secondPage.get(5, TimeUnit.SECONDS).value).single().mediaMetadata.title)
+    }
+
+    @Test
+    fun sharedCatalogRefreshReachesBothSessionTokensUntilDisconnect() {
+        val phone = MediaLibrarySession.Builder(RuntimeEnvironment.getApplication(), player, browser).setId("phone").build()
+        val phoneController = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+            "com.android.systemui", 2, 1001, 1, 1, true, Bundle.EMPTY, true)
+        try {
+            children("node:playlists")
+            browser.onSubscribe(phone, phoneController, "node:playlists", null).get()
+            browser.onCoreEvent("cache_cleared")
+            assertEquals(setOf(session, phone), notifiedSessions.toSet())
+            assertEquals(2, notifiedSessions.size)
+            notifiedSessions.clear()
+            browser.onLegacyBrowserUnbound(session)
+            browser.onCoreEvent("cache_cleared")
+            assertEquals(listOf(phone), notifiedSessions)
+            notifiedSessions.clear()
+            browser.onDisconnected(phone, phoneController)
+            browser.onCoreEvent("cache_cleared")
+            assertTrue(notifiedSessions.isEmpty())
+        } finally {
+            phone.release()
+        }
     }
 
     @Test
@@ -889,6 +976,40 @@ class MediaLibraryBrowserTest {
                 assertFalse(retry.isDone)
             }
         } finally { scoped.close() }
+    }
+
+    // Legacy Auto sends only the ID before Media3 sets the item, prepares and plays it.
+    private fun assertAutoPlaybackSelection(
+        callback: PlaybackSessionCallback,
+        selection: MediaItem,
+        kind: PlaybackCommandKind,
+        expectedTitle: CharSequence? = selection.mediaMetadata.title,
+        expectedArtwork: android.net.Uri? = selection.mediaMetadata.artworkUri,
+    ) {
+        val completion = SettableFuture.create<Void?>()
+        playbackCompletion = completion
+        val transportController = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+            controller.packageName, 2, 1000, 0, 0, true, Bundle.EMPTY, true)
+        val resolved = callback.onSetMediaItems(session, transportController,
+            listOf(MediaItem.Builder().setMediaId(selection.mediaId).build()), C.INDEX_UNSET, C.TIME_UNSET).get()
+        player.setMediaItems(resolved.mediaItems, true)
+        player.prepare()
+        player.play()
+        assertEquals(kind, requests.single().kind)
+        assertTrue(requests.single().canStartPlayback)
+        assertEquals(Player.STATE_BUFFERING, player.playbackState)
+        assertTrue(player.playWhenReady)
+        assertEquals(selection.mediaId, player.currentMediaItem?.mediaId)
+        assertEquals(expectedTitle, player.mediaMetadata.title)
+        assertEquals(expectedArtwork, player.mediaMetadata.artworkUri)
+
+        val playing = resolved.mediaItems.single().buildUpon().setMediaId("queue-track").build()
+        player.updateState(PlaybackSnapshot.empty().copy(status = PlaybackStatus.Playing, mediaItems = listOf(playing)))
+        completion.set(null)
+        org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("queue-track", player.currentMediaItem?.mediaId)
+        assertTrue(player.isPlaying)
+        player.updateState(PlaybackSnapshot.empty())
     }
 
     private fun children(parentId: String): List<MediaItem> {

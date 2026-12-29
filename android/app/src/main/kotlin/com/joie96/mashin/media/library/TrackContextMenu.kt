@@ -19,7 +19,7 @@ import org.json.JSONObject
 @UnstableApi
 internal class TrackContextMenu(
     id: String,
-    track: MediaItem,
+    private val track: MediaItem,
     private val serializedTrack: String,
     private val resourceUri: (Int) -> Uri,
     private val playFromTrack: (() -> PlaybackRequest)? = null,
@@ -73,6 +73,14 @@ internal class TrackContextMenu(
 
     fun item(mediaId: String): MediaItem? = if (node.mediaId == mediaId) node else
         visibleActions.values.firstOrNull { it.mediaId == mediaId }
+
+    // Media3 shows the selected item while Rust starts playback. Keep the action ID, not the action label.
+    fun playbackItem(mediaId: String): MediaItem? {
+        if (!isAction(mediaId) || isEdit(mediaId)) return null
+        val action = item(mediaId) ?: return null
+        return action.buildUpon().setMediaMetadata(track.mediaMetadata.buildUpon()
+            .setSupportedCommands(emptyList()).build()).build()
+    }
 
     fun items(userData: JSONObject): List<MediaItem> {
         val track = JSONObject(serializedTrack)

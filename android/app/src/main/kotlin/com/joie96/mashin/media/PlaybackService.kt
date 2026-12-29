@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.service.media.MediaBrowserService
 import android.util.Log
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -24,6 +25,7 @@ import com.joie96.mashin.media.session.PlaybackRequest
 import com.joie96.mashin.media.session.PlaybackSessionCallback
 import com.joie96.mashin.media.session.PlaybackSessionActions
 import com.joie96.mashin.media.session.PlaybackSessionCommands
+import com.joie96.mashin.media.session.PlaybackSessions
 import com.joie96.mashin.media.session.PlaybackSnapshot
 import com.joie96.mashin.media.session.PlaybackSnapshotMapper
 import com.joie96.mashin.media.session.PlaybackSnapshotRefresh
@@ -46,7 +48,7 @@ class PlaybackService : MediaLibraryService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var sessionPlayer: RustSessionPlayer? = null
-    private var mediaLibrarySession: MediaLibrarySession? = null
+    private var playbackSessions: PlaybackSessions? = null
     private var browser: MediaLibraryBrowser? = null
     private lateinit var notificationProvider: PlaybackNotificationProvider
     private lateinit var audioFocus: PlaybackAudioFocus
@@ -71,8 +73,6 @@ class PlaybackService : MediaLibraryService() {
             .apply { setReferenceCounted(false) }
     }
 
-    private lateinit var sessionCallback: PlaybackSessionCallback
-
     // Service lifecycle and native session ownership.
     override fun onCreate() {
         super.onCreate()
@@ -87,14 +87,8 @@ class PlaybackService : MediaLibraryService() {
         browser = initializedBrowser
         val player = RustSessionPlayer(::dispatchPlayerCommand, initializedBrowser::startPlayback, initializedBrowser::resolveLibraryMediaItem)
         sessionPlayer = player
-        sessionCallback = PlaybackSessionCallback(packageName, initializedBrowser, readSnapshot = { snapshot }, dispatchCommand = ::dispatchCoreCommand)
-        val session = MediaLibrarySession.Builder(this, player, sessionCallback)
-            .setCommandButtonsForMediaItems(listOf(initializedBrowser.trackMenuButton))
-            .apply { notificationProvider.sessionActivity?.let { setSessionActivity(it) } }
-            .setMediaButtonPreferences(PlaybackSessionActions.buttons(snapshot))
-            .build()
-        mediaLibrarySession = session
-        addSession(session)
+        val callback = PlaybackSessionCallback(packageName, initializedBrowser, readSnapshot = { snapshot }, dispatchCommand = ::dispatchCoreCommand)
+        playbackSessions = PlaybackSessions(this, player, initializedBrowser.trackMenuButton, notificationProvider.sessionActivity, callback)
         PlaybackSessionLifecycle.shared.attachSession { stopSelf() }
         androidAutoConnection = AndroidAutoConnection(this, ::pauseLocalPlayback)
         setListener(object : androidx.media3.session.MediaSessionService.Listener {
@@ -131,7 +125,12 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
-        mediaLibrarySession?.takeUnless { isDestroyed }
+        if (isDestroyed) null else playbackSessions?.sessionFor(controllerInfo)
+
+    override fun onUnbind(intent: Intent): Boolean {
+        if (intent.action == MediaBrowserService.SERVICE_INTERFACE) playbackSessions?.onLegacyBrowserUnbound()
+        return super.onUnbind(intent)
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         PlaybackSessionLifecycle.shared.removeActivityTask()
@@ -156,11 +155,8 @@ class PlaybackService : MediaLibraryService() {
         if (wakeLock.isHeld) wakeLock.release()
         browser?.close()
         browser = null
-        mediaLibrarySession?.let { session ->
-            removeSession(session)
-            session.release()
-        }
-        mediaLibrarySession = null
+        playbackSessions?.close()
+        playbackSessions = null
         sessionPlayer?.release()
         sessionPlayer = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -277,6 +273,8 @@ class PlaybackService : MediaLibraryService() {
 
     // Media3 takes over notification management after the pending startup completes.
     override fun onUpdateNotificationAsync(session: MediaSession, startInForegroundRequired: Boolean): ListenableFuture<Void?> {
+        // The browser token publishes PlaybackState only; it must never replace the phone notification.
+        if (session !== playbackSessions?.notificationSession) return Futures.immediateVoidFuture()
         val generation = ++notificationUpdateGeneration
         if (isDestroyed || pendingPlaybackStarts > 0) return Futures.immediateFuture(null)
         return Futures.transform(super.onUpdateNotificationAsync(session, startInForegroundRequired), {
@@ -288,7 +286,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun startPlaybackForeground() {
-        val session = checkNotNull(mediaLibrarySession)
+        val session = checkNotNull(playbackSessions).notificationSession
         ContextCompat.startForegroundService(this, Intent(this, PlaybackService::class.java))
         ServiceCompat.startForeground(this, DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID,
             notificationProvider.createStartupNotification(session), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
@@ -335,7 +333,7 @@ class PlaybackService : MediaLibraryService() {
             previousSnapshot.isShuffleEnabled != projected.isShuffleEnabled ||
             previousSnapshot.repeatMode != projected.repeatMode ||
             (previousSnapshot.serializedCurrentMediaItem == null) != (projected.serializedCurrentMediaItem == null)) {
-            mediaLibrarySession?.let(sessionCallback::updateButtons)
+            playbackSessions?.updateButtons()
         }
         if (projected.hasPlaybackIntent && projected.isLocalPlayback) {
             if (!wakeLock.isHeld) wakeLock.acquire()

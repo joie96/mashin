@@ -63,14 +63,18 @@ internal class MediaLibraryBrowser(
     private val trackMenus = mutableMapOf<MediaSession.ControllerInfo, TrackContextMenu>()
     val trackMenuButton = TrackContextMenu.button(MediaArtworkContentProvider.trackMenuIcon)
     private val fallbackMenus = ConcurrentHashMap<MediaSession.ControllerInfo, Map<String, TrackContextMenu>>()
+    private val autoTrackSelections = ConcurrentHashMap<MediaSession.ControllerInfo, Map<String, TrackSelection>>()
     private val mediaProjections = ConcurrentHashMap<String, MediaProjection>()
     private val catalogSnapshots = ConcurrentHashMap<LibraryRead, Pair<String, JSONObject>>()
     @Volatile private var userDataProjection: Pair<String, JSONObject>? = null
     private val identifierSequence = AtomicLong()
     private val deliveredParents = ConcurrentHashMap<String, List<String>>()
-    private var activeSession = java.lang.ref.WeakReference<MediaLibraryService.MediaLibrarySession>(null)
+    private val browserSessions = mutableMapOf<MediaSession.ControllerInfo, MediaLibraryService.MediaLibrarySession>()
     private data class LibraryChildren(val items: List<MediaItem>, val isLoading: Boolean = false)
+    private data class TrackSelection(val item: MediaItem, val start: TrackStart)
     private class TrackStart(private val tracks: List<JSONObject>, private val index: Int) {
+        fun serializedTrack(): String = tracks[index].toString()
+
         fun request() = PlaybackRequest(
             PlaybackCommandKind.QueuePlayMedia,
             JSONObject().put("request", JSONObject()
@@ -156,22 +160,22 @@ internal class MediaLibraryBrowser(
                 parentReads.filterValues { it == read }.keys.forEach { parent ->
                     activeRequests.filterValues { it.second == parent }.keys.toList().forEach { it.cancel(false) }
                     deliveredValues.remove(parent)
-                    activeSession.get()?.notifyChildrenChanged(parent, 0, null)
+                    notifyBrowserSessions(parent, 0)
                 }
             } }
         }
         this.search.onResultsChanged = { query, category, result, itemCount ->
             mainHandler.post {
                 if (!isClosed && this.search.isCurrent(query, category, result)) {
-                    activeSession.get()?.notifyChildrenChanged("search:${category.resultKey}?$query",
-                        itemCount + if (category == SearchMediaCategory.Tracks && itemCount > 0) 2 else 0, null)
+                    notifyBrowserSessions("search:${category.resultKey}?$query",
+                        itemCount + if (category == SearchMediaCategory.Tracks && itemCount > 0) 2 else 0)
                 }
             }
         }
         this.search.onSearchInvalidated = { query ->
             mainHandler.post {
                 if (!isClosed) SearchMediaCategory.entries.forEach { category ->
-                    activeSession.get()?.notifyChildrenChanged("search:${category.resultKey}?$query", 0, null)
+                    notifyBrowserSessions("search:${category.resultKey}?$query", 0)
                 }
             }
         }
@@ -185,6 +189,7 @@ internal class MediaLibraryBrowser(
         pendingBrowses.clear()
         trackMenus.clear()
         fallbackMenus.clear()
+        autoTrackSelections.clear()
         deliveredParents.clear()
         pendingChanges.clear()
         deliveredValues.clear()
@@ -197,16 +202,23 @@ internal class MediaLibraryBrowser(
         controllerSearches.clear()
         activeRequests.keys.toList().forEach { it.cancel(false) }
         parentReads.clear()
-        activeSession.clear()
+        browserSessions.clear()
         search.close()
         catalogReads.close()
         queryRequests.close()
         browseExecutor.shutdown()
     }
 
+    // The legacy browser binder has no per-client disconnect callback when its last client leaves.
+    fun onLegacyBrowserUnbound(session: MediaSession) {
+        browserSessions.filterValues { it === session }.keys.forEach { onDisconnected(session, it) }
+    }
+
     override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
+        browserSessions.remove(controller)
         trackMenus.remove(controller)
         fallbackMenus.remove(controller)
+        autoTrackSelections.remove(controller)
         subscriptions.remove(controller)
         parentConsumers[controller]?.toList()?.forEach { releaseParent(controller, it) }
         controllerSearches.remove(controller)?.let(::releaseSearchIfUnused)
@@ -216,7 +228,7 @@ internal class MediaLibraryBrowser(
     override fun onSubscribe(session: MediaLibraryService.MediaLibrarySession, browser: MediaSession.ControllerInfo,
         parentId: String, params: MediaLibraryService.LibraryParams?): ListenableFuture<LibraryResult<Void>> {
         if (isClosed) return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_UNKNOWN))
-        activeSession = java.lang.ref.WeakReference(session)
+        browserSessions[browser] = session
         subscriptions.computeIfAbsent(browser) { ConcurrentHashMap.newKeySet() }.add(parentId)
         retainParent(browser, parentId)
         return Futures.immediateFuture(LibraryResult.ofVoid(params))
@@ -259,9 +271,10 @@ internal class MediaLibraryBrowser(
             trackStarts.clear()
             trackMenus.clear()
             fallbackMenus.clear()
+            autoTrackSelections.clear()
             libraryItemsById.clear()
             deliveredParents.keys.forEach { parent ->
-                activeSession.get()?.notifyChildrenChanged(parent, 0, null)
+                notifyBrowserSessions(parent, 0)
             }
             if (eventType == "session_changed") {
                 controllerSearches.clear()
@@ -279,14 +292,14 @@ internal class MediaLibraryBrowser(
             }
             mediaProjections.values.forEach { it.invalidateArtwork(changed) }
             deliveredParents.forEach { (parent, children) ->
-                if (children.any(changed::contains)) activeSession.get()?.notifyChildrenChanged(parent, children.size, null)
+                if (children.any(changed::contains)) notifyBrowserSessions(parent, children.size)
             }
         }
         if (eventType !in setOf("recommendations_changed", "user_data_changed", "user_data_favorites_changed", "user_data_metadata_changed")) return
         if (eventType == "user_data_favorites_changed" || eventType == "user_data_changed") {
             trackMenus.forEach { (controller, menu) ->
                 if (subscriptions[controller]?.contains(menu.node.mediaId) == true) {
-                    activeSession.get()?.let { notifyContentChanged(it, menu.node.mediaId, menu.itemCount) }
+                    browserSessions[controller]?.let { notifyContentChanged(it, menu.node.mediaId, menu.itemCount) }
                 }
             }
         }
@@ -301,10 +314,11 @@ internal class MediaLibraryBrowser(
     fun openTrackMenu(controller: MediaSession.ControllerInfo, args: Bundle): SessionResult {
         val mediaId = args.getString(MediaConstants.EXTRA_KEY_MEDIA_ID)
             ?: return SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE)
-        if (isClosed || !trackStarts.containsKey(mediaId)) return SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE)
-        val track = libraryItemsById[mediaId] ?: return SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE)
-        val serialized = serializedMediaItems[mediaId] ?: return SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE)
-        val menu = TrackContextMenu(identifierSequence.incrementAndGet().toString(), track, serialized, ::resourceUri)
+        if (isClosed) return SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE)
+        val retained = autoTrackSelections[controller]?.get(mediaId)
+        val start = trackStarts[mediaId] ?: retained?.start ?: return SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE)
+        val track = libraryItemsById[mediaId] ?: retained?.item ?: return SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE)
+        val menu = TrackContextMenu(identifierSequence.incrementAndGet().toString(), track, start.serializedTrack(), ::resourceUri)
         trackMenus[controller] = menu
         return menu.navigationResult()
     }
@@ -321,7 +335,8 @@ internal class MediaLibraryBrowser(
             return Futures.immediateFailedFuture(SecurityException("Invalid track menu selection"))
         }
         val resolvedItems = mediaItems.map { item ->
-            (libraryItemsById[item.mediaId] ?: item).buildUpon()
+            val mediaId = item.mediaId
+            (libraryItemsById[mediaId] ?: resolveAutoPlaybackItem(controller, mediaId) ?: item).buildUpon()
                 .setUri(android.net.Uri.Builder().scheme("mashin").authority("media").appendPath(item.mediaId).build())
                 .build()
         }
@@ -350,7 +365,9 @@ internal class MediaLibraryBrowser(
                     .toString(),
             ))
         }
-        trackStarts[mediaId]?.let { return dispatchCommand(it.request()) }
+        val trackStart = trackStarts[mediaId]
+            ?: autoTrackSelections.values.firstNotNullOfOrNull { it[mediaId]?.start }
+        if (trackStart != null) return dispatchCommand(trackStart.request())
         serializedMediaItems[mediaId]?.let { serializedItem ->
             return dispatchCommand(PlaybackRequest(
                 PlaybackCommandKind.QueuePlayMedia,
@@ -377,14 +394,24 @@ internal class MediaLibraryBrowser(
         parentId: String,
         params: MediaLibraryService.LibraryParams?,
     ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
-        val needsFallback = controller.maxCommandsForMediaItems == 0
+        val needsFallback = controller.maxCommandsForMediaItems <= 0
         if (needsFallback && TrackContextMenu.isMenu(parentId)) {
             fallbackMenus[controller]?.get(parentId)?.let { trackMenus[controller] = it }
         }
+        val revision = readRevision.get()
         val children = onGetChildren(session, controller, parentId, 0, Int.MAX_VALUE, params)
-        if (!needsFallback || TrackContextMenu.isMenu(parentId)) return children
+        if (TrackContextMenu.isMenu(parentId)) return children
         return Futures.transform(children, { result ->
             val rows = result.value ?: return@transform result
+            if (revision != readRevision.get()) return@transform result
+            if (!needsFallback) {
+                val selections = rows.mapNotNull { item ->
+                    trackStarts[item.mediaId]?.let { item.mediaId to TrackSelection(item, it) }
+                }.toMap()
+                // Auto may unsubscribe while switching from the source to its player.
+                if (selections.isNotEmpty()) autoTrackSelections[controller] = selections
+                return@transform result
+            }
             val menus = mutableMapOf<String, TrackContextMenu>()
             val items = rows.map { item ->
                 val start = trackStarts[item.mediaId] ?: return@map item
@@ -417,7 +444,7 @@ internal class MediaLibraryBrowser(
                 LibraryResult.ofItemList(pageItems(items, page, pageSize), params)
             })
         }
-        activeSession = java.lang.ref.WeakReference(session)
+        browserSessions[browser] = session
         retainParent(browser, parentId)
         if (parentId in setOf("root", "node:home", "node:discover", "node:favorites") ||
             parentId.startsWith("browse:artist:")) {
@@ -450,7 +477,7 @@ internal class MediaLibraryBrowser(
         mediaId: String,
     ): ListenableFuture<LibraryResult<MediaItem>> = Futures.immediateFuture(
         (libraryItemsById[mediaId] ?: trackMenus[browser]?.item(mediaId)
-            ?: fallbackMenus[browser]?.get(mediaId)?.node)
+            ?: fallbackMenus[browser]?.get(mediaId)?.node ?: autoTrackSelections[browser]?.get(mediaId)?.item)
             ?.let { LibraryResult.ofItem(it, null) }
             ?: LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE),
     )
@@ -461,7 +488,7 @@ internal class MediaLibraryBrowser(
         query: String,
         params: MediaLibraryService.LibraryParams?,
     ): ListenableFuture<LibraryResult<Void>> {
-        activeSession = java.lang.ref.WeakReference(session)
+        browserSessions[browser] = session
         controllerSearches.put(browser, query)?.takeIf { it != query }?.let { previous ->
             parentConsumers[browser]?.toList()?.filter {
                 it.startsWith("search:") && it.substringAfter('?', "") == previous
@@ -585,13 +612,18 @@ internal class MediaLibraryBrowser(
         }
     }
 
+    // Each token has its own Media3 subscriptions, even though both share the catalog cache.
+    private fun notifyBrowserSessions(parent: String, count: Int) {
+        browserSessions.values.toSet().forEach { notifyContentChanged(it, parent, count) }
+    }
+
     // Deliver only the latest count when several snapshots precede the next host callback.
     private fun scheduleContentChange(parent: String, count: Int, revision: Long) {
         if (pendingChanges.put(parent, count) != null) return
         mainHandler.post {
             if (isClosed || revision != readRevision.get()) return@post
             val latestCount = pendingChanges.remove(parent) ?: return@post
-            if (deliveredParents.containsKey(parent)) activeSession.get()?.let { notifyContentChanged(it, parent, latestCount) }
+            if (deliveredParents.containsKey(parent)) notifyBrowserSessions(parent, latestCount)
         }
     }
 
@@ -625,6 +657,22 @@ internal class MediaLibraryBrowser(
     }
 
     // Library boundary mapping and serialized playback references.
+    // Legacy Auto uses separate browser and transport connections from the same app.
+    private fun resolveAutoPlaybackItem(controller: MediaSession.ControllerInfo, mediaId: String): MediaItem? {
+        if (!controller.isTrusted) return null
+        fun belongsToController(owner: MediaSession.ControllerInfo): Boolean =
+            owner.packageName == controller.packageName && owner.uid == controller.uid
+        return if (TrackContextMenu.isAction(mediaId)) {
+            trackMenus.entries.firstNotNullOfOrNull { (owner, menu) ->
+                if (belongsToController(owner)) menu.playbackItem(mediaId) else null
+            }
+        } else {
+            autoTrackSelections.entries.firstNotNullOfOrNull { (owner, tracks) ->
+                if (belongsToController(owner)) tracks[mediaId]?.item else null
+            }
+        }
+    }
+
     private fun libraryItem(
         id: String,
         title: String,

@@ -41,6 +41,8 @@ or add it to or remove it from favorites.
 If the car reports no support for actions next to a track, tapping the track
 opens its menu directly. Choose **Ab hier Abspielen** to play from that track
 through the rest of the list or **Abspielen** to play just that track.
+Starting playback directly or from either menu uses Android Auto's standard
+transition to the playback view. Opening the menu alone does not start playback.
 
 Disconnecting Android Auto pauses playback on the phone. Remote speakers keep
 playing. When you reconnect, Android Auto's setting for starting music

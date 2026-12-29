@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
@@ -22,12 +23,61 @@ internal class PlaybackSessionCallback(
     private val readSnapshot: () -> PlaybackSnapshot = { PlaybackSnapshot.empty() },
     private val dispatchCommand: (PlaybackRequest) -> ListenableFuture<SessionResult>,
 ) : MediaLibraryService.MediaLibrarySession.Callback {
+    private var hasLegacyAutoBrowser = false
+
     // Session access: app-only lifecycle commands, standard media access for other controllers.
     override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-        val isAutomotive = isAutoController(session, controller)
+        val isAuto = isAutoController(session, controller)
+        if (isAuto && session.id == PlaybackSessions.LEGACY_BROWSER_ID &&
+            controller.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION) {
+            setLegacyAutoLayout(session, true)
+        }
+        return connectionResult(session, controller, isAuto)
+    }
+
+    override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
+        browser.onDisconnected(session, controller)
+    }
+
+    // Legacy transport controllers time out even during playback. Only unbinding ends browsing.
+    fun onLegacyBrowserUnbound(session: MediaSession) {
+        browser.onLegacyBrowserUnbound(session)
+        setLegacyAutoLayout(session, false)
+    }
+
+    // Legacy clients read the token's PlaybackState; modern Auto clients accept individual overrides.
+    fun updateButtons(session: MediaSession) {
+        session.setMediaButtonPreferences(platformButtons(session.id))
+        if (session.id == PlaybackSessions.LEGACY_BROWSER_ID) return
+        val automotiveButtons by lazy { PlaybackSessionActions.buttons(readSnapshot(), isAutomotive = true) }
+        for (controller in session.connectedControllers) {
+            if (controller.controllerVersion != MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION &&
+                isAutoController(session, controller)) {
+                session.setMediaButtonPreferences(controller, automotiveButtons)
+            }
+        }
+    }
+
+    fun platformButtons(sessionId: String): List<CommandButton> =
+        PlaybackSessionActions.buttons(readSnapshot(), usesAutoLayout(sessionId))
+
+    // Only the browser token's internal Media3 controller may mirror the Auto layout to PlaybackState.
+    private fun setLegacyAutoLayout(session: MediaSession, isAutomotive: Boolean) {
+        if (hasLegacyAutoBrowser == isAutomotive) return
+        hasLegacyAutoBrowser = isAutomotive
+        session.mediaNotificationControllerInfo?.let { controller ->
+            val result = connectionResult(session, controller, isAuto = false)
+            session.setAvailableCommands(controller, result.availableSessionCommands, result.availablePlayerCommands)
+        }
+        updateButtons(session)
+    }
+
+    private fun connectionResult(session: MediaSession, controller: MediaSession.ControllerInfo,
+        isAuto: Boolean): MediaSession.ConnectionResult {
+        val isAutomotive = isAuto || (usesAutoLayout(session.id) && session.isMediaNotificationController(controller))
         val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
         if (controller.packageName == packageName) commands.add(PlaybackSessionCommands.execute)
-        if (isAutomotive) commands.add(TrackContextMenu.openCommand)
+        if (isAuto) commands.add(TrackContextMenu.openCommand)
         if (controller.packageName == packageName || controller.isTrusted || session.isMediaNotificationController(controller)) {
             PlaybackSessionActions.commands.forEach(commands::add)
             if (isAutomotive) commands.add(PlaybackSessionActions.toggleAutoplay)
@@ -44,22 +94,8 @@ internal class PlaybackSessionCallback(
             .build()
     }
 
-    // Keep platform controls at their phone defaults even when a legacy browser stays connected.
-    override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
-        browser.onDisconnected(session, controller)
-    }
-
-    fun updateButtons(session: MediaSession) {
-        val snapshot = readSnapshot()
-        session.setMediaButtonPreferences(PlaybackSessionActions.buttons(snapshot))
-        val automotiveButtons by lazy { PlaybackSessionActions.buttons(snapshot, isAutomotive = true) }
-        for (controller in session.connectedControllers) {
-            if (controller.controllerVersion != MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION &&
-                isAutoController(session, controller)) {
-                session.setMediaButtonPreferences(controller, automotiveButtons)
-            }
-        }
-    }
+    private fun usesAutoLayout(sessionId: String): Boolean =
+        sessionId == PlaybackSessions.LEGACY_BROWSER_ID && hasLegacyAutoBrowser
 
     private fun isAutoController(session: MediaSession, controller: MediaSession.ControllerInfo): Boolean =
         controller.isTrusted && !session.isMediaNotificationController(controller) &&
