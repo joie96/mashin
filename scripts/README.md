@@ -40,6 +40,17 @@ Run `./scripts/test_release_metadata.ps1` to check the clock and installer order
 Toolchains and signing keys must be installed beforehand. Build dependencies such
 as FFmpeg sources and Flutter artifacts are downloaded and cached as needed.
 
+On Windows, install the pinned WiX CLI alongside the build tools without changing
+your global WiX version. Run from the repository root:
+
+```powershell
+dotnet tool install wix --version 5.0.2 --tool-path ./build/tools/wix
+& ./build/tools/wix/wix.exe extension add -g WixToolset.UI.wixext/5.0.2
+```
+
+The release build prefers this CLI over `wix` on `PATH` and checks both versions
+before building.
+
 ## Build
 
 ### UI targets

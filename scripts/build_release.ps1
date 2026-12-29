@@ -170,9 +170,8 @@ if ($shouldBuildAndroid) {
     }
 }
 if ($Platforms -like 'windows-*') {
-    if (-not (Test-Path (Join-Path $workspaceRoot 'build/tools/wix/wix.exe')) -and -not (Get-Command wix -ErrorAction SilentlyContinue)) {
-        throw 'WiX 5.0.2 and WixToolset.UI.wixext/5.0.2 are required for MSI packaging; see docs/releases.md.'
-    }
+    . (Join-Path $PSScriptRoot 'package_windows/wix_toolchain.ps1')
+    Get-WindowsPackagingWix -WorkspaceRoot $workspaceRoot | Out-Null
 }
 $storePassword = $null
 $keyPassword = $null

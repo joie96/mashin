@@ -11,19 +11,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $workspaceRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $PSScriptRoot 'wix_toolchain.ps1')
+$wixToolchain = Get-WindowsPackagingWix -WorkspaceRoot $workspaceRoot -WixPath $WixPath
 $metadata = $Release
 $msiVersion = $metadata.MsiVersion
 if (-not $BundleDirectory) { $BundleDirectory = Join-Path $workspaceRoot "build/windows/$Architecture/runner/Release" }
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $workspaceRoot "build/releases/$($metadata.Tag)/windows-$Architecture" }
 $BundleDirectory = (Resolve-Path $BundleDirectory).Path
-if (-not $WixPath) {
-    $localWix = Join-Path $workspaceRoot 'build/tools/wix/wix.exe'
-    $WixPath = if (Test-Path $localWix) { $localWix } else { (Get-Command wix -ErrorAction Stop).Source }
-    if (Test-Path $localWix) {
-        $env:DOTNET_ROOT = Join-Path $workspaceRoot 'build/tools/dotnet'
-        $env:DOTNET_ROLL_FORWARD = 'Major'
-    }
-}
 foreach ($required in @('mashin.exe', 'mashin_engine.dll', 'flutter_windows.dll', 'msvcp140.dll', 'vcruntime140.dll', 'data/icudtl.dat', 'data/app.so', 'data/flutter_assets', 'data/licenses/ffmpeg', 'data/release.json')) {
     if (-not (Test-Path (Join-Path $BundleDirectory $required))) { throw "Incomplete Windows bundle: $required is missing." }
 }
@@ -107,17 +101,16 @@ try {
 }
 $output = Join-Path $OutputDirectory "Mashin-$($metadata.Version)-desktop-windows-$Architecture.msi"
 $arguments = @('build', (Join-Path $PSScriptRoot 'Mashin.wxs'), $payloadSource,
-    '-arch', $Architecture, '-culture', 'de-DE', '-ext', 'WixToolset.UI.wixext/5.0.2',
+    '-arch', $Architecture, '-culture', 'de-DE', '-ext', $wixToolchain.UiExtension,
     '-loc', (Join-Path $PSScriptRoot 'Mashin.de-DE.wxl'),
     '-d', "ProductName=$($metadata.ProductName)", '-d', "Manufacturer=$($metadata.Manufacturer)",
     '-d', "MsiVersion=$msiVersion", '-d', "UpgradeCode=$($metadata.UpgradeCode)",
     '-d', "ProductCode=$productCode", '-d', "Repository=$($metadata.Repository)",
     '-d', "IconPath=$(Join-Path $workspaceRoot 'windows/runner/resources/app_icon.ico')",
     '-intermediatefolder', (Join-Path $OutputDirectory 'obj'), '-o', $output)
-$WixPath = (Get-Command $WixPath -ErrorAction Stop).Source
 Push-Location $workspaceRoot
 try {
-    & $WixPath @arguments | Out-Host
+    & $wixToolchain.Path @arguments | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'MSI packaging failed.' }
 } finally { Pop-Location }
 Write-Host "Created $output"
