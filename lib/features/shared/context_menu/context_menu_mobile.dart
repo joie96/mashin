@@ -105,8 +105,26 @@ class MobileContextMenuPresenter implements ContextMenuPresenter {
     required List<ContextMenuAction> actions,
     BuildContext? anchorContext,
     Offset? globalPosition,
+  }) => actions.isEmpty
+      ? Future<void>.value()
+      : _showContextMenuSheet(context: context, buildActions: () => actions);
+
+  Future<void> showLiveContextMenu({
+    required BuildContext context,
+    required Listenable listenable,
+    required List<ContextMenuAction> Function() buildActions,
+  }) => _showContextMenuSheet(
+    context: context,
+    buildActions: buildActions,
+    listenable: listenable,
+  );
+
+  // Static and live actions share one sheet and keep its scroll position.
+  Future<void> _showContextMenuSheet({
+    required BuildContext context,
+    required List<ContextMenuAction> Function() buildActions,
+    Listenable? listenable,
   }) async {
-    if (actions.isEmpty) return;
     final double maxSheetHeight = MediaQuery.sizeOf(context).height * 0.9;
     await showModalBottomSheet<void>(
       context: context,
@@ -120,13 +138,20 @@ class MobileContextMenuPresenter implements ContextMenuPresenter {
       builder: (BuildContext sheetContext) => _MobileContextMenuSheet(
         maxDragOffset: maxSheetHeight,
         onDismiss: () => Navigator.of(sheetContext).pop(),
-        childBuilder: (ScrollController scrollController) =>
-            _buildMobileContextMenuList(
-              context: context,
-              menuContext: sheetContext,
-              actions: actions,
-              scrollController: scrollController,
-            ),
+        childBuilder: (ScrollController scrollController) {
+          Widget buildList() => _buildMobileContextMenuList(
+            context: context,
+            menuContext: sheetContext,
+            actions: buildActions(),
+            scrollController: scrollController,
+          );
+          return listenable == null
+              ? buildList()
+              : ListenableBuilder(
+                  listenable: listenable,
+                  builder: (_, _) => buildList(),
+                );
+        },
       ),
     );
   }

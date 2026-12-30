@@ -13,6 +13,7 @@ import '../shared/widgets/media_section_tv.dart';
 import '../shared/widgets/media_table_section_tv.dart';
 import 'playlist_detail_controller.dart';
 import 'playlist_name_dialog.dart';
+import 'playlist_sort_dialog.dart';
 
 class PlaylistDetailPageTv extends StatefulWidget {
   const PlaylistDetailPageTv({
@@ -109,6 +110,17 @@ class _PlaylistDetailPageTvState extends State<PlaylistDetailPageTv>
               ),
               if (userData != null && _controller.isPrivatePlaylist) ...[
                 const ContextMenuAction.separator(),
+                if (_controller.canSortPlaylist)
+                  ContextMenuAction(
+                    label: 'Inhalt sortieren',
+                    icon: Icons.sort,
+                    isEnabled: _controller.canApplyPlaylistSort,
+                    onSelected: () => showPlaylistSortDialog(
+                      context: context,
+                      controller: _controller,
+                      layout: PlaylistSortDialogLayout.tv,
+                    ),
+                  ),
                 ContextMenuAction(
                   label: 'Umbenennen',
                   icon: Icons.edit_outlined,

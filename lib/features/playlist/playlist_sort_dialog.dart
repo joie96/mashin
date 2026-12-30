@@ -1,17 +1,21 @@
 import 'package:flutter/material.dart';
 
+import '../../app/theme/app_theme.dart';
 import '../core/core_models.dart';
 import 'playlist_detail_controller.dart';
+
+enum PlaylistSortDialogLayout { mobile, desktop, tv }
 
 Future<void> showPlaylistSortDialog({
   required BuildContext context,
   required PlaylistDetailController controller,
-  required bool isDesktop,
+  required PlaylistSortDialogLayout layout,
 }) => showDialog<void>(
   context: context,
+  barrierDismissible: layout != PlaylistSortDialogLayout.tv,
   builder: (_) => _PlaylistSortDialog(
     sortPlaylist: controller.sortPlaylist,
-    isDesktop: isDesktop,
+    layout: layout,
   ),
 );
 
@@ -25,13 +29,10 @@ const _labels = <PlaylistSortField, String>{
 };
 
 class _PlaylistSortDialog extends StatefulWidget {
-  const _PlaylistSortDialog({
-    required this.sortPlaylist,
-    required this.isDesktop,
-  });
+  const _PlaylistSortDialog({required this.sortPlaylist, required this.layout});
 
   final Future<void> Function(PlaylistSort) sortPlaylist;
-  final bool isDesktop;
+  final PlaylistSortDialogLayout layout;
 
   @override
   State<_PlaylistSortDialog> createState() => _PlaylistSortDialogState();
@@ -42,6 +43,8 @@ class _PlaylistSortDialogState extends State<_PlaylistSortDialog> {
   bool _isDescending = false;
   bool _isSaving = false;
   bool _hasError = false;
+
+  bool get _canEditOptions => !_isSaving && !_hasError;
 
   // Keep the dialog open until the client has read back the server's order.
   Future<void> _submit() async {
@@ -64,19 +67,27 @@ class _PlaylistSortDialogState extends State<_PlaylistSortDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final isMobile = widget.layout == PlaylistSortDialogLayout.mobile;
+    final isTv = widget.layout == PlaylistSortDialogLayout.tv;
     return PopScope(
       canPop: !_isSaving,
       child: AlertDialog(
         scrollable: true,
-        insetPadding: widget.isDesktop
-            ? const EdgeInsets.symmetric(horizontal: 40, vertical: 24)
-            : const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
+        insetPadding: isMobile
+            ? const EdgeInsets.symmetric(horizontal: 28, vertical: 20)
+            : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+        backgroundColor: isTv ? context.mashinColors.bgSecondary : null,
+        surfaceTintColor: isTv ? Colors.transparent : null,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(widget.isDesktop ? 20 : 28),
+          borderRadius: BorderRadius.circular(isTv ? 8 : (isMobile ? 28 : 20)),
         ),
         title: const Text('Inhalt sortieren'),
         content: SizedBox(
-          width: widget.isDesktop ? 400 : 320,
+          width: switch (widget.layout) {
+            PlaylistSortDialogLayout.mobile => 320,
+            PlaylistSortDialogLayout.desktop => 400,
+            PlaylistSortDialogLayout.tv => 540,
+          },
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -107,7 +118,9 @@ class _PlaylistSortDialogState extends State<_PlaylistSortDialog> {
                 ),
               ),
               const SizedBox(height: 16),
-              if (widget.isDesktop)
+              if (isTv)
+                _buildTvOptions()
+              else if (!isMobile)
                 _buildDesktopOptions()
               else ...[
                 for (final (index, field) in PlaylistSortField.values.indexed)
@@ -130,23 +143,27 @@ class _PlaylistSortDialogState extends State<_PlaylistSortDialog> {
             ],
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
-            child: Text(_hasError ? 'Schließen' : 'Abbrechen'),
-          ),
-          if (!_hasError)
-            if (widget.isDesktop)
-              FilledButton(
-                onPressed: _isSaving ? null : _submit,
-                child: const Text('Sortieren'),
-              )
-            else
-              TextButton(
-                onPressed: _isSaving ? null : _submit,
-                child: const Text('Sortieren'),
-              ),
-        ],
+        actions: isTv
+            ? _buildTvActions()
+            : [
+                TextButton(
+                  onPressed: _isSaving
+                      ? null
+                      : () => Navigator.of(context).pop(),
+                  child: Text(_hasError ? 'Schließen' : 'Abbrechen'),
+                ),
+                if (!_hasError)
+                  if (!isMobile)
+                    FilledButton(
+                      onPressed: _isSaving ? null : _submit,
+                      child: const Text('Sortieren'),
+                    )
+                  else
+                    TextButton(
+                      onPressed: _isSaving ? null : _submit,
+                      child: const Text('Sortieren'),
+                    ),
+              ],
       ),
     );
   }
@@ -175,7 +192,7 @@ class _PlaylistSortDialogState extends State<_PlaylistSortDialog> {
         child: Semantics(
           selected: isSelected,
           child: ListTile(
-            enabled: !_isSaving && !_hasError,
+            enabled: _canEditOptions,
             title: Text(_labels[field]!),
             textColor: isSelected
                 ? colors.onPrimaryContainer
@@ -221,7 +238,7 @@ class _PlaylistSortDialogState extends State<_PlaylistSortDialog> {
           for (final entry in _labels.entries)
             DropdownMenuItem(value: entry.key, child: Text(entry.value)),
         ],
-        onChanged: _isSaving || _hasError
+        onChanged: !_canEditOptions
             ? null
             : (field) => setState(() {
                 _field = field!;
@@ -245,11 +262,84 @@ class _PlaylistSortDialogState extends State<_PlaylistSortDialog> {
             ),
           ],
           selected: {_isDescending},
-          onSelectionChanged: _isSaving || _hasError
+          onSelectionChanged: !_canEditOptions
               ? null
               : (selected) => setState(() => _isDescending = selected.single),
         ),
       ],
     ],
   );
+
+  // Remote focus moves through two rows of fields, then direction and actions.
+  Widget _buildTvOptions() {
+    final fields = PlaylistSortField.values;
+    Widget buildField(PlaylistSortField field) => Expanded(
+      child: Semantics(
+        selected: field == _field,
+        child: OutlinedButton(
+          autofocus: field == PlaylistSortField.title,
+          style: tvOverlayButtonStyle(context, isSelected: field == _field),
+          onPressed: !_canEditOptions
+              ? null
+              : () => setState(() {
+                  _field = field;
+                  if (field == PlaylistSortField.random) _isDescending = false;
+                }),
+          child: Text(_labels[field]!),
+        ),
+      ),
+    );
+    Widget buildDirection(bool isDescending) => Expanded(
+      child: Semantics(
+        selected:
+            _field != PlaylistSortField.random && _isDescending == isDescending,
+        child: OutlinedButton.icon(
+          style: tvOverlayButtonStyle(
+            context,
+            isSelected:
+                _field != PlaylistSortField.random &&
+                _isDescending == isDescending,
+          ),
+          onPressed: !_canEditOptions || _field == PlaylistSortField.random
+              ? null
+              : () => setState(() => _isDescending = isDescending),
+          icon: Icon(isDescending ? Icons.arrow_downward : Icons.arrow_upward),
+          label: Text(isDescending ? 'Absteigend' : 'Aufsteigend'),
+        ),
+      ),
+    );
+    return Column(
+      spacing: 8,
+      children: [
+        for (var start = 0; start < fields.length; start += 3)
+          Row(
+            spacing: 8,
+            children: fields.skip(start).take(3).map(buildField).toList(),
+          ),
+        const Divider(),
+        Row(
+          spacing: 8,
+          children: [buildDirection(false), buildDirection(true)],
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _buildTvActions() => [
+    OutlinedButton.icon(
+      key: ValueKey(_hasError),
+      autofocus: _hasError,
+      style: tvActionButtonStyle(context),
+      onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
+      icon: const Icon(Icons.close),
+      label: Text(_hasError ? 'Schließen' : 'Abbrechen'),
+    ),
+    if (!_hasError)
+      OutlinedButton.icon(
+        style: tvActionButtonStyle(context),
+        onPressed: _isSaving ? null : _submit,
+        icon: const Icon(Icons.sort),
+        label: const Text('Sortieren'),
+      ),
+  ];
 }

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mashin/app/navigation/app_router.dart';
 import 'package:mashin/app/session/preferred_provider_controller.dart';
 import 'package:mashin/app/theme/app_theme.dart';
 import 'package:mashin/features/core/core_bridge.dart';
@@ -13,6 +14,7 @@ import 'package:mashin/features/playlist/playlist_detail_controller.dart';
 import 'package:mashin/features/playlist/playlist_detail_page_desktop.dart';
 import 'package:mashin/features/playlist/playlist_detail_page_mobile.dart';
 import 'package:mashin/features/shared/detail_page_lifecycle.dart';
+import 'package:mashin/features/shared/item_provider_selection.dart';
 import 'package:mashin/features/shared/widgets/media_image.dart';
 
 void main() {
@@ -28,7 +30,8 @@ void main() {
     testWidgets('playlist sort menu and confirmation, desktop=$isDesktop', (
       tester,
     ) async {
-      final bridge = _PlaylistSortBridge();
+      final support = isDesktop ? null : Completer<bool>();
+      final bridge = _PlaylistSortBridge(sortSupport: support?.future);
       final events = MashinCoreBridgeEvents(coreBridge: bridge);
       final userData = UserData(coreBridge: bridge);
       addTearDown(() async {
@@ -36,6 +39,9 @@ void main() {
         events.dispose();
         await bridge.updates.close();
       });
+      ItemProviderSelection.forItem(bridge.playlist).initialize();
+      final route = Uri.parse(AppRoutes.playlist(bridge.playlist));
+      expect(route.pathSegments, ['playlist', 'builtin', 'mix']);
       await tester.pumpWidget(
         MaterialApp(
           navigatorObservers: [detailPageRouteObserver],
@@ -52,8 +58,8 @@ void main() {
                 : PlaylistDetailPageMobile(
                     coreBridge: bridge,
                     coreEvents: events,
-                    itemId: '44',
-                    providerInstanceIdOrDomain: 'library',
+                    itemId: route.pathSegments[2],
+                    providerInstanceIdOrDomain: route.pathSegments[1],
                     userDataController: userData,
                   ),
           ),
@@ -63,11 +69,22 @@ void main() {
       Future<void> openSort() async {
         await tester.tap(find.byIcon(Icons.more_vert_outlined).first);
         await tester.pumpAndSettle();
+        expect(find.text('Inhalt sortieren'), findsOneWidget);
         await tester.tap(find.text('Inhalt sortieren'));
         await tester.pumpAndSettle();
       }
 
-      await openSort();
+      if (support != null) {
+        await tester.tap(find.byIcon(Icons.more_vert_outlined).first);
+        await tester.pumpAndSettle();
+        expect(find.text('Inhalt sortieren'), findsNothing);
+        support.complete(true);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Inhalt sortieren'));
+        await tester.pumpAndSettle();
+      } else {
+        await openSort();
+      }
       expect(find.byType(AlertDialog), findsOneWidget);
       expect(find.textContaining('dauerhaft'), findsOneWidget);
       await tester.tap(find.text('Abbrechen'));
@@ -122,6 +139,82 @@ void main() {
       await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox.shrink());
     });
+
+    for (final (name, details) in <(String, Map<String, dynamic>)>[
+      (
+        'foreign owner',
+        {
+          'access': {'owner': 'other-user', 'sharing': 'private'},
+        },
+      ),
+      (
+        'shared with editing rights',
+        {
+          'access': {
+            'owner': 'user',
+            'sharing': 'selected',
+            'collaborative': true,
+          },
+        },
+      ),
+      ('without ownership information', {'access': null}),
+      ('dynamic', {'is_dynamic': true}),
+      ('read-only', {'is_editable': false}),
+      (
+        'external provider',
+        {
+          'provider_mappings': [
+            {
+              'item_id': 'mix',
+              'provider_domain': 'external',
+              'provider_instance': 'external',
+            },
+          ],
+        },
+      ),
+    ]) {
+      testWidgets('sort is hidden for $name playlists, desktop=$isDesktop', (
+        tester,
+      ) async {
+        // The retained snapshot still has the old private metadata for this ID.
+        final bridge = _PlaylistSortBridge(playlistDetails: details);
+        final events = MashinCoreBridgeEvents(coreBridge: bridge);
+        final userData = UserData(coreBridge: bridge);
+        addTearDown(() async {
+          userData.dispose();
+          events.dispose();
+          await bridge.updates.close();
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.dark(),
+            home: Scaffold(
+              body: isDesktop
+                  ? PlaylistDetailPageDesktop(
+                      coreBridge: bridge,
+                      coreEvents: events,
+                      itemId: '44',
+                      providerInstanceIdOrDomain: 'library',
+                      userDataController: userData,
+                    )
+                  : PlaylistDetailPageMobile(
+                      coreBridge: bridge,
+                      coreEvents: events,
+                      itemId: 'mix',
+                      providerInstanceIdOrDomain: 'builtin',
+                      userDataController: userData,
+                    ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byIcon(Icons.more_vert_outlined).first);
+        await tester.pumpAndSettle();
+        expect(find.text('Als Nächstes spielen'), findsOneWidget);
+        expect(find.text('Inhalt sortieren'), findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
 
     testWidgets(
       'track updates reuse embedded playlist artwork, desktop=$isDesktop',
@@ -191,6 +284,51 @@ void main() {
       },
     );
   }
+
+  test('private provider route observes library track updates', () async {
+    final bridge = _PlaylistSortBridge();
+    final userData = UserData(coreBridge: bridge);
+    final controller = PlaylistDetailController(
+      coreBridge: bridge,
+      itemId: 'mix',
+      providerInstanceIdOrDomain: 'builtin',
+      userDataController: userData,
+    );
+    addTearDown(() async {
+      controller.dispose();
+      userData.dispose();
+      await bridge.updates.close();
+    });
+    await controller.loadPlaylist();
+    expect(controller.playlist?.itemId, '44');
+    bridge.emitTracks(name: 'Aktualisierter Titel');
+    expect(controller.tracks.first.name, 'Aktualisierter Titel');
+    bridge.emitPhase('refreshing');
+    expect(controller.tracksReadState?.phase, CatalogLoadPhase.refreshing);
+  });
+
+  test(
+    'provider route does not claim a private playlist with the same ID',
+    () async {
+      final bridge = _PlaylistSortBridge();
+      final userData = UserData(coreBridge: bridge);
+      final controller = PlaylistDetailController(
+        coreBridge: bridge,
+        itemId: '44',
+        providerInstanceIdOrDomain: 'other',
+        userDataController: userData,
+      );
+      addTearDown(() async {
+        controller.dispose();
+        userData.dispose();
+        await bridge.updates.close();
+      });
+      await controller.loadPlaylist();
+      expect(controller.playlist?.provider, 'other');
+      expect(controller.isPrivatePlaylist, isFalse);
+      expect(controller.canSortPlaylist, isFalse);
+    },
+  );
 
   test(
     'playlist favorite eligibility follows loaded dynamic metadata',
@@ -736,6 +874,10 @@ void main() {
 }
 
 class _PlaylistSortBridge extends _PlaylistBridge {
+  _PlaylistSortBridge({this.sortSupport, this.playlistDetails = const {}});
+
+  final Future<bool>? sortSupport;
+  final Map<String, dynamic> playlistDetails;
   final sortRequests = <(String, PlaylistSortField, bool)>[];
   Completer<void> sortCompletion = Completer<void>();
   List<Track> playlistTracks = const [
@@ -768,7 +910,10 @@ class _PlaylistSortBridge extends _PlaylistBridge {
       },
     ],
   };
-  final playlist = Playlist.fromJson(_playlistJson);
+  late final playlist = Playlist.fromJson({
+    ..._playlistJson,
+    ...playlistDetails,
+  });
 
   @override
   Future<Map<String, dynamic>> getUserData() async => {
@@ -790,7 +935,14 @@ class _PlaylistSortBridge extends _PlaylistBridge {
 
   @override
   Future<Playlist> getPlaylist(String itemId, String provider) async =>
-      playlist;
+      provider == 'other'
+      ? Playlist(
+          itemId: itemId,
+          provider: provider,
+          name: 'Fremde Playlist',
+          isEditable: false,
+        )
+      : playlist;
 
   @override
   Future<List<Track>> getPlaylistTracks(
@@ -801,7 +953,7 @@ class _PlaylistSortBridge extends _PlaylistBridge {
   }) async => playlistTracks;
 
   @override
-  Future<bool> supportsPlaylistSort() async => true;
+  Future<bool> supportsPlaylistSort() async => sortSupport ?? true;
 
   @override
   Future<void> sortPlaylist(String playlistId, PlaylistSort sort) {

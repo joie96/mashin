@@ -193,7 +193,9 @@ class PlaylistDetailController extends ChangeNotifier {
   bool get _isSortablePlaylist {
     final playlist = _playlist;
     return playlist != null &&
-        isPrivatePlaylist &&
+        playlist.provider == 'library' &&
+        (userDataController?.hasConfirmedPrivatePlaylistOwnership(playlist) ??
+            false) &&
         playlist.isEditable &&
         !playlist.isDynamic &&
         playlist.providerMappings.isNotEmpty &&
@@ -235,6 +237,21 @@ class PlaylistDetailController extends ChangeNotifier {
   }
 
   // Data loading
+  ({String itemId, String provider}) get _playlistMetadataIdentity => (
+    itemId: _observedPrivatePlaylistId ?? itemId,
+    provider: _observedPrivatePlaylistId == null
+        ? providerInstanceIdOrDomain
+        : 'library',
+  );
+
+  ({String itemId, String provider}) get _playlistTracksIdentity =>
+      _observedPrivatePlaylistId != null
+      ? _playlistMetadataIdentity
+      : (
+          itemId: sectionProvider.selectedItemId,
+          provider: sectionProvider.selectedProvider,
+        );
+
   void _onCatalogUpdate(CatalogUpdate update) {
     if (update.allowDynamicTracks == true) return;
     if (_isLoadCanceled || !_isPageVisible) return;
@@ -245,10 +262,12 @@ class PlaylistDetailController extends ChangeNotifier {
       ), update.albums);
       return;
     }
+    final header = _playlistMetadataIdentity;
+    final tracks = _playlistTracksIdentity;
     if (update.matches(
           CatalogQueryKind.playlist,
-          itemId,
-          providerInstanceIdOrDomain,
+          header.itemId,
+          header.provider,
         ) &&
         update.item is Playlist) {
       final playlist = update.item! as Playlist;
@@ -265,8 +284,8 @@ class PlaylistDetailController extends ChangeNotifier {
       if (!hasChangedMetadata && !wasLoadingMetadata) return;
     } else if (update.matches(
       CatalogQueryKind.playlistTracks,
-      sectionProvider.selectedItemId,
-      sectionProvider.selectedProvider,
+      tracks.itemId,
+      tracks.provider,
     )) {
       final incoming = List<Track>.unmodifiable(
         update.tracks.map(
@@ -297,16 +316,18 @@ class PlaylistDetailController extends ChangeNotifier {
       _invalidateServerContext();
       return;
     }
+    final header = _playlistMetadataIdentity;
+    final tracks = _playlistTracksIdentity;
     final isHeader = change.matches(
       CatalogQueryKind.playlist,
-      itemId,
-      providerInstanceIdOrDomain,
+      header.itemId,
+      header.provider,
     );
     if (!isHeader &&
         !change.matches(
           CatalogQueryKind.playlistTracks,
-          sectionProvider.selectedItemId,
-          sectionProvider.selectedProvider,
+          tracks.itemId,
+          tracks.provider,
         )) {
       return;
     }
@@ -366,10 +387,7 @@ class PlaylistDetailController extends ChangeNotifier {
     try {
       final userData = userDataController;
       if (userData != null) {
-        final retained = _resolvePlaylistFromUserData(
-          itemId,
-          providerInstanceIdOrDomain,
-        );
+        final retained = _resolvePlaylistFromUserData();
         if (retained != null && userData.isPrivatePlaylist(retained)) {
           _loadPrivatePlaylist(
             retained,
@@ -402,10 +420,7 @@ class PlaylistDetailController extends ChangeNotifier {
         }
         if (_isDisposed || loadGeneration != _loadGeneration) return;
       }
-      final Playlist? local = _resolvePlaylistFromUserData(
-        itemId,
-        providerInstanceIdOrDomain,
-      );
+      final Playlist? local = _resolvePlaylistFromUserData();
 
       if (local != null) {
         final bool isUserPlaylist =
@@ -541,10 +556,7 @@ class PlaylistDetailController extends ChangeNotifier {
         _loadGeneration == 0) {
       return;
     }
-    final local = _resolvePlaylistFromUserData(
-      itemId,
-      providerInstanceIdOrDomain,
-    );
+    final local = _resolvePlaylistFromUserData();
     if (local == null && _hasLoadedPrivatePlaylist) {
       _loadGeneration++;
       _isPlaylistDeleted = true;
@@ -608,7 +620,8 @@ class PlaylistDetailController extends ChangeNotifier {
       final supported = await coreBridge.supportsPlaylistSort();
       if (_isDisposed) return;
       _supportsPlaylistSort = supported;
-      notifyListeners();
+      // The header menu may cover the page and cancel its catalog query scope.
+      super.notifyListeners();
     } catch (error) {
       coreBridge.log(LogLevelPreference.debug, 'playlist.sort', '$error');
     } finally {
@@ -1010,28 +1023,23 @@ class PlaylistDetailController extends ChangeNotifier {
     await coreBridge.addPlaylistTracks(playlistId, uris);
   }
 
-  Playlist? _resolvePlaylistFromUserData(
-    String targetItemId,
-    String targetProvider,
-  ) {
+  // Keep the confirmed library identity after opening a provider-based route.
+  Playlist? _resolvePlaylistFromUserData() {
     final List<Playlist> playlists =
         userDataController?.playlists ?? const <Playlist>[];
-    if (playlists.isEmpty) {
-      return null;
+    final libraryId = _observedPrivatePlaylistId;
+    final target = libraryId == null
+        ? (providerInstanceIdOrDomain, itemId)
+        : ('library', libraryId);
+    for (final Playlist playlist in playlists) {
+      if ((playlist.provider, playlist.itemId) == target) return playlist;
     }
 
-    final String normalizedItemId = targetItemId.trim().toLowerCase();
-    final String normalizedProvider = targetProvider.trim().toLowerCase();
-
+    if (target.$1 == 'library') return null;
     for (final Playlist playlist in playlists) {
-      if (playlist.itemId.trim().toLowerCase() == normalizedItemId &&
-          playlist.provider.trim().toLowerCase() == normalizedProvider) {
-        return playlist;
-      }
-    }
-
-    for (final Playlist playlist in playlists) {
-      if (playlist.itemId.trim().toLowerCase() == normalizedItemId) {
+      if (playlist.providerMappings.any(
+        (mapping) => (mapping.providerInstance, mapping.itemId) == target,
+      )) {
         return playlist;
       }
     }

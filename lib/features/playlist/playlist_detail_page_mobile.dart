@@ -253,7 +253,9 @@ class _PlaylistDetailPageMobileState extends State<PlaylistDetailPageMobile>
     );
   }
 
-  List<ContextMenuAction> _buildHeaderMenuActions(Playlist playlist) {
+  List<ContextMenuAction> _buildHeaderMenuActions() {
+    final playlist = _controller.playlist;
+    if (playlist == null) return const [];
     return <ContextMenuAction>[
       ContextMenuAction(
         label: 'Als Nächstes spielen',
@@ -293,7 +295,7 @@ class _PlaylistDetailPageMobileState extends State<PlaylistDetailPageMobile>
             onSelected: () => showPlaylistSortDialog(
               context: context,
               controller: _controller,
-              isDesktop: false,
+              layout: PlaylistSortDialogLayout.mobile,
             ),
           ),
         ContextMenuAction(
@@ -500,11 +502,10 @@ class _PlaylistDetailPageMobileState extends State<PlaylistDetailPageMobile>
                             ? null
                             : () => unawaited(
                                 const MobileContextMenuPresenter()
-                                    .showContextMenu(
+                                    .showLiveContextMenu(
                                       context: context,
-                                      actions: _buildHeaderMenuActions(
-                                        playlist,
-                                      ),
+                                      listenable: _controller,
+                                      buildActions: _buildHeaderMenuActions,
                                     ),
                               ),
                       ),

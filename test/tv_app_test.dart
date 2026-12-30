@@ -38,6 +38,22 @@ class _TvCatalog extends Fake implements MashinCoreBridge {
   (String, List<Track>)? playlistAddition;
   (String, List<String>)? playlistRemoval;
   bool hasEditablePlaylists = false;
+  bool hasPlaylistSortSupport = false;
+  (String, PlaylistSort)? playlistSort;
+
+  Map<String, Object?> _playlistAccessFields(String itemId) => {
+    'access': {
+      'owner': itemId.startsWith('playlist-') ? 'user' : 'other-user',
+      'sharing': 'private',
+    },
+    'provider_mappings': [
+      {
+        'item_id': 'source-$itemId',
+        'provider_domain': 'builtin',
+        'provider_instance': 'builtin',
+      },
+    ],
+  };
 
   @override
   Future<UpdateChannel> getUpdateChannel({
@@ -189,6 +205,7 @@ class _TvCatalog extends Fake implements MashinCoreBridge {
         'name': 'Radio-Mix',
         'owner': 'Testredaktion',
         'is_editable': hasEditablePlaylists,
+        if (hasPlaylistSortSupport) ..._playlistAccessFields(itemId),
       });
 
   @override
@@ -197,7 +214,10 @@ class _TvCatalog extends Fake implements MashinCoreBridge {
     String provider, {
     bool forceRefresh = false,
     bool allowDynamicTracks = false,
-  }) async => [track('Test-Playlisttitel')];
+  }) async => [
+    track('Test-Playlisttitel'),
+    if (hasPlaylistSortSupport) track('Weiterer Titel'),
+  ];
 
   @override
   void log(LogLevelPreference level, String category, String message) {}
@@ -233,6 +253,13 @@ class _TvCatalog extends Fake implements MashinCoreBridge {
     String playlistId,
     List<String> uris,
   ) async => playlistRemoval = (playlistId, uris);
+
+  @override
+  Future<bool> supportsPlaylistSort() async => hasPlaylistSortSupport;
+
+  @override
+  Future<void> sortPlaylist(String playlistId, PlaylistSort sort) async =>
+      playlistSort = (playlistId, sort);
 
   final seekTargets = <double>[];
   final mediaTransportCommands = <String>[];
@@ -424,6 +451,8 @@ class _TvCatalog extends Fake implements MashinCoreBridge {
           'name': 'Server-Playlist ${number.toString().padLeft(2, '0')}',
           'provider': 'library',
           'is_editable': hasEditablePlaylists,
+          if (hasPlaylistSortSupport)
+            ..._playlistAccessFields('playlist-$number'),
         },
       if (createdPlaylistName case final name?)
         {
@@ -1277,6 +1306,82 @@ void main() {
     expect(playlistId, 'playlist-1');
     expect(uris, ['library://track/Test-Playlisttitel']);
     expect(track, findsNothing);
+  });
+
+  testWidgets('TV playlist sort can be confirmed or canceled with the remote', (
+    tester,
+  ) async {
+    final session = _TvSession()
+      ..coreBridge.hasEditablePlaylists = true
+      ..coreBridge.hasPlaylistSortSupport = true;
+    await _launch(tester, const Size(960, 540), session: session);
+    await tester.tap(_navigation(TvDestination.playlists));
+    await tester.pumpAndSettle();
+    final tile = find.text('Server-Playlist 01');
+    Focus.of(tester.element(tile)).requestFocus();
+    await tester.pumpAndSettle();
+    await _press(tester, LogicalKeyboardKey.select);
+    final more = find.byIcon(Icons.more_vert_outlined);
+    bool hasFocus(Finder finder) =>
+        Focus.of(tester.element(finder)).hasPrimaryFocus;
+    Future<void> openSort() async {
+      Focus.of(tester.element(more)).requestFocus();
+      await tester.pumpAndSettle();
+      await _press(tester, LogicalKeyboardKey.select);
+      await _press(tester, LogicalKeyboardKey.arrowDown);
+      await _press(tester, LogicalKeyboardKey.arrowDown);
+      expect(hasFocus(find.text('Inhalt sortieren')), isTrue);
+      await _press(tester, LogicalKeyboardKey.select);
+      expect(find.textContaining('dauerhaft'), findsOneWidget);
+      expect(hasFocus(find.text('Titel')), isTrue);
+    }
+
+    await openSort();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Inhalt sortieren'), findsNothing);
+    expect(hasFocus(more), isTrue);
+    expect(session.coreBridge.playlistSort, isNull);
+
+    await openSort();
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(hasFocus(find.text('Dauer')), isTrue);
+    await _press(tester, LogicalKeyboardKey.select);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    if (!hasFocus(find.text('Absteigend'))) {
+      await _press(tester, LogicalKeyboardKey.arrowRight);
+    }
+    expect(hasFocus(find.text('Absteigend')), isTrue);
+    await _press(tester, LogicalKeyboardKey.select);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(hasFocus(find.text('Sortieren')), isTrue);
+    await _press(tester, LogicalKeyboardKey.select);
+    final (playlistId, sort) = session.coreBridge.playlistSort!;
+    expect(playlistId, 'playlist-1');
+    expect(sort.field, PlaylistSortField.duration);
+    expect(sort.isDescending, isTrue);
+    expect(find.text('Inhalt sortieren'), findsNothing);
+    expect(hasFocus(more), isTrue);
+  });
+
+  testWidgets('TV playlist sort is hidden for an editable foreign playlist', (
+    tester,
+  ) async {
+    final session = _TvSession()
+      ..coreBridge.hasEditablePlaylists = true
+      ..coreBridge.hasPlaylistSortSupport = true
+      ..coreBridge.hasExploreExamples = true;
+    await _launch(tester, const Size(960, 540), session: session);
+    await tester.tap(_navigation(TvDestination.explore));
+    await tester.pumpAndSettle();
+    Focus.of(tester.element(find.text('Radio-Mix'))).requestFocus();
+    await tester.pumpAndSettle();
+    await _press(tester, LogicalKeyboardKey.select);
+    await tester.tap(find.byTooltip('Weitere Optionen'));
+    await tester.pumpAndSettle();
+    expect(find.text('Als Nächstes spielen'), findsOneWidget);
+    expect(find.text('Inhalt sortieren'), findsNothing);
   });
 
   testWidgets('TV playlist tiles open details and restore focus on return', (

@@ -304,7 +304,7 @@ class _PlaylistDetailPageDesktopState extends State<PlaylistDetailPageDesktop>
             onSelected: () => showPlaylistSortDialog(
               context: context,
               controller: _controller,
-              isDesktop: true,
+              layout: PlaylistSortDialogLayout.desktop,
             ),
           ),
         ContextMenuAction(

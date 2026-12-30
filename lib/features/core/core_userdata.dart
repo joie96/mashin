@@ -129,6 +129,19 @@ class UserData extends ChangeNotifier {
   bool isPrivatePlaylist(Playlist playlist) =>
       _playlistIndexes.containsKey((playlist.provider, playlist.itemId));
 
+  // The native snapshot contains only private playlists owned by this session.
+  // A matching ID alone is not enough if the detail access has since changed.
+  bool hasConfirmedPrivatePlaylistOwnership(Playlist playlist) {
+    final index = _playlistIndexes[(playlist.provider, playlist.itemId)];
+    final access = playlist.access;
+    final owner = access?.owner;
+    if (index == null || owner == null || owner.trim().isEmpty) return false;
+    final confirmedAccess = _playlists[index].access;
+    return access?.sharing == 'private' &&
+        confirmedAccess?.sharing == 'private' &&
+        owner == confirmedAccess?.owner;
+  }
+
   List<Track> tracksForPlaylist(String playlistId) =>
       _playlistTracksByPlaylistId[playlistId.trim()] ?? const <Track>[];
 
