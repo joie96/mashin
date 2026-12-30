@@ -36,12 +36,26 @@ class FlutterPlaybackChannelTest {
     private class FakeClient : PlaybackCommandClient {
         val completion = SettableFuture.create<SessionResult>()
         var request: PlaybackRequest? = null
+        var hasConnected = false
         var hasDisconnected = false
+        override fun connect(): ListenableFuture<*> {
+            hasConnected = true
+            return completion
+        }
         override fun disconnect() { hasDisconnected = true }
         override fun execute(request: PlaybackRequest): ListenableFuture<SessionResult> {
             this.request = request
             return completion
         }
+    }
+
+    @Test
+    fun engineStartupBindsBeforeTheFirstDartCommand() {
+        val client = FakeClient()
+        val channel = FlutterPlaybackChannel(RuntimeEnvironment.getApplication(), RecordingMessenger(), client)
+        assertTrue(client.hasConnected)
+        assertNull(client.request)
+        channel.disconnect()
     }
 
     @Test

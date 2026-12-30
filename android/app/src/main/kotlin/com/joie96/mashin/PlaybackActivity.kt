@@ -27,7 +27,7 @@ abstract class PlaybackActivity : FlutterActivity() {
         PlaybackSessionLifecycle.shared.detachActivity(this, isChangingConfigurations)
     }
 
-    // Flutter connects to the playback service, which owns the native session.
+    // Bind the playback service at engine startup, before Dart requests the restored session.
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         playbackChannel = FlutterPlaybackChannel(applicationContext, flutterEngine.dartExecutor.binaryMessenger)

@@ -28,6 +28,7 @@ internal class FlutterPlaybackChannel(
     // Flutter-engine connection lifecycle.
     init {
         channel.setMethodCallHandler(::handleMethodCall)
+        connection.connect()
     }
 
     fun disconnect() {

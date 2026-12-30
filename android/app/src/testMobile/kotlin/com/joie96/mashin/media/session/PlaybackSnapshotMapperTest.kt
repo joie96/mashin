@@ -198,6 +198,23 @@ class PlaybackSnapshotMapperTest {
     }
 
     @Test
+    fun idlePlaybackNeedsAConfirmedLocalTitleToShowThePlayer() {
+        val queue = JSONObject("""{"items":[{"queue_item_id":"first","name":"First"}]}""")
+        val state = JSONObject("""{"activeMode":"local","playbackState":"idle"}""")
+        for (id in listOf("", "stale")) {
+            state.put("currentQueueItemId", id)
+            assertEquals(Player.STATE_IDLE, PlaybackSnapshotMapper.fromPlayerState(state, queue).playerState)
+        }
+        state.put("currentQueueItemId", "first")
+        val restored = PlaybackSnapshotMapper.fromPlayerState(state, queue)
+        assertEquals(Player.STATE_READY, restored.playerState)
+        assertFalse(restored.hasPlaybackIntent)
+        assertEquals(Player.STATE_IDLE, restored.copy(isLocalPlayback = false).playerState)
+        assertEquals(Player.STATE_IDLE, restored.copy(status = PlaybackStatus.Error).playerState)
+        assertEquals(Player.STATE_IDLE, restored.copy(status = PlaybackStatus.Paused, mediaItems = emptyList()).playerState)
+    }
+
+    @Test
     fun albumMetadataCoverHasTheSamePrecedenceAsFlutter() {
         val queue = JSONObject("""{"items":[{"queue_item_id":"queue:1","image":{"path":"https://images/track.jpg"},"media_item":{"album":{"metadata":{"images":[{"type":"thumb","proxy_id":"${"b".repeat(64)}","path":"album.jpg"}]}}}}]}""")
         val snapshot = PlaybackSnapshotMapper.fromPlayerState(JSONObject("{}"), queue)

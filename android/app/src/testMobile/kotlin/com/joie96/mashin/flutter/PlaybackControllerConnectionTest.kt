@@ -35,6 +35,22 @@ class PlaybackControllerConnectionTest {
     }
 
     @Test
+    fun synchronousStartupBindFailureAllowsTheNextConnectToRetry() {
+        val pending = SettableFuture.create<MediaController>()
+        var connectionCount = 0
+        val connection = PlaybackControllerConnection(RuntimeEnvironment.getApplication(),
+            createController = {
+                if (++connectionCount == 1) error("bind failed")
+                pending
+            }, releaseController = {})
+        val failure = assertThrows(ExecutionException::class.java) { connection.connect().get() }
+        assertEquals("bind failed", failure.cause?.message)
+        assertFalse(connection.connect().isDone)
+        assertEquals(2, connectionCount)
+        connection.disconnect()
+    }
+
+    @Test
     fun oldConnectionFailureCannotDisconnectItsReplacement() {
         val firstPending = SettableFuture.create<MediaController>()
         val secondPending = SettableFuture.create<MediaController>()

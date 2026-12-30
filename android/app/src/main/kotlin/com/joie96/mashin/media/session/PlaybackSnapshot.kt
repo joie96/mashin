@@ -34,12 +34,18 @@ internal data class PlaybackSnapshot(
     val hasPlaybackIntent: Boolean
         get() = status == PlaybackStatus.Playing || status == PlaybackStatus.Buffering || status == PlaybackStatus.Seeking
 
+    // Media3 maps IDLE to STATE_NONE, which hides Auto's player even for a restored queue item.
     val playerState: Int
-        get() = when (status) {
-            PlaybackStatus.Buffering, PlaybackStatus.Seeking -> if (mediaItems.isEmpty()) Player.STATE_IDLE else Player.STATE_BUFFERING
-            PlaybackStatus.Playing, PlaybackStatus.Paused -> Player.STATE_READY
-            PlaybackStatus.Idle, PlaybackStatus.Uninitialized, PlaybackStatus.Error -> Player.STATE_IDLE
+        get() = when {
+            mediaItems.isEmpty() -> Player.STATE_IDLE
+            status == PlaybackStatus.Buffering || status == PlaybackStatus.Seeking -> Player.STATE_BUFFERING
+            status == PlaybackStatus.Playing || status == PlaybackStatus.Paused -> Player.STATE_READY
+            status == PlaybackStatus.Idle && isLocalPlayback && hasCurrentQueueItem -> Player.STATE_READY
+            else -> Player.STATE_IDLE
         }
+
+    private val hasCurrentQueueItem: Boolean
+        get() = currentQueueItemId.isNotBlank() && currentQueueItemId == mediaItems.getOrNull(currentIndex)?.mediaId
 
     companion object {
         // An empty projection does not invent a Media3 timeline.

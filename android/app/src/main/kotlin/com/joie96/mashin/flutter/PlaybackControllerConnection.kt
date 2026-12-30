@@ -17,6 +17,7 @@ import com.google.common.util.concurrent.SettableFuture
 import java.util.concurrent.TimeoutException
 
 internal interface PlaybackCommandClient {
+    fun connect(): ListenableFuture<*>
     fun disconnect()
     fun execute(request: PlaybackRequest): ListenableFuture<SessionResult>
 }
@@ -35,21 +36,27 @@ internal class PlaybackControllerConnection(
     private val mainExecutor = java.util.concurrent.Executor { mainHandler.post(it) }
 
     // Connection lifecycle.
-    fun connect(): ListenableFuture<MediaController> {
+    override fun connect(): ListenableFuture<MediaController> {
         connectionFuture?.let { return it }
         val connected = SettableFuture.create<MediaController>()
         connectionFuture = connected
         val listener = object : MediaController.Listener {
-                override fun onDisconnected(controller: MediaController) {
-                    val current = connectionFuture
-                    if (current != null && current.isDone && runCatching { Futures.getDone(current) }.getOrNull() === controller) {
-                        disconnect()
-                    }
+            override fun onDisconnected(controller: MediaController) {
+                val current = connectionFuture
+                if (current != null && current.isDone && runCatching { Futures.getDone(current) }.getOrNull() === controller) {
+                    disconnect()
                 }
             }
-        val pending = createController?.invoke(listener) ?: MediaController.Builder(context,
-            SessionToken(context, ComponentName(context, PlaybackService::class.java)))
-            .setListener(listener).buildAsync()
+        }
+        val pending = try {
+            createController?.invoke(listener) ?: MediaController.Builder(context,
+                SessionToken(context, ComponentName(context, PlaybackService::class.java)))
+                .setListener(listener).buildAsync()
+        } catch (error: Exception) {
+            connectionFuture = null
+            connected.setException(error)
+            return connected
+        }
         controllerFuture = pending
         val timeout = Runnable {
             if (connected.setException(TimeoutException("Playback service connection timed out"))) {

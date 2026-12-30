@@ -45,8 +45,10 @@ Starting playback directly or from either menu uses Android Auto's standard
 transition to the playback view. Opening the menu alone does not start playback.
 
 Disconnecting Android Auto pauses playback on the phone. Remote speakers keep
-playing. When you reconnect, Android Auto's setting for starting music
-automatically determines whether it sends a Play command.
+playing. When you reconnect, Mashin shows the current title once Music Assistant
+has restored the phone's queue, even if playback is paused. Connecting does not
+start playback by itself; Android Auto's automatic music setting determines
+whether it sends a Play command.
 
 ## Local Data
 

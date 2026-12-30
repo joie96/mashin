@@ -9,10 +9,13 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionResult
+import androidx.media3.session.legacy.MediaMetadataCompat
+import androidx.media3.session.legacy.MediaSessionCompat
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.joie96.mashin.R
 import com.joie96.mashin.media.library.MediaLibraryBrowser
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -111,13 +114,70 @@ class PlaybackSessionsTest {
         assertTrue(service.sessions.isEmpty())
     }
 
+    @Test
+    fun coldLegacyBindPublishesTheRestoredTitleAsPausedWithoutStartingPlayback() {
+        val serviceController = Robolectric.buildService(TestService::class.java).create()
+        val service = serviceController.get()
+        val browser = MediaLibraryBrowser(service) { Futures.immediateVoidFuture() }
+        val requests = mutableListOf<PlaybackRequest>()
+        val player = RustSessionPlayer({ request ->
+            requests.add(request)
+            Futures.immediateVoidFuture()
+        }, browser::startPlayback, browser::resolveLibraryMediaItem)
+        val callback = PlaybackSessionCallback(service.packageName, browser) {
+            error("Unexpected custom command: $it")
+        }
+        val playback = PlaybackSessions(service, player, browser.trackMenuButton, null, callback)
+        service.playback = playback
+        val main = shadowOf(Looper.getMainLooper())
+        try {
+            assertNotNull(service.onBind(Intent(MediaBrowserService.SERVICE_INTERFACE)))
+            main.idle()
+            val legacy = service.sessions.single { it !== playback.notificationSession }
+            assertEquals(PlaybackState.STATE_NONE, platformState(legacy).state)
+
+            val queue = JSONObject("""{"currentIndex":1,"items":[
+                {"queue_item_id":"first","name":"First"},
+                {"queue_item_id":"second","name":"Restored title","duration":60}
+            ]}""")
+            val state = JSONObject("""{"activeMode":"local","playbackState":"idle",
+                "currentQueueItemId":"second","currentIndex":1,"positionMillis":12500}""")
+            player.updateState(PlaybackSnapshotMapper.fromPlayerState(state, queue))
+            main.idle()
+
+            val published = platformState(legacy)
+            assertEquals(PlaybackState.STATE_PAUSED, published.state)
+            assertEquals(12_500L, published.position)
+            assertEquals(0f, published.playbackSpeed, 0f)
+            assertTrue(published.actions and PlaybackState.ACTION_PLAY != 0L)
+            val platform = platformSession(legacy)
+            val metadata = ReflectionHelpers.getField<MediaMetadataCompat>(platform, "metadata")
+            assertEquals("Restored title", metadata.getString(MediaMetadataCompat.METADATA_KEY_TITLE))
+            val platformQueue = ReflectionHelpers.getField<List<MediaSessionCompat.QueueItem>>(platform, "queue")
+            assertEquals("second", platformQueue.single { it.queueId == published.activeQueueItemId }.description.mediaId)
+            assertEquals(PlaybackState.STATE_PAUSED, platformState(playback.notificationSession).state)
+            assertTrue(requests.isEmpty())
+
+            player.play()
+            assertEquals(listOf(PlaybackRequest(PlaybackCommandKind.TransportPlay)), requests)
+        } finally {
+            playback.close()
+            player.release()
+            browser.close()
+            serviceController.destroy()
+        }
+    }
+
     // Robolectric's MediaController shadow does not relay the session's published PlaybackState.
     private fun platformState(session: MediaSession): PlaybackState {
+        val state = ReflectionHelpers.getField<Any>(platformSession(session), "playbackState")
+        return ReflectionHelpers.callInstanceMethod(state, "getPlaybackState")
+    }
+
+    private fun platformSession(session: MediaSession): Any {
         val impl = ReflectionHelpers.getField<Any>(session, "impl")
         val stub = ReflectionHelpers.getField<Any>(impl, "sessionLegacyStub")
         val compat = ReflectionHelpers.getField<Any>(stub, "sessionCompat")
-        val platform = ReflectionHelpers.getField<Any>(compat, "impl")
-        val state = ReflectionHelpers.getField<Any>(platform, "playbackState")
-        return ReflectionHelpers.callInstanceMethod(state, "getPlaybackState")
+        return ReflectionHelpers.getField(compat, "impl")
     }
 }
