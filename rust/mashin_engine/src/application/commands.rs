@@ -122,6 +122,10 @@ pub(crate) enum ApplicationCommand {
         playlist_id: String,
         uris: Vec<String>,
     },
+    SortPlaylist {
+        playlist_id: String,
+        sort: crate::domain::playlist_sort::PlaylistSort,
+    },
 }
 
 #[derive(Deserialize)]

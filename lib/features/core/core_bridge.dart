@@ -654,6 +654,8 @@ abstract class MashinCoreBridgeApi {
     String playlistId,
     List<String> uris,
   );
+  Future<void> sortPlaylist(String playlistId, PlaylistSort sort);
+  Future<bool> supportsPlaylistSort();
   Future<void> dispose();
 }
 
@@ -1546,6 +1548,20 @@ class MashinCoreBridge implements MashinCoreBridgeApi {
     'playlistId': playlistId,
     'uris': uris,
   });
+
+  @override
+  Future<void> sortPlaylist(String playlistId, PlaylistSort sort) =>
+      _submitVoidOperation('sortPlaylist', <String, Object?>{
+        'playlistId': playlistId,
+        'sort': sort.toJson(),
+      });
+
+  @override
+  Future<bool> supportsPlaylistSort() => _submitOperation<bool>(
+    'supportsPlaylistSort',
+    const <String, Object?>{},
+    (result) => result as bool,
+  );
 
   Future<void> _submitVoidOperation(
     String kind, [

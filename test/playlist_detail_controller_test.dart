@@ -12,6 +12,7 @@ import 'package:mashin/features/core/core_userdata.dart';
 import 'package:mashin/features/playlist/playlist_detail_controller.dart';
 import 'package:mashin/features/playlist/playlist_detail_page_desktop.dart';
 import 'package:mashin/features/playlist/playlist_detail_page_mobile.dart';
+import 'package:mashin/features/shared/detail_page_lifecycle.dart';
 import 'package:mashin/features/shared/widgets/media_image.dart';
 
 void main() {
@@ -24,6 +25,104 @@ void main() {
   tearDown(PreferredProviderController.instance.reset);
 
   for (final isDesktop in [false, true]) {
+    testWidgets('playlist sort menu and confirmation, desktop=$isDesktop', (
+      tester,
+    ) async {
+      final bridge = _PlaylistSortBridge();
+      final events = MashinCoreBridgeEvents(coreBridge: bridge);
+      final userData = UserData(coreBridge: bridge);
+      addTearDown(() async {
+        userData.dispose();
+        events.dispose();
+        await bridge.updates.close();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorObservers: [detailPageRouteObserver],
+          theme: AppTheme.dark(),
+          home: Scaffold(
+            body: isDesktop
+                ? PlaylistDetailPageDesktop(
+                    coreBridge: bridge,
+                    coreEvents: events,
+                    itemId: '44',
+                    providerInstanceIdOrDomain: 'library',
+                    userDataController: userData,
+                  )
+                : PlaylistDetailPageMobile(
+                    coreBridge: bridge,
+                    coreEvents: events,
+                    itemId: '44',
+                    providerInstanceIdOrDomain: 'library',
+                    userDataController: userData,
+                  ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> openSort() async {
+        await tester.tap(find.byIcon(Icons.more_vert_outlined).first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Inhalt sortieren'));
+        await tester.pumpAndSettle();
+      }
+
+      await openSort();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.textContaining('dauerhaft'), findsOneWidget);
+      await tester.tap(find.text('Abbrechen'));
+      await tester.pumpAndSettle();
+      expect(bridge.sortRequests, isEmpty);
+
+      await openSort();
+      if (isDesktop) {
+        await tester.tap(find.byType(DropdownButton<PlaylistSortField>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Dauer').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Absteigend'));
+      } else {
+        await tester.tap(find.text('Dauer'));
+        await tester.pump();
+        await tester.tap(find.text('Dauer'));
+      }
+      await tester.tap(find.text('Sortieren'));
+      await tester.pump();
+      expect(bridge.sortRequests.single, (
+        '44',
+        PlaylistSortField.duration,
+        true,
+      ));
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+
+      final sorted = [...bridge.playlistTracks.reversed];
+      bridge.playlistTracks = sorted;
+      bridge.sortCompletion.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(userData.tracksForPlaylist('44').map((track) => track.itemId), [
+        'long',
+        'short',
+      ]);
+
+      bridge.sortCompletion = Completer<void>();
+      await openSort();
+      await tester.tap(find.text('Sortieren'));
+      await tester.pump();
+      bridge.playlistTracks = [...sorted.reversed];
+      bridge.sortCompletion.completeError(StateError('playlist changed'));
+      await tester.pumpAndSettle();
+      expect(userData.tracksForPlaylist('44').first.itemId, 'short');
+      expect(
+        find.textContaining('Sortierung nicht abgeschlossen'),
+        findsOneWidget,
+      );
+      expect(find.text('Sortieren'), findsNothing);
+      await tester.tap(find.text('Schließen'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets(
       'track updates reuse embedded playlist artwork, desktop=$isDesktop',
       (tester) async {
@@ -633,6 +732,81 @@ void main() {
         expect(controller.isLoadingTracks, isFalse);
       },
     );
+  }
+}
+
+class _PlaylistSortBridge extends _PlaylistBridge {
+  final sortRequests = <(String, PlaylistSortField, bool)>[];
+  Completer<void> sortCompletion = Completer<void>();
+  List<Track> playlistTracks = const [
+    Track(
+      itemId: 'short',
+      provider: 'source',
+      name: 'Kurz',
+      duration: 50,
+      artists: [],
+    ),
+    Track(
+      itemId: 'long',
+      provider: 'source',
+      name: 'Lang',
+      duration: 200,
+      artists: [],
+    ),
+  ];
+  static const _playlistJson = <String, dynamic>{
+    'item_id': '44',
+    'provider': 'library',
+    'name': 'Private Playlist',
+    'is_editable': true,
+    'access': {'owner': 'user', 'sharing': 'private'},
+    'provider_mappings': [
+      {
+        'item_id': 'mix',
+        'provider_domain': 'builtin',
+        'provider_instance': 'builtin',
+      },
+    ],
+  };
+  final playlist = Playlist.fromJson(_playlistJson);
+
+  @override
+  Future<Map<String, dynamic>> getUserData() async => {
+    'playlists': [
+      {
+        ..._playlistJson,
+        'items': [
+          for (final track in playlistTracks)
+            {
+              'item_id': track.itemId,
+              'provider': track.provider,
+              'name': track.name,
+              'duration': track.duration,
+            },
+        ],
+      },
+    ],
+  };
+
+  @override
+  Future<Playlist> getPlaylist(String itemId, String provider) async =>
+      playlist;
+
+  @override
+  Future<List<Track>> getPlaylistTracks(
+    String itemId,
+    String provider, {
+    bool forceRefresh = false,
+    bool allowDynamicTracks = false,
+  }) async => playlistTracks;
+
+  @override
+  Future<bool> supportsPlaylistSort() async => true;
+
+  @override
+  Future<void> sortPlaylist(String playlistId, PlaylistSort sort) {
+    sortRequests.add((playlistId, sort.field, sort.isDescending));
+    return sortCompletion.future;
   }
 }
 

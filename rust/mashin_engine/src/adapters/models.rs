@@ -108,6 +108,25 @@ mod tests {
     }
 
     #[test]
+    fn playlist_sort_uses_a_typed_native_command_and_capability_query() {
+        use crate::domain::playlist_sort::PlaylistSortField;
+        use serde_json::json;
+
+        let mut payload = json!({"requestId": 1, "kind": "sortPlaylist", "playlistId": "42",
+            "sort": {"field": "year", "isDescending": true}});
+        let request: NativeOperationRequest = serde_json::from_value(payload.clone()).unwrap();
+        assert!(matches!(request.operation, NativeOperation::Command(
+            ApplicationCommand::SortPlaylist { playlist_id, sort }
+        ) if playlist_id == "42" && matches!(sort.field, PlaylistSortField::Year) && sort.is_descending));
+        payload["sort"]["field"] = json!("notSupported");
+        assert!(serde_json::from_value::<NativeOperationRequest>(payload).is_err());
+        let capability: NativeOperationRequest = serde_json::from_value(
+            json!({"requestId": 2, "kind": "supportsPlaylistSort"}),
+        ).unwrap();
+        assert!(matches!(capability.operation, NativeOperation::Query(ApplicationQuery::SupportsPlaylistSort {})));
+    }
+
+    #[test]
     fn catalog_completion_requires_explicit_observation_and_rejects_strict_operations() {
         use serde_json::json;
         for kind in ["providerManifests", "recentlyPlayedTracks", "artistAlbums", "playlistTracks"] {

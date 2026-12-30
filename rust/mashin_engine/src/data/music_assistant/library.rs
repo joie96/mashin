@@ -186,6 +186,29 @@ impl MusicAssistantClient {
         self.wait_for_playlist_task(task).await
     }
 
+    // Sorting requires the server-side position/URI guard, not just block moves.
+    pub(crate) async fn supports_playlist_sort(&self) -> Result<bool, String> {
+        const GUARDED_PLAYLIST_MOVE_SCHEMA: u32 = 104;
+        Ok(self.get_server_info().await?.schema_version >= GUARDED_PLAYLIST_MOVE_SCHEMA)
+    }
+
+    pub(crate) async fn move_playlist_tracks(
+        &self,
+        playlist_id: &str,
+        block: crate::domain::playlist_sort::PlaylistBlockMove,
+    ) -> Result<(), String> {
+        self.execute_command(
+            "music/playlists/move_playlist_tracks",
+            json!({
+                "db_playlist_id": playlist_id,
+                "positions": block.positions,
+                "to_position": 1,
+                "uris": block.uris,
+            }),
+        )
+        .await
+    }
+
     // Accepted playlist operations must reach a terminal task state.
     async fn wait_for_playlist_task(&self, mut task: PlaylistTask) -> Result<(), String> {
         tokio::time::timeout(Duration::from_secs(120), async {
@@ -823,6 +846,16 @@ impl crate::application::repositories::LibraryClient for MusicAssistantClient {
         Box::pin(MusicAssistantClient::remove_playlist_tracks(
             self, item_id, positions,
         ))
+    }
+    fn move_playlist_tracks<'request>(
+        &'request self,
+        item_id: &'request str,
+        block: crate::domain::playlist_sort::PlaylistBlockMove,
+    ) -> futures_util::future::BoxFuture<'request, Result<(), String>> {
+        Box::pin(MusicAssistantClient::move_playlist_tracks(self, item_id, block))
+    }
+    fn supports_playlist_sort(&self) -> futures_util::future::BoxFuture<'_, Result<bool, String>> {
+        Box::pin(MusicAssistantClient::supports_playlist_sort(self))
     }
     fn set_private_playlist_image<'request>(
         &'request self,
@@ -1793,6 +1826,28 @@ mod tests {
     use crate::domain::identifiers::UserId;
 
     use serde_json::json;
+
+    #[tokio::test]
+    async fn playlist_sort_uses_guarded_block_move_contract() {
+        let info = |schema_version| json!({"server_id":"test", "server_version":"test",
+            "schema_version":schema_version, "min_supported_schema_version":1});
+        let (client, worker) = server(vec![
+            ("info", info(103)),
+            ("info", info(104)),
+            ("music/playlists/move_playlist_tracks", serde_json::Value::Null),
+        ]);
+        assert!(!client.supports_playlist_sort().await.unwrap());
+        assert!(client.supports_playlist_sort().await.unwrap());
+        client.move_playlist_tracks("42", crate::domain::playlist_sort::PlaylistBlockMove {
+            positions: vec![2, 4],
+            uris: vec!["source://track/2".into(), "source://track/4".into()],
+        }).await.unwrap();
+        let requests = worker.join().unwrap();
+        assert_eq!(requests[2]["args"], json!({
+            "db_playlist_id":"42", "positions":[2,4], "to_position":1,
+            "uris":["source://track/2","source://track/4"]
+        }));
+    }
 
     #[tokio::test]
     async fn private_playlist_rename_rejects_unowned_or_mismatched_sources_before_update() {

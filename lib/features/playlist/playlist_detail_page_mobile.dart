@@ -19,6 +19,7 @@ import '../shared/widgets/media_image.dart';
 import 'playlist_detail_controller.dart';
 import '../shared/widgets/detail_title_mobile.dart';
 import 'playlist_name_dialog.dart';
+import 'playlist_sort_dialog.dart';
 
 /// Mobile playlist detail page: pinned banner header with centered actions and
 /// an internally scrolling track table.
@@ -284,6 +285,17 @@ class _PlaylistDetailPageMobileState extends State<PlaylistDetailPageMobile>
       ],
       if (_controller.isPrivatePlaylist) ...<ContextMenuAction>[
         const ContextMenuAction.separator(),
+        if (_controller.canSortPlaylist)
+          ContextMenuAction(
+            label: 'Inhalt sortieren',
+            icon: Icons.sort,
+            isEnabled: _controller.canApplyPlaylistSort,
+            onSelected: () => showPlaylistSortDialog(
+              context: context,
+              controller: _controller,
+              isDesktop: false,
+            ),
+          ),
         ContextMenuAction(
           label: 'Umbenennen',
           icon: Icons.edit_outlined,

@@ -72,6 +72,9 @@ class PlaylistDetailController extends ChangeNotifier {
   bool _isPlaylistDeleted = false;
   bool _isDisposed = false;
   bool _isReadingSnapshot = false;
+  bool _isSortingPlaylist = false;
+  bool? _supportsPlaylistSort;
+  Future<void>? _playlistSortSupportRead;
   String? _observedPrivatePlaylistId;
   int _loadGeneration = 0;
   bool _isPageVisible = true;
@@ -179,6 +182,25 @@ class PlaylistDetailController extends ChangeNotifier {
   bool get isPrivatePlaylist =>
       _playlist != null &&
       (userDataController?.isPrivatePlaylist(_playlist!) ?? false);
+  bool get canSortPlaylist =>
+      _supportsPlaylistSort == true && _isSortablePlaylist;
+  bool get canApplyPlaylistSort =>
+      canSortPlaylist &&
+      !_isSortingPlaylist &&
+      !isLoadingSections &&
+      !hasPageLoadError &&
+      _tracks.length > 1;
+  bool get _isSortablePlaylist {
+    final playlist = _playlist;
+    return playlist != null &&
+        isPrivatePlaylist &&
+        playlist.isEditable &&
+        !playlist.isDynamic &&
+        playlist.providerMappings.isNotEmpty &&
+        playlist.providerMappings.every(
+          (mapping) => mapping.providerDomain == 'builtin',
+        );
+  }
 
   String get playlistName {
     final String name = _playlist?.name.trim() ?? '';
@@ -480,8 +502,8 @@ class PlaylistDetailController extends ChangeNotifier {
       if (!_isDisposed && loadGeneration == _loadGeneration) {
         _isLoadingMetadata = false;
         _isLoadingTracks =
-          !_hasTracksError &&
-          !_hasMetadataError &&
+            !_hasTracksError &&
+            !_hasMetadataError &&
             !hasLoadedPrivateTracks &&
             _playlist != null &&
             (userDataController?.isLoadingPlaylistTracks(_playlist!.itemId) ??
@@ -564,6 +586,9 @@ class PlaylistDetailController extends ChangeNotifier {
     }
     _hasLoadedPrivatePlaylist = true;
     _playlist = userDataController?.withFavoriteStatus(playlist) ?? playlist;
+    if (_isSortablePlaylist && _supportsPlaylistSort == null) {
+      _playlistSortSupportRead ??= _readPlaylistSortSupport();
+    }
 
     _applyTracks(
       List<Track>.unmodifiable(
@@ -576,6 +601,19 @@ class PlaylistDetailController extends ChangeNotifier {
             .toList(growable: false),
       ),
     );
+  }
+
+  Future<void> _readPlaylistSortSupport() async {
+    try {
+      final supported = await coreBridge.supportsPlaylistSort();
+      if (_isDisposed) return;
+      _supportsPlaylistSort = supported;
+      notifyListeners();
+    } catch (error) {
+      coreBridge.log(LogLevelPreference.debug, 'playlist.sort', '$error');
+    } finally {
+      _playlistSortSupportRead = null;
+    }
   }
 
   Future<void> _loadMetadata() async {
@@ -891,6 +929,21 @@ class PlaylistDetailController extends ChangeNotifier {
   }
 
   // Editing
+  Future<void> sortPlaylist(PlaylistSort sort) async {
+    if (_isDisposed || !canApplyPlaylistSort) {
+      throw StateError('Playlist is not ready to sort');
+    }
+    final playlistId = _playlist!.itemId;
+    _isSortingPlaylist = true;
+    notifyListeners();
+    try {
+      await userDataController!.sortPlaylist(playlistId, sort);
+    } finally {
+      _isSortingPlaylist = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> removeTrack(Track track) async {
     final Playlist? current = _playlist;
     final int position = _tracks.indexOf(track);

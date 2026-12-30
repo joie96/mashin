@@ -215,6 +215,84 @@ impl Application {
             UserDataRefresh::Playlist(item_id.into()),
         ))
     }
+    // The server applies each block independently; always read back attempted changes.
+    pub(crate) fn sort_playlist(
+        &self,
+        item_id: &str,
+        sort: crate::domain::playlist_sort::PlaylistSort,
+    ) -> Result<(), ApplicationError> {
+        let (client, generation) = self.library_repository()?;
+        let context = self.query_context()?;
+        let catalog = self.catalog_repository(generation)?;
+        self.runtime.block_on(async {
+            let (expected_uris, move_result) = {
+                let _load = context.tasks.lock_user_data_load().await;
+                if !client
+                    .supports_playlist_sort()
+                    .await
+                    .map_err(ApplicationError::command_failed)?
+                {
+                    return Err(ApplicationError::command_failed(
+                        "server does not support guarded playlist moves",
+                    ));
+                }
+                let playlist = client
+                    .get_private_playlist(item_id)
+                    .await
+                    .map_err(ApplicationError::command_failed)?;
+                let mappings = &playlist.media.provider_mappings;
+                if !playlist.is_editable
+                    || playlist.is_dynamic
+                    || mappings.is_empty()
+                    || !mappings.iter().all(|mapping| mapping.provider_domain.as_str() == "builtin")
+                {
+                    return Err(ApplicationError::command_failed(
+                        "playlist is not an editable Music Assistant playlist",
+                    ));
+                }
+                let tracks = catalog
+                    .read_confirmed_playlist_contents(playlist)
+                    .await
+                    .map_err(ApplicationError::command_failed)?;
+                let plan = sort.plan(&tracks).map_err(ApplicationError::command_failed)?;
+                let mut move_result = Ok(());
+                for block in plan.moves {
+                    if self.query_context()?.generation != generation {
+                        return Err(ApplicationError::command_failed(
+                            "session changed during playlist sort",
+                        ));
+                    }
+                    if let Err(error) = client.move_playlist_tracks(item_id, block).await {
+                        move_result = Err(ApplicationError::command_failed(error));
+                        break;
+                    }
+                }
+                (plan.expected_uris, move_result)
+            };
+            let refreshed = self
+                .refresh_user_data_for_session(
+                    Some(generation),
+                    UserDataRefresh::Playlist(item_id.into()),
+                )
+                .await;
+            move_result?;
+            let refreshed = refreshed?;
+            let matches_plan = refreshed
+                .playlists
+                .iter()
+                .find(|entry| entry.playlist.media.item_id.as_str() == item_id)
+                .is_some_and(|entry| {
+                    entry.items.iter()
+                        .map(|track| track.media.uri.as_ref().map(|uri| uri.as_str()))
+                        .eq(expected_uris.iter().map(|uri| Some(uri.as_str())))
+                });
+            if !matches_plan {
+                return Err(ApplicationError::command_failed("playlist changed during sort"));
+            }
+            Ok(())
+        })
+    }
+
     // Online queries and UI snapshots.
     pub(crate) fn read_user_data_sync(&self) -> Result<UserDataSnapshot, ApplicationError> {
         self.library_repository()?;
@@ -862,6 +940,73 @@ mod tests {
     use serde_json::json;
     use std::sync::Mutex;
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn playlist_sort_reads_back_after_a_partially_applied_sort() {
+        use crate::domain::playlist_sort::{PlaylistSort, PlaylistSortField};
+
+        let playlist = json!({"provider":"library", "item_id":"42", "name":"Owned", "is_editable":true,
+            "access":{"owner":"user","sharing":"private"},
+            "provider_mappings":[{"item_id":"mix","provider_domain":"builtin","provider_instance":"builtin"}]});
+        let tracks = |ids: &[&str]| ids.iter().enumerate().map(|(index, id)| json!({
+            "media_type":"track", "provider":"source", "item_id":id, "name":id,
+            "uri":format!("source://track/{id}"), "position":index + 1
+        })).collect::<Vec<_>>();
+        for should_fail in [false, true] {
+            let confirmed = if should_fail { ["c", "a", "d", "b"] } else { ["a", "b", "c", "d"] };
+            let (client, worker) = server(vec![
+                ("info", json!({"server_id":"server","server_version":"test","schema_version":104,"min_supported_schema_version":1})),
+                ("music/playlists/get", playlist.clone()),
+                ("music/playlists/playlist_tracks", json!(tracks(&["d", "c", "b", "a"]))),
+                ("music/playlists/move_playlist_tracks", serde_json::Value::Null),
+                ("music/playlists/move_playlist_tracks", if should_fail { json!({"test_http_status":409}) } else { serde_json::Value::Null }),
+                ("music/playlists/get", playlist.clone()),
+                ("music/playlists/playlist_tracks", json!(tracks(&confirmed))),
+            ]);
+            client.initialize_current_user_id(UserId("user".into())).unwrap();
+            let client = Arc::new(client);
+            let catalog = Arc::new(RecordingCatalog {
+                online: client.clone(), writes: Default::default(), entered: Default::default(),
+                release: None, should_fail_commit: false,
+            });
+            let server_url = client.base_url().to_owned();
+            let mut services = crate::bootstrap::session::online_services(client);
+            services.catalog = catalog.clone();
+            let application = Application::new(
+                crate::application::tests::environment(),
+                tokio::runtime::Handle::current(),
+                EventPublisher::new(|_| {}),
+                Box::new(crate::application::tests::EmptySessionStorage),
+            );
+            {
+                let mut coordinator = application.coordinator.lock().unwrap();
+                coordinator.connection = Some(Arc::new(
+                    crate::data::music_assistant::connection::MusicAssistantConnection::new(
+                        crate::domain::session::MusicAssistantServerUrl(server_url.clone()),
+                        Some(crate::domain::session::AccessToken("synthetic".into())),
+                    ).unwrap(),
+                ));
+                coordinator.user_data = Some(LibraryState::new(services.library.clone()));
+                coordinator.repositories = Some(services);
+                coordinator.session_configuration = Some(serde_json::from_value(json!({
+                    "musicAssistantUrl":server_url,"accessToken":null,"userId":"user","username":"User","selectedOutput":"local",
+                    "local":{"deviceId":"test","clientName":"Mashin test","cacheBytes":0},"volume":70
+                })).unwrap());
+            }
+            let operation = application.clone();
+            let result = tokio::task::spawn_blocking(move || operation.sort_playlist("42", PlaylistSort {
+                field: PlaylistSortField::Title, is_descending: false,
+            })).await.unwrap();
+            assert_eq!(result.is_err(), should_fail, "{result:?}");
+            let snapshot = application.read_user_data().await.unwrap();
+            let saved_ids = snapshot.playlists[0].items.iter().map(|track| track.media.item_id.as_str()).collect::<Vec<_>>();
+            assert_eq!(saved_ids, confirmed);
+            assert_eq!(catalog.writes.lock().unwrap().len(), 1);
+            let requests = worker.join().unwrap();
+            assert_eq!(requests[3]["args"]["uris"], json!(["source://track/c", "source://track/a"]));
+            assert_eq!(requests[4]["args"]["uris"], json!(["source://track/a", "source://track/b"]));
+        }
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn sidebar_cache_starts_with_first_metadata_page_once_and_rejects_retired_session() {

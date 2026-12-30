@@ -46,6 +46,7 @@ impl Application {
                 | RemovePrivatePlaylist { .. }
                 | AddPrivatePlaylistTracks { .. }
                 | RemovePrivatePlaylistTracks { .. }
+                | SortPlaylist { .. }
         ) && !self.query_context()?.is_authenticated
         {
             return Err(ApplicationError::command_failed(
@@ -351,6 +352,10 @@ impl Application {
                 self.remove_private_playlist_tracks(&playlist_id, uris)?;
                 Vec::new()
             }
+            SortPlaylist { playlist_id, sort } => {
+                self.sort_playlist(&playlist_id, sort)?;
+                Vec::new()
+            }
         };
         Ok(CommandResult { value, events })
     }
@@ -480,6 +485,24 @@ impl Application {
         }
         let generation = context.generation;
         let result: Result<QueryResult, String> = match query {
+            SupportsPlaylistSort {} => {
+                let (client, current_generation) = self.library_repository()?;
+                if current_generation != generation {
+                    return Err(ApplicationError::command_failed(
+                        "session changed before playlist capability read",
+                    ));
+                }
+                let supported = client
+                    .supports_playlist_sort()
+                    .await
+                    .map_err(ApplicationError::command_failed)?;
+                if self.query_context()?.generation != generation {
+                    return Err(ApplicationError::command_failed(
+                        "session changed during playlist capability read",
+                    ));
+                }
+                return Ok(QueryResult::SupportsPlaylistSort(supported));
+            }
             GetCacheUsage {} => self.catalog_repository(generation)?.cache_usage().await.map(QueryResult::CacheUsage),
             Recommendations { view, refresh } => {
                 let recommendations = self.recommendation_service(generation)?;

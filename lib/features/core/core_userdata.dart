@@ -321,6 +321,22 @@ class UserData extends ChangeNotifier {
     return true;
   }
 
+  Future<void> sortPlaylist(String playlistId, PlaylistSort sort) async {
+    try {
+      await _mutateUserData(
+        () => _coreBridge.sortPlaylist(playlistId, sort),
+        playlistId: playlistId,
+      );
+    } catch (_) {
+      try {
+        if (!_isDisposed) await _refreshSnapshot();
+      } catch (error) {
+        _coreBridge.log(LogLevelPreference.debug, 'playlist.sort', '$error');
+      }
+      rethrow;
+    }
+  }
+
   // Snapshot refresh and event processing.
   Future<void> _mutateUserData(
     Future<void> Function() command, {

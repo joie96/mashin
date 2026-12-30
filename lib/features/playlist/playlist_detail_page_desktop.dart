@@ -20,6 +20,7 @@ import '../shared/widgets/media_image.dart';
 import '../shared/widgets/page_load_status_desktop.dart';
 import 'playlist_detail_controller.dart';
 import 'playlist_name_dialog.dart';
+import 'playlist_sort_dialog.dart';
 
 /// Desktop playlist detail page with a shared scroll area for header and tracks.
 class PlaylistDetailPageDesktop extends StatefulWidget {
@@ -295,6 +296,17 @@ class _PlaylistDetailPageDesktopState extends State<PlaylistDetailPageDesktop>
       ],
       if (_controller.isPrivatePlaylist) ...<ContextMenuAction>[
         const ContextMenuAction.separator(),
+        if (_controller.canSortPlaylist)
+          ContextMenuAction(
+            label: 'Inhalt sortieren',
+            icon: Icons.sort,
+            isEnabled: _controller.canApplyPlaylistSort,
+            onSelected: () => showPlaylistSortDialog(
+              context: context,
+              controller: _controller,
+              isDesktop: true,
+            ),
+          ),
         ContextMenuAction(
           label: 'Umbenennen',
           icon: Icons.edit_outlined,
@@ -463,7 +475,10 @@ class _PlaylistDetailPageDesktopState extends State<PlaylistDetailPageDesktop>
             top: 16,
             right: 24,
             child: ListenableBuilder(
-              listenable: Listenable.merge([_controller, _controller.readStatusListenable]),
+              listenable: Listenable.merge([
+                _controller,
+                _controller.readStatusListenable,
+              ]),
               builder: (context, child) => PageLoadStatus(
                 isLoading: _controller.isPageLoading,
                 hasLoadError: _controller.hasPageLoadError,

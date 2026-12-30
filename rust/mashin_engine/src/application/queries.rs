@@ -321,6 +321,7 @@ pub(crate) enum ApplicationQuery {
     StartSessionDataLoad {},
     LoadUserData {},
     GetUserData {},
+    SupportsPlaylistSort {},
     MediaSessionState {},
     CancelQuery {},
     Recommendations {
@@ -436,6 +437,7 @@ pub(crate) enum QueryResult {
     PlayerState(crate::playback::models::PlayerState),
     MediaSessionState(crate::playback::models::MediaSessionState),
     UserData(crate::domain::library::UserDataSnapshot),
+    SupportsPlaylistSort(bool),
     Recommendations(RecommendationSnapshot),
     ProviderManifests(Vec<ProviderManifest>),
     ProviderIconData(Option<String>),

@@ -1742,6 +1742,20 @@ class BrowseFolder {
   );
 }
 
+enum PlaylistSortField { title, artist, album, year, duration, random }
+
+class PlaylistSort {
+  const PlaylistSort({required this.field, this.isDescending = false});
+
+  final PlaylistSortField field;
+  final bool isDescending;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'field': field.name,
+    'isDescending': isDescending,
+  };
+}
+
 class PlaylistAccess {
   final String? owner;
   final String sharing;

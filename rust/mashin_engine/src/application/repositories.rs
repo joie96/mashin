@@ -322,6 +322,12 @@ pub(crate) trait LibraryClient: Send + Sync {
         item_id: &'request str,
         positions: Vec<u32>,
     ) -> BoxFuture<'request, Result<(), String>>;
+    fn move_playlist_tracks<'request>(
+        &'request self,
+        item_id: &'request str,
+        block: crate::domain::playlist_sort::PlaylistBlockMove,
+    ) -> BoxFuture<'request, Result<(), String>>;
+    fn supports_playlist_sort(&self) -> BoxFuture<'_, Result<bool, String>>;
     fn set_private_playlist_image<'request>(
         &'request self,
         playlist: &'request Playlist,

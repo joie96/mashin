@@ -5,6 +5,7 @@ pub(crate) mod catalog;
 pub(crate) mod favorites;
 pub(crate) mod identifiers;
 pub(crate) mod library;
+pub(crate) mod playlist_sort;
 pub(crate) mod media;
 pub(crate) mod providers;
 pub(crate) mod radio;
