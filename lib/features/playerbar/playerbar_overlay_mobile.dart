@@ -82,14 +82,20 @@ class PlayerBarOverlayMobile extends StatefulWidget {
   State<PlayerBarOverlayMobile> createState() => _PlayerBarOverlayMobileState();
 }
 
+enum _PlayerOverlayDragAction { dismissPlayer, openQueue }
+
 class _PlayerBarOverlayMobileState extends State<PlayerBarOverlayMobile> {
   final _isDragging = ValueNotifier(false);
+  _PlayerOverlayDragAction? _dragAction;
 
   // The drag handle is scoped to the open panel.
   @override
   void didUpdateWidget(covariant PlayerBarOverlayMobile oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.isOpen) _isDragging.value = false;
+    if (!widget.isOpen) {
+      _dragAction = null;
+      _isDragging.value = false;
+    }
   }
 
   @override
@@ -110,27 +116,40 @@ class _PlayerBarOverlayMobileState extends State<PlayerBarOverlayMobile> {
     controller.setFavorite(<Track>[track], !isFavorite);
   }
 
-  // Upward movement opens the queue while downward movement dismisses the player.
+  // The first movement of a recognized drag picks one panel for the gesture.
   void _handleDragUpdate(
     DragUpdateDetails details,
-    ValueChanged<double> dismiss,
+    ValueChanged<double> updateDismiss,
   ) {
-    if (!widget.isOpen) return;
     final delta = details.delta.dy;
-    dismiss(delta);
-    if (delta < 0) {
-      widget.onQueueDragUpdate(
-        -delta * 0.92,
-        MediaQuery.sizeOf(context).height,
-      );
+    if (!widget.isOpen || delta == 0) return;
+    final action = _dragAction ??= delta > 0
+        ? _PlayerOverlayDragAction.dismissPlayer
+        : _PlayerOverlayDragAction.openQueue;
+    switch (action) {
+      case _PlayerOverlayDragAction.dismissPlayer:
+        updateDismiss(delta);
+      case _PlayerOverlayDragAction.openQueue:
+        widget.onQueueDragUpdate(
+          -delta * 0.92,
+          MediaQuery.sizeOf(context).height,
+        );
     }
   }
 
   void _handleDragEnd(double velocity, ValueChanged<double> finishDismiss) {
+    final action = _dragAction;
+    _dragAction = null;
     _isDragging.value = false;
     if (!widget.isOpen) return;
-    widget.onQueueDragEnd(velocity);
-    finishDismiss(velocity);
+    switch (action) {
+      case _PlayerOverlayDragAction.dismissPlayer:
+        finishDismiss(velocity);
+      case _PlayerOverlayDragAction.openQueue:
+        widget.onQueueDragEnd(velocity);
+      case null:
+        break;
+    }
   }
 
   // The overlay transform and drag handle update independently of playback controls.

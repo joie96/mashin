@@ -486,12 +486,18 @@ void main() {
     final bar = find.byKey(const ValueKey('mobile-player-track-swipe'));
     final player = find.byType(PlayerBarOverlayMobile);
     final queue = find.byType(QueueOverlayMobile);
-    Future<void> swipeUp(Finder target) async {
+    Future<void> swipeUp(Finder target, {Finder? openingPanel}) async {
       final gesture = await tester.startGesture(tester.getCenter(target));
       await gesture.moveBy(const Offset(0, -50));
       await tester.pump();
       await gesture.moveBy(const Offset(0, -50));
       await tester.pumpAndSettle();
+      if (openingPanel != null) {
+        final openingY = tester.getTopLeft(openingPanel).dy;
+        await gesture.moveBy(const Offset(0, 6));
+        await tester.pump();
+        expect(tester.getTopLeft(openingPanel).dy, greaterThan(openingY));
+      }
       final barWidget = tester.widget(bar);
       for (var index = 0; index < 5; index++) {
         await gesture.moveBy(const Offset(0, -40));
@@ -504,7 +510,11 @@ void main() {
 
     await swipeUp(bar);
     expect(player, findsOneWidget);
-    await swipeUp(find.byType(MobileOverlayDragHandle));
+    final queueTitle = find.text('Warteschlange');
+    await swipeUp(
+      find.byType(MobileOverlayDragHandle),
+      openingPanel: queueTitle,
+    );
     expect(queue, findsOneWidget);
     final queueList = find.descendant(
       of: queue,
@@ -538,6 +548,69 @@ void main() {
     expect(player, findsNothing);
     expect(bar, findsOneWidget);
   });
+
+  testWidgets('a downward player swipe survives small upward corrections', (
+    tester,
+  ) async {
+    await _pumpPlayerBar(tester, const Queue());
+    await tester.tap(trackBar);
+    await tester.pumpAndSettle();
+    final player = find.byType(PlayerBarOverlayMobile);
+    final handle = find.descendant(
+      of: player,
+      matching: find.byType(MobileOverlayDragHandle),
+    );
+    final queue = find.byType(QueueOverlayMobile);
+    final start = tester.getCenter(handle);
+    final gesture = await tester.startGesture(start);
+    await gesture.moveBy(const Offset(0, 30));
+    await tester.pump(const Duration(milliseconds: 50));
+    await gesture.moveBy(const Offset(0, 125));
+    await tester.pump(const Duration(milliseconds: 50));
+    final pulledY = tester.getCenter(handle).dy;
+    expect(pulledY - start.dy, greaterThan(110));
+
+    await gesture.moveBy(const Offset(0, -4));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(handle).dy, closeTo(pulledY - 4 * 0.92, 0.1));
+    expect(queue, findsNothing);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(player, findsNothing);
+    expect(trackBar.hitTestable(), findsOneWidget);
+  }, variant: const TargetPlatformVariant({TargetPlatform.android}));
+
+  testWidgets(
+    'reversing a downward player swipe returns to the player, not the queue',
+    (tester) async {
+      await _pumpPlayerBar(tester, const Queue());
+      await tester.tap(trackBar);
+      await tester.pumpAndSettle();
+      final player = find.byType(PlayerBarOverlayMobile);
+      final handle = find.descendant(
+        of: player,
+        matching: find.byType(MobileOverlayDragHandle),
+      );
+      // There is room to reverse past the starting point from the artwork.
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(PageView)),
+      );
+      final start = tester.getCenter(handle);
+      await gesture.moveBy(const Offset(0, 30));
+      await gesture.moveBy(const Offset(0, 130));
+      await tester.pump();
+      expect(tester.getCenter(handle).dy - start.dy, greaterThan(110));
+
+      await gesture.moveBy(const Offset(0, -180));
+      await tester.pumpAndSettle();
+      await gesture.moveBy(const Offset(0, -185));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(handle), start);
+      expect(find.byType(QueueOverlayMobile), findsNothing);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
 
   // Pushing a new route must not reconstruct the library underneath it.
   testWidgets(

@@ -121,10 +121,13 @@ class _SlidingOverlayState extends State<SlidingOverlay> {
     );
   }
 
-  // An upward reversal hands the gesture back to the next panel.
+  // Upward corrections undo only the corresponding portion of the pull.
   void _updateDismissDrag(double delta) {
     if (!widget.isOpen || widget.dismissThreshold == null) return;
-    _dismissOffset.value = delta > 0 ? _dismissOffset.value + delta * 0.92 : 0;
+    _dismissOffset.value = (_dismissOffset.value + delta * 0.92).clamp(
+      0.0,
+      double.infinity,
+    );
   }
 
   void _endDismissDrag(double velocity) {
