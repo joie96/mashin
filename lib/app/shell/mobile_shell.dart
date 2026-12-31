@@ -29,7 +29,8 @@ class MobileShell extends SessionShell {
   });
 
   // Nested navigator routes need their own guard before the shell can handle Back.
-  static Widget guardRouteBack(Widget page) => _MobileRouteBackGuard(child: page);
+  static Widget guardRouteBack(Widget page) =>
+      _MobileRouteBackGuard(child: page);
 
   @override
   State<MobileShell> createState() => _MobileShellState();
@@ -100,8 +101,10 @@ class _MobileShellState extends SessionShellState<MobileShell> {
   // A requested selection has no confirmed neighbours until its queue arrives.
   Widget _buildPlayerBar() {
     final session = coreEvents.mediaSessionState;
+    final entry = session.playerState.requestedMedia == null
+        ? currentQueueItem
+        : null;
     return _MobilePlayerBar(
-      coreEvents: coreEvents,
       trackSwipe: MobileTrackSwipe(
         key: const ValueKey('mobile-player-track-swipe'),
         queue: session.playerState.requestedMedia == null
@@ -111,13 +114,15 @@ class _MobileShellState extends SessionShellState<MobileShell> {
           trackTitle: currentTrackTitle,
           trackSubtitle: currentTrackSubtitle,
           trackCoverUrl: currentTrackCoverUrl,
+          progress: entry == null
+              ? null
+              : _MobileTrackProgress(coreEvents: coreEvents, entry: entry),
         ),
         previewBuilder: _buildTrackPreview,
         onPrevious: coreBridge.transportPrevious,
         onNext: coreBridge.transportNext,
       ),
       playbackState: session.playerState.playbackState,
-      maxSeconds: currentTrackMaxSeconds,
       onTogglePlayPause: togglePlayPause,
       onOpenPlayerOverlay: _openMobilePlayerOverlay,
       onPlayerOverlayDragUpdate: _updateMobilePlayerOverlayDrag,
@@ -493,20 +498,16 @@ class _MobileBackState extends InheritedWidget {
 
 class _MobilePlayerBar extends StatelessWidget {
   const _MobilePlayerBar({
-    required this.coreEvents,
     required this.trackSwipe,
     required this.playbackState,
-    required this.maxSeconds,
     required this.onTogglePlayPause,
     required this.onOpenPlayerOverlay,
     required this.onPlayerOverlayDragUpdate,
     required this.onPlayerOverlayDragEnd,
   });
 
-  final MashinCoreBridgeEvents coreEvents;
   final Widget trackSwipe;
   final PlayState playbackState;
-  final double maxSeconds;
   final Future<void> Function() onTogglePlayPause;
   final VoidCallback onOpenPlayerOverlay;
   final void Function(double upwardDelta, double viewportHeight)
@@ -545,63 +546,34 @@ class _MobilePlayerBar extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
           border: Border.all(color: colors.border),
         ),
-        child: Stack(
+        child: Row(
           children: <Widget>[
-            Positioned.fill(
-              left: 64,
-              child: PlaybackProgressBuilder(
-                coreEvents: coreEvents,
-                builder: (context, state) => Align(
-                  alignment: Alignment.centerLeft,
-                  child: FractionallySizedBox(
-                    widthFactor: maxSeconds > 0
-                        ? ((state.positionMillis ?? 0) / 1000 / maxSeconds)
-                              .clamp(0.0, 1.0)
-                        : 0.0,
-                    heightFactor: 1,
-                    child: ColoredBox(color: colors.playbackProgress),
-                  ),
-                ),
+            Expanded(child: trackSwipe),
+            IconButton(
+              onPressed: isBusy ? null : () => unawaited(onTogglePlayPause()),
+              icon: isBusy
+                  ? SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          colors.onAccent,
+                        ),
+                      ),
+                    )
+                  : Icon(
+                      isPlaying ? Icons.pause_sharp : Icons.play_arrow_sharp,
+                    ),
+              style: IconButton.styleFrom(
+                shape: const CircleBorder(),
+                backgroundColor: colors.accent,
+                foregroundColor: colors.onAccent,
+                disabledBackgroundColor: colors.accent.withValues(alpha: 0.45),
+                disabledForegroundColor: colors.onAccent,
               ),
             ),
-            Row(
-              children: <Widget>[
-                Expanded(child: trackSwipe),
-                IconButton(
-                  onPressed: isBusy
-                      ? null
-                      : () {
-                          onTogglePlayPause();
-                        },
-                  icon: isBusy
-                      ? SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            valueColor: AlwaysStoppedAnimation<Color>(
-                              colors.onAccent,
-                            ),
-                          ),
-                        )
-                      : Icon(
-                          isPlaying
-                              ? Icons.pause_sharp
-                              : Icons.play_arrow_sharp,
-                        ),
-                  style: IconButton.styleFrom(
-                    shape: const CircleBorder(),
-                    backgroundColor: colors.accent,
-                    foregroundColor: colors.onAccent,
-                    disabledBackgroundColor: colors.accent.withValues(
-                      alpha: 0.45,
-                    ),
-                    disabledForegroundColor: colors.onAccent,
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-            ),
+            const SizedBox(width: 8),
           ],
         ),
       ),
@@ -614,75 +586,126 @@ class _MobileTrackInfo extends StatelessWidget {
     required this.trackTitle,
     required this.trackSubtitle,
     required this.trackCoverUrl,
+    this.progress,
     this.isPreview = false,
   });
 
+  static const double _coverSize = 64;
   final String trackTitle;
   final String trackSubtitle;
   final String? trackCoverUrl;
+  final Widget? progress;
   final bool isPreview;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.mashinColors;
 
-    return Row(
+    return Stack(
+      fit: StackFit.expand,
       children: <Widget>[
-        Container(
-          width: 64,
-          height: 64,
-          color: colors.bgTertiary,
-          child: ClipRRect(
-            borderRadius: const BorderRadius.horizontal(
-              left: Radius.circular(11),
+        if (progress != null)
+          Positioned.fill(left: _coverSize, child: progress!),
+        Row(
+          children: <Widget>[
+            Container(
+              width: _coverSize,
+              height: _coverSize,
+              color: colors.bgTertiary,
+              child: ClipRRect(
+                borderRadius: const BorderRadius.horizontal(
+                  left: Radius.circular(11),
+                ),
+                child: trackCoverUrl != null
+                    ? MediaImage(
+                        source: trackCoverUrl!,
+                        isBackground: isPreview,
+                        fit: BoxFit.cover,
+                        fallback: Icon(
+                          Icons.music_note_outlined,
+                          color: colors.textSecondary,
+                        ),
+                      )
+                    : Icon(
+                        Icons.music_note_outlined,
+                        color: colors.textSecondary,
+                      ),
+              ),
             ),
-            child: trackCoverUrl != null
-                ? MediaImage(
-                    source: trackCoverUrl!,
-                    isBackground: isPreview,
-                    fit: BoxFit.cover,
-                    fallback: Icon(
-                      Icons.music_note_outlined,
-                      color: colors.textSecondary,
-                    ),
-                  )
-                : Icon(Icons.music_note_outlined, color: colors.textSecondary),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                trackTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: colors.textPrimary, fontSize: 13),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    trackTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: colors.textPrimary, fontSize: 13),
+                  ),
+                  Text(
+                    trackSubtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: colors.textSecondary, fontSize: 11),
+                  ),
+                ],
               ),
-              Text(
-                trackSubtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: colors.textSecondary, fontSize: 11),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ],
     );
   }
 }
 
+class _MobileTrackProgress extends StatefulWidget {
+  const _MobileTrackProgress({required this.coreEvents, required this.entry});
+
+  final MashinCoreBridgeEvents coreEvents;
+  final QueueItem entry;
+
+  @override
+  State<_MobileTrackProgress> createState() => _MobileTrackProgressState();
+}
+
+class _MobileTrackProgressState extends State<_MobileTrackProgress> {
+  double _fraction = 0;
+
+  // Queue and player updates can arrive separately during a slide. Keep the
+  // outgoing progress until it leaves, without using it for the incoming track.
+  @override
+  Widget build(BuildContext context) => PlaybackProgressBuilder(
+    coreEvents: widget.coreEvents,
+    builder: (context, state) {
+      if (state.requestedMedia == null &&
+          state.currentQueueItemId == widget.entry.queueItemId) {
+        final durationMillis = state.durationMillis ?? 0;
+        final duration = durationMillis > 0
+            ? durationMillis
+            : (widget.entry.duration ?? 0) * 1000;
+        _fraction = duration > 0
+            ? ((state.positionMillis ?? 0) / duration).clamp(0.0, 1.0)
+            : 0;
+      }
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: FractionallySizedBox(
+          widthFactor: _fraction,
+          heightFactor: 1,
+          child: ColoredBox(color: context.mashinColors.playbackProgress),
+        ),
+      );
+    },
+  );
+}
+
 class _MobileBottomNav extends StatefulWidget {
   final Uri location;
   final ValueChanged<AppSection> onSelected;
 
-  const _MobileBottomNav({
-    required this.location,
-    required this.onSelected,
-  });
+  const _MobileBottomNav({required this.location, required this.onSelected});
 
   @override
   State<_MobileBottomNav> createState() => _MobileBottomNavState();

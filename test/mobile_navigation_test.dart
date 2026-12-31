@@ -11,6 +11,7 @@ import 'package:mashin/features/core/core_bridge.dart';
 import 'package:mashin/features/core/core_events.dart';
 import 'package:mashin/features/core/core_models.dart';
 import 'package:mashin/features/core/core_userdata.dart';
+import 'package:mashin/features/playerbar/playback_seek_slider.dart';
 import 'package:mashin/features/playerbar/playerbar_overlay_mobile.dart';
 import 'package:mashin/features/queue/queue_overlay_mobile.dart';
 import 'package:mashin/features/shared/context_menu/context_menu_controller.dart';
@@ -21,6 +22,7 @@ import 'package:mashin/features/shared/widgets/sliding_overlay.dart';
 
 class _Bridge extends Fake implements MashinCoreBridge {
   final queues = StreamController<Queue>.broadcast(sync: true);
+  final players = StreamController<PlayerState>.broadcast(sync: true);
   int nextRequests = 0;
   int previousRequests = 0;
   bool shouldRejectNext = false;
@@ -48,7 +50,7 @@ class _Bridge extends Fake implements MashinCoreBridge {
   Stream<Queue> get queueChanges => queues.stream;
 
   @override
-  Stream<PlayerState> get playerStateChanges => const Stream.empty();
+  Stream<PlayerState> get playerStateChanges => players.stream;
 
   @override
   Stream<Map<String, dynamic>> get events => const Stream.empty();
@@ -102,6 +104,7 @@ Future<GoRouter> _pumpMobileShell(
     ],
   );
   addTearDown(session.coreBridge.queues.close);
+  addTearDown(session.coreBridge.players.close);
   addTearDown(session.coreEvents.dispose);
   addTearDown(observer.dispose);
   addTearDown(router.dispose);
@@ -120,6 +123,7 @@ Queue _trackQueue(int index, {RepeatMode repeatMode = RepeatMode.off}) => Queue(
     for (final name in ['First', 'Second', 'Third'])
       QueueItem(
         queueItemId: name,
+        duration: 180,
         image: MediaItemImage(
           type: 'thumb',
           path: 'cover-$name',
@@ -179,6 +183,14 @@ Animation<double> _iconOpacity(WidgetTester tester, IconData icon) => tester
 
 void main() {
   final trackBar = find.byKey(const ValueKey('mobile-player-track-swipe'));
+  final trackProgress = find.descendant(
+    of: trackBar,
+    matching: find.byType(PlaybackProgressBuilder),
+  );
+  final progressFill = find.descendant(
+    of: trackProgress,
+    matching: find.byType(ColoredBox),
+  );
 
   testWidgets('track swipe follows the finger and waits for a delayed queue', (
     tester,
@@ -198,9 +210,15 @@ void main() {
         ('cover-Third', true),
       ]),
     );
-    final nextTitle = tester.widget(find.text('Third'));
+    final nextTitle = tester.element(find.text('Third'));
+    bridge.players.add(
+      const PlayerState(currentQueueItemId: 'Second', positionMillis: 90000),
+    );
+    await tester.pump();
     final width = tester.getSize(trackBar).width;
     final start = tester.getTopLeft(find.text('Second')).dx;
+    final startFill = tester.getRect(progressFill);
+    expect(startFill.width, closeTo((width - 64) / 2, 0.1));
     final button = tester.getCenter(find.byIcon(Icons.play_arrow_sharp));
     final gesture = await tester.startGesture(tester.getCenter(trackBar));
     await gesture.moveBy(const Offset(-24, 0));
@@ -211,12 +229,23 @@ void main() {
     expect(outgoing, lessThan(start));
     expect(incoming - outgoing, closeTo(width, 0.1));
     expect(incoming, lessThan(tester.getTopRight(trackBar).dx));
+    expect(progressFill, findsOneWidget);
+    expect(
+      tester.getTopLeft(progressFill).dx - startFill.left,
+      closeTo(outgoing - start, 0.1),
+    );
+    expect(tester.getSize(progressFill).width, startFill.width);
     expect(bridge.nextRequests, 0);
     await gesture.up();
     await tester.pump();
     expect(bridge.nextRequests, 1);
+    bridge.players.add(
+      const PlayerState(currentQueueItemId: 'Third', positionMillis: 5000),
+    );
+    await tester.pump();
+    expect(tester.getSize(progressFill).width, startFill.width);
     await tester.pump(const Duration(milliseconds: 300));
-    expect(tester.widget(find.text('Third')), same(nextTitle));
+    expect(tester.element(find.text('Third')), same(nextTitle));
     expect(covers, hasLength(3));
     expect(tester.getTopLeft(find.text('Third')).dx, closeTo(start, 0.1));
     expect(find.text('Artist Third').hitTestable(), findsOneWidget);
@@ -225,6 +254,8 @@ void main() {
     bridge.queues.add(_trackQueue(2));
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(find.text('Third')).dx, closeTo(start, 0.1));
+    expect(tester.getTopLeft(progressFill).dx, closeTo(startFill.left, 0.1));
+    expect(tester.getSize(progressFill).width, closeTo((width - 64) / 36, 0.1));
     expect(tester.getCenter(find.byIcon(Icons.play_arrow_sharp)), button);
     expect(find.byType(PlayerBarOverlayMobile), findsNothing);
   });
@@ -233,6 +264,11 @@ void main() {
     'track swipe keeps moving when previous is confirmed immediately',
     (tester) async {
       final bridge = await _pumpPlayerBar(tester, _trackQueue(1));
+      bridge.players.add(
+        const PlayerState(currentQueueItemId: 'Second', positionMillis: 90000),
+      );
+      await tester.pump();
+      final startFill = tester.getRect(progressFill);
       final start = tester.getTopLeft(find.text('Second')).dx;
       await tester.drag(trackBar, const Offset(135, 0));
       expect(bridge.previousRequests, 1);
@@ -244,9 +280,23 @@ void main() {
         tester.getTopLeft(find.text('First')).dx,
         inExclusiveRange(incoming, start),
       );
-      expect(tester.getTopLeft(find.text('Second')).dx, greaterThan(start));
+      final outgoing = tester.getTopLeft(find.text('Second')).dx;
+      expect(outgoing, greaterThan(start));
+      expect(
+        tester.getTopLeft(progressFill).dx - startFill.left,
+        closeTo(outgoing - start, 0.1),
+      );
       await tester.pumpAndSettle();
       expect(tester.getTopLeft(find.text('First')).dx, closeTo(start, 0.1));
+      expect(tester.getSize(progressFill).width, 0);
+      bridge.players.add(
+        const PlayerState(currentQueueItemId: 'First', positionMillis: 30000),
+      );
+      await tester.pump();
+      expect(
+        tester.getSize(progressFill).width,
+        closeTo(startFill.width / 3, 0.1),
+      );
       expect(bridge.nextRequests, 0);
     },
   );
