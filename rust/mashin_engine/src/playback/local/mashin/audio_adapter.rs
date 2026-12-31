@@ -9,16 +9,34 @@ use crate::audio::buffer::EncodedChunk;
 use crate::audio::models::{AudioCommand, AudioState, AudioStream};
 use crate::audio::models::{AudioEvent, AudioSnapshot};
 use crate::audio::pipeline::AudioPipeline;
+use crate::domain::identifiers::{QueueId, QueueItemId};
+use crate::logging::Logger;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{broadcast, watch, Mutex};
 use uuid::Uuid;
+
+const LOGGER: Logger = Logger::new("mashin");
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReleasedPausedSelection {
+    pub(crate) queue_id: QueueId,
+    pub(crate) item_id: QueueItemId,
+    pub(crate) position_millis: i64,
+}
+
+#[derive(Clone, Default)]
+struct StreamMetadata {
+    descriptors: HashMap<Uuid, StreamDescriptor>,
+    released_paused_selection: Option<ReleasedPausedSelection>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OutputSnapshot {
     pub(crate) resume: ResumeState,
     pub(crate) current: Option<StreamDescriptor>,
     pub(crate) prepared: Option<StreamDescriptor>,
+    pub(crate) released_paused_selection: Option<ReleasedPausedSelection>,
     pub(crate) buffer_capacity: usize,
     pub(crate) buffered_duration_millis: u64,
     pub(crate) error: Option<ProtocolError>,
@@ -28,7 +46,7 @@ pub(crate) struct OutputSnapshot {
 #[derive(Clone)]
 pub(crate) struct MashinAudioAdapter {
     pipeline: AudioPipeline,
-    streams: Arc<std::sync::Mutex<HashMap<Uuid, StreamDescriptor>>>,
+    metadata: Arc<std::sync::Mutex<StreamMetadata>>,
     commands: Arc<Mutex<()>>,
     last_media: Arc<std::sync::Mutex<Option<ControlCommand>>>,
     recovery: watch::Sender<RecoveryState>,
@@ -46,7 +64,7 @@ impl MashinAudioAdapter {
         }
         Ok(Self {
             pipeline: AudioPipeline::new(cache_bytes, volume_percent, is_muted)?,
-            streams: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            metadata: Arc::new(std::sync::Mutex::new(StreamMetadata::default())),
             commands: Arc::new(Mutex::new(())),
             last_media: Arc::new(std::sync::Mutex::new(None)),
             recovery: watch::channel(RecoveryState::default()).0,
@@ -143,20 +161,29 @@ impl MashinAudioAdapter {
             ControlCommand::StateRequest { .. } => return Ok(self.snapshot()),
         };
         let previous = {
-            let mut streams = self
-                .streams
+            let mut metadata = self
+                .metadata
                 .lock()
                 .map_err(|_| "Mashin metadata lock poisoned")?;
             if descriptors.iter().any(|stream| {
-                streams
+                metadata
+                    .descriptors
                     .get(&stream.stream_id)
                     .is_some_and(|previous| previous != stream)
             }) {
                 return Err("Mashin stream metadata is immutable".into());
             }
-            let previous = streams.clone();
+            let previous = metadata.clone();
             for stream in descriptors {
-                streams.insert(stream.stream_id, stream);
+                metadata.descriptors.insert(stream.stream_id, stream);
+            }
+            if replaces_playback {
+                metadata.released_paused_selection = match &audio {
+                    AudioCommand::Stop {
+                        stream_id: Some(id),
+                    } => released_paused_selection(&self.pipeline.snapshot(), &metadata, *id),
+                    _ => None,
+                };
             }
             previous
         };
@@ -166,7 +193,7 @@ impl MashinAudioAdapter {
         );
         if let Err(error) = self.pipeline.execute(audio).await {
             *self
-                .streams
+                .metadata
                 .lock()
                 .map_err(|_| "Mashin metadata lock poisoned")? = previous;
             return Err(error);
@@ -194,12 +221,15 @@ impl MashinAudioAdapter {
                     Some(self.pipeline.snapshot().status.output_state == AudioState::Paused)
             });
         }
-        let mut streams = self
-            .streams
+        let mut metadata = self
+            .metadata
             .lock()
             .map_err(|_| "Mashin metadata lock poisoned")?;
+        if replaces_playback && metadata.released_paused_selection.is_some() {
+            LOGGER.debug("Provider stopped paused audio; retaining the resumable queue selection");
+        }
         let snapshot = self.pipeline.snapshot();
-        streams.retain(|id, _| {
+        metadata.descriptors.retain(|id, _| {
             snapshot
                 .current
                 .as_ref()
@@ -209,7 +239,21 @@ impl MashinAudioAdapter {
                     .as_ref()
                     .is_some_and(|stream| stream.stream_id == *id)
         });
-        Ok(project(snapshot, &streams))
+        Ok(project(snapshot, &metadata))
+    }
+
+    // Serialize against provider commands so an explicit app stop clears any retained selection.
+    pub(crate) async fn execute_local(&self, command: AudioCommand) -> Result<(), String> {
+        let _command = self.commands.lock().await;
+        let is_stop = matches!(command, AudioCommand::Stop { .. });
+        self.pipeline.execute(command).await?;
+        if is_stop {
+            *self
+                .metadata
+                .lock()
+                .map_err(|_| "Mashin metadata lock poisoned")? = StreamMetadata::default();
+        }
+        Ok(())
     }
 
     // Rejection frees unusable audio without turning the user's intent into a local stop.
@@ -234,9 +278,10 @@ impl MashinAudioAdapter {
         self.pipeline
             .execute(AudioCommand::Stop { stream_id: None })
             .await?;
-        self.streams
+        self.metadata
             .lock()
             .map_err(|_| "Mashin metadata lock poisoned")?
+            .descriptors
             .clear();
         Ok(())
     }
@@ -370,11 +415,11 @@ impl MashinAudioAdapter {
                     .last_media
                     .lock()
                     .map_err(|_| "Mashin media lock poisoned")? = None;
-                let streams = self
-                    .streams
+                let metadata = self
+                    .metadata
                     .lock()
                     .map_err(|_| "Mashin metadata lock poisoned")?;
-                snapshot = project(reconciled, &streams);
+                snapshot = project(reconciled, &metadata);
             } else {
                 return Err(format!(
                     "Mashin media revision changed during handshake: client={}, server={}",
@@ -407,20 +452,35 @@ impl MashinAudioAdapter {
         Ok(self.snapshot())
     }
 
-    // App-local controls use the audio contract without fabricated protocol IDs.
-    pub(crate) fn pipeline(&self) -> AudioPipeline {
-        self.pipeline.clone()
-    }
+    // Snapshots keep presentation metadata separate from the wire resume state.
     pub(crate) fn snapshot(&self) -> OutputSnapshot {
-        let streams = self.streams.lock().expect("Mashin metadata lock poisoned");
-        project(self.pipeline.snapshot(), &streams)
+        let metadata = self.metadata.lock().expect("Mashin metadata lock poisoned");
+        project(self.pipeline.snapshot(), &metadata)
     }
     pub(crate) fn subscribe(&self) -> broadcast::Receiver<AudioEvent> {
         self.pipeline.subscribe()
     }
 }
 
-// Protocol-specific metadata and wire representation stay at this boundary.
+// A provider Stop releases the paused stream (e.g. on MA's timeout), not its queue selection.
+fn released_paused_selection(
+    snapshot: &AudioSnapshot,
+    metadata: &StreamMetadata,
+    stream_id: Uuid,
+) -> Option<ReleasedPausedSelection> {
+    if snapshot.status.output_state != AudioState::Paused
+        || snapshot.status.current_stream_id != Some(stream_id)
+    {
+        return None;
+    }
+    let stream = metadata.descriptors.get(&stream_id)?;
+    Some(ReleasedPausedSelection {
+        queue_id: stream.playback.queue_id.clone(),
+        item_id: stream.playback.queue_item_id.clone(),
+        position_millis: stream.position_millis(snapshot.status.position_frame),
+    })
+}
+
 fn seek_position_frame(
     stream: &StreamDescriptor,
     position_millis: u64,
@@ -454,9 +514,14 @@ fn audio_stream(stream: &StreamDescriptor) -> AudioStream {
 }
 
 // Device mutations retain internal revisions, but the wire revision belongs to a stream.
-fn project(snapshot: AudioSnapshot, streams: &HashMap<Uuid, StreamDescriptor>) -> OutputSnapshot {
+fn project(snapshot: AudioSnapshot, metadata: &StreamMetadata) -> OutputSnapshot {
     let state = snapshot.status;
     OutputSnapshot {
+        released_paused_selection: if snapshot.current.is_none() {
+            metadata.released_paused_selection.clone()
+        } else {
+            None
+        },
         resume: ResumeState {
             activation: snapshot
                 .activation
@@ -495,10 +560,10 @@ fn project(snapshot: AudioSnapshot, streams: &HashMap<Uuid, StreamDescriptor>) -
         },
         current: snapshot
             .current
-            .and_then(|stream| streams.get(&stream.stream_id).cloned()),
+            .and_then(|stream| metadata.descriptors.get(&stream.stream_id).cloned()),
         prepared: snapshot
             .prepared
-            .and_then(|stream| streams.get(&stream.stream_id).cloned()),
+            .and_then(|stream| metadata.descriptors.get(&stream.stream_id).cloned()),
         buffer_capacity: snapshot
             .buffer_capacity
             .saturating_sub(HEADER_BYTES)

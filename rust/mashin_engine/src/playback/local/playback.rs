@@ -484,10 +484,9 @@ impl LocalPlayback {
         if session.output.authorize_local_command(&command) {
             return Ok(());
         }
-        let output = session.output.pipeline();
-        self.pending_commands.push(Box::pin(async move {
-            output.execute(command).await.map(|_| ())
-        }));
+        let output = session.output.clone();
+        self.pending_commands
+            .push(Box::pin(async move { output.execute_local(command).await }));
         Ok(())
     }
 
@@ -556,20 +555,33 @@ fn project_queue(
     queue
 }
 
-// Read-only local projection; server snapshots cannot override the audible cursor.
+// The server's cursor can confirm a released selection, but cannot override audible playback.
 fn project_media_session_state(
     queue: Queue,
     output: &OutputSnapshot,
     connection: &ReceiverSnapshot,
     previous: Option<&Queue>,
 ) -> MediaSessionState {
-    let queue = project_queue(queue, output.current.as_ref(), previous);
-    let position_millis = output.current.as_ref().map(|stream| {
-        stream.media_start_position_millis.saturating_add(
-            output.resume.position_frame.saturating_mul(1000)
-                / u64::from(stream.output_format.sample_rate_hz),
-        ) as i64
-    });
+    let released_selection = output
+        .released_paused_selection
+        .as_ref()
+        .filter(|released| {
+            queue.queue_id == released.queue_id
+                && queue
+                    .current_index
+                    .and_then(|index| queue.items.get(index))
+                    .is_some_and(|item| item.queue_item_id == released.item_id)
+        });
+    let queue = if released_selection.is_some() {
+        queue
+    } else {
+        project_queue(queue, output.current.as_ref(), previous)
+    };
+    let position_millis = output
+        .current
+        .as_ref()
+        .map(|stream| stream.position_millis(output.resume.position_frame))
+        .or_else(|| released_selection.map(|selection| selection.position_millis));
     let player_state = PlayerState {
         active_mode: PlaybackMode::Local,
         connection_state: if connection.control_connection == ConnectionState::Connected
@@ -591,7 +603,8 @@ fn project_media_session_state(
         current_queue_item_id: output
             .current
             .as_ref()
-            .map(|stream| stream.playback.queue_item_id.clone()),
+            .map(|stream| stream.playback.queue_item_id.clone())
+            .or_else(|| released_selection.map(|selection| selection.item_id.clone())),
         current_index: queue.current_index,
         position_millis,
         duration_millis: output
@@ -599,6 +612,7 @@ fn project_media_session_state(
             .as_ref()
             .and_then(|stream| stream.duration_millis.map(|duration| duration as i64)),
         buffered_position_millis: position_millis
+            .filter(|_| output.current.is_some())
             .map(|position| position.saturating_add(output.buffered_duration_millis as i64)),
         requested_media: None,
         volume: output.resume.volume_percent,
@@ -790,8 +804,7 @@ mod tests {
             project_media_session_state(queue.clone(), &output.snapshot(), &connection, None);
         playback.presentation_events(initial, Some(current.stream_id));
         output
-            .pipeline()
-            .execute(AudioCommand::ActivatePrepared {
+            .execute_local(AudioCommand::ActivatePrepared {
                 current_stream_id: current.stream_id,
                 stream_id: prepared.stream_id,
                 media_revision: 1,
@@ -896,6 +909,124 @@ mod tests {
             project_queue(unrelated, Some(&stream), Some(&previous)).current_index,
             None
         );
+    }
+
+    #[tokio::test]
+    async fn server_stop_after_pause_keeps_only_the_resumable_queue_selection() {
+        use super::super::mashin::audio_adapter::MashinAudioAdapter;
+        use super::super::mashin::models::test_stream;
+        use super::super::mashin::protocol::ControlCommand;
+        use crate::domain::settings::AudioProfileId;
+
+        let output = MashinAudioAdapter::new(1_048_576, 30, false).unwrap();
+        let mut stream = test_stream();
+        stream.media_start_position_millis = 42_000;
+        let queue = Queue {
+            queue_id: stream.playback.queue_id.clone(),
+            items: vec![queue_item(&stream, "other"), queue_item(&stream, "item")],
+            current_index: Some(1),
+            ..Queue::default()
+        };
+        let connection = ReceiverSnapshot {
+            control_connection: ConnectionState::Connected,
+            audio_connection: ConnectionState::Connected,
+            player_id: Some(stream.playback.player_id.0.clone()),
+            audio_profile: AudioProfileId::Flac,
+        };
+        let mut playback = LocalPlayback::new(EventPublisher::new(|_| {}));
+        let load = |stream: &StreamDescriptor, revision: u64| ControlCommand::SetMedia {
+            command_id: revision * 2 - 1,
+            current: Some(stream.clone()),
+            prepared: None,
+            media_revision: revision,
+            initial_output_state: OutputState::Playing,
+        };
+        let stop = |stream: &StreamDescriptor, revision: u64| ControlCommand::Stop {
+            command_id: revision * 2,
+            stream_id: Some(stream.stream_id),
+        };
+        output.execute(load(&stream, 1)).await.unwrap();
+        output
+            .execute_local(AudioCommand::Pause { stream_id: None })
+            .await
+            .unwrap();
+        let paused =
+            project_media_session_state(queue.clone(), &output.snapshot(), &connection, None);
+        assert_eq!(paused.player_state.playback_state, PlayState::Paused);
+        playback.presentation_events(paused, Some(stream.stream_id));
+
+        let stopped = output.execute(stop(&stream, 1)).await.unwrap();
+        assert_eq!(stopped.resume.output_state, OutputState::Idle);
+        assert_eq!(stopped.resume.current_stream_id, None);
+        assert!(stopped.resume.received_streams.is_empty());
+        let presented = project_media_session_state(queue.clone(), &stopped, &connection, None);
+        assert_eq!(presented.queue.current_index, Some(1));
+        assert_eq!(
+            presented.player_state.current_queue_item_id,
+            Some(stream.playback.queue_item_id.clone())
+        );
+        assert_eq!(presented.player_state.position_millis, Some(42_000));
+        assert_eq!(presented.player_state.buffered_position_millis, None);
+        assert_eq!(presented.player_state.playback_state, PlayState::Idle);
+        let events = playback.presentation_events(presented, None);
+        assert!(
+            matches!(&events[0], ApplicationEvent::QueueChanged { queue } if queue.current_index == Some(1))
+        );
+        assert!(
+            matches!(&events[1], ApplicationEvent::PlayerStateChanged { player_state } if player_state.current_index == Some(1))
+        );
+
+        let mut changed = queue.clone();
+        for index in [Some(0), None] {
+            changed.current_index = index;
+            let presented =
+                project_media_session_state(changed.clone(), &stopped, &connection, None);
+            assert_eq!(presented.queue.current_index, None);
+            assert_eq!(presented.player_state.current_queue_item_id, None);
+        }
+
+        let mut replacement = stream.clone();
+        replacement.stream_id = Uuid::new_v4();
+        let resumed = output.execute(load(&replacement, 2)).await.unwrap();
+        assert_eq!(resumed.current, Some(replacement.clone()));
+        assert!(resumed.released_paused_selection.is_none());
+        let stopped = output.execute(stop(&replacement, 2)).await.unwrap();
+        let presented = project_media_session_state(queue, &stopped, &connection, None);
+        assert_eq!(presented.queue.current_index, None);
+        assert_eq!(presented.player_state.current_queue_item_id, None);
+    }
+
+    #[tokio::test]
+    async fn local_stop_clears_a_released_paused_selection() {
+        use super::super::mashin::audio_adapter::MashinAudioAdapter;
+        use super::super::mashin::models::test_stream;
+        use super::super::mashin::protocol::ControlCommand;
+
+        let output = MashinAudioAdapter::new(1_048_576, 30, false).unwrap();
+        let stream = test_stream();
+        output
+            .execute(ControlCommand::SetMedia {
+                command_id: 1,
+                current: Some(stream.clone()),
+                prepared: None,
+                media_revision: 1,
+                initial_output_state: OutputState::Paused,
+            })
+            .await
+            .unwrap();
+        let released = output
+            .execute(ControlCommand::Stop {
+                command_id: 2,
+                stream_id: Some(stream.stream_id),
+            })
+            .await
+            .unwrap();
+        assert!(released.released_paused_selection.is_some());
+        output
+            .execute_local(AudioCommand::Stop { stream_id: None })
+            .await
+            .unwrap();
+        assert!(output.snapshot().released_paused_selection.is_none());
     }
 
     fn queue_item(

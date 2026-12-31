@@ -113,6 +113,13 @@ pub(crate) struct StreamDescriptor {
 }
 
 impl StreamDescriptor {
+    // The provider's start offset and the device's frame cursor share one media timeline.
+    pub(crate) fn position_millis(&self, position_frame: u64) -> i64 {
+        self.media_start_position_millis.saturating_add(
+            position_frame.saturating_mul(1000) / u64::from(self.output_format.sample_rate_hz),
+        ) as i64
+    }
+
     pub(crate) fn validate(&self) -> Result<(), String> {
         self.output_format.validate()?;
         if self.stream_id.get_version_num() != 4

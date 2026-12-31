@@ -6,6 +6,10 @@ Listen locally in lossless FLAC or Opus, or control your Music Assistant players
 Android supports background playback and Android Auto media controls.
 Streaming only, no offline downloads.
 
+When Music Assistant's pause timeout releases a local audio stream, Mashin
+keeps showing the title and position as long as that item is still selected
+in the server queue. Press Play to resume through Music Assistant.
+
 ## Requirements
 
 A Music Assistant server and account. Additional server requirements:
