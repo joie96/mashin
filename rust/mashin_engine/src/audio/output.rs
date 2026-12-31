@@ -7,6 +7,9 @@ use std::sync::{Arc, Mutex};
 
 use crate::logging::Logger;
 
+#[cfg(target_os = "windows")]
+mod wasapi;
+
 static LOGGER: Logger = Logger::new(module_path!());
 
 struct LocalPlaybackQueue {
@@ -190,13 +193,7 @@ impl AudioOutput {
         volume: u8,
         muted: bool,
     ) -> Result<Self, String> {
-        let host = cpal::default_host();
-        let device = host
-            .default_output_device()
-            .ok_or_else(|| "no default output device available".to_string())?;
-        let device_config = device
-            .default_output_config()
-            .map_err(|error| format!("read default output device configuration failed: {error}"))?;
+        let (device, device_config) = read_default_output_config()?;
         let stream_config = device_config.config();
         if channels == 0
             || channels > 2
@@ -396,6 +393,18 @@ impl AudioOutput {
             .saturating_mul(1_000)
             .saturating_div(samples_per_second) as i64
     }
+}
+
+fn read_default_output_config() -> Result<(cpal::Device, cpal::SupportedStreamConfig), String> {
+    let host = cpal::default_host();
+    let device = host
+        .default_output_device()
+        .ok_or_else(|| "no default output device available".to_string())?;
+    #[cfg(target_os = "windows")]
+    let result = wasapi::read_output_config(&host, device);
+    #[cfg(not(target_os = "windows"))]
+    let result = device.default_output_config().map(|config| (device, config));
+    result.map_err(|error| format!("read default output device configuration failed: {error}"))
 }
 
 fn convert_channels(
