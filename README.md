@@ -1,58 +1,46 @@
 # Mashin
 
-A [Music Assistant](https://www.music-assistant.io/) client for Windows and Android.
+A [Music Assistant](https://www.music-assistant.io/) client for Windows, Android, and Android TV.
 
-Listen locally in lossless FLAC or Opus, or control your Music Assistant players.
-Android supports background playback and Android Auto media controls.
-Streaming only, no offline downloads.
+Stream to this device in lossless FLAC or in Opus, or control your Music Assistant
+players. Android supports background playback. Mashin streams music without
+downloading it for offline use.
 
-When Music Assistant's pause timeout releases a local audio stream, Mashin
-keeps showing the title and position as long as that item is still selected
-in the server queue. Press Play to resume through Music Assistant.
+## Supported platforms
+
+- Windows Desktop (x64 and ARM64)
+- Android Mobile (ARM64)
+- Android TV (ARM64)
+
+See [Releases](https://github.com/joie96/mashin/releases) for builds and
+[UI targets](scripts/README.md#ui-targets) for development instructions.
+
+## Screenshots
+
+### Windows Desktop
+
+![Mashin Home on Windows, showing a featured recommendation, genre tiles, and playback controls](docs/screenshots/desktop-home.png)
+
+| Explore | Playlist |
+| --- | --- |
+| ![Mashin Explore on Windows, showing artist mixes and global track charts](docs/screenshots/desktop-explore.png) | ![Mashin playlist on Windows, showing cover art, track details, and playback controls](docs/screenshots/desktop-playlist.png) |
 
 ## Requirements
 
-A Music Assistant server and account. Additional server requirements:
+You need a Music Assistant server and account. Install these providers on the
+server for the features you want:
 
 - Local playback: the [Mashin provider](https://github.com/joie96/music-assistant-server/tree/feature/mashin_stream) from my Music Assistant fork.
 - Recommendations: the [Last.fm Recommendations Enhanced provider](https://github.com/joie96/music-assistant-server/tree/feature/lastfm_recommendations_enhanced) from my Music Assistant fork.
 
-I run Music Assistant in Docker and simply mount the two provider folders into
+If you run Music Assistant in Docker, you can mount the provider folders into
 the container.
 
 For recommendations, configure the provider with your own Last.fm API key and
-select your Music Assistant user. No Last.fm login or ListenBrainz scrobbler is
-required. Personal recommendations appear on Home; charts, genre discovery,
-artist radios, moods and decades appear on Explore.
-
-Release targets: Windows Desktop (x64/ARM64), Android Mobile (ARM64), and
-Android TV (ARM64). TV shares Android's Music Assistant login and media host
-and loads recommendations, favorites, playlists, and search results from the
-signed-in session. See
-[UI targets](scripts/README.md#ui-targets).
-
-## Android Auto
-
-Browse Home and Explore recommendations, access your library playlists and
-control playback from Android Auto. Mood playlists have the same recognizable
-symbols and colors as in the app. A connection to your Music Assistant server
-is required.
-
-Tap a track to play from that point to the end of the list. On Android Auto
-systems that support custom browse actions, the three-dot menu opens options
-for that track. Play it on its own, start a radio mix, queue it next or last,
-or add it to or remove it from favorites.
-If the car reports no support for actions next to a track, tapping the track
-opens its menu directly. Choose **Ab hier Abspielen** to play from that track
-through the rest of the list or **Abspielen** to play just that track.
-Starting playback directly or from either menu uses Android Auto's standard
-transition to the playback view. Opening the menu alone does not start playback.
-
-Disconnecting Android Auto pauses playback on the phone. Remote speakers keep
-playing. When you reconnect, Mashin shows the current title once Music Assistant
-has restored the phone's queue, even if playback is paused. Connecting does not
-start playback by itself; Android Auto's automatic music setting determines
-whether it sends a Play command.
+select your Music Assistant user. Since December 2026, full
+[Last.fm API access](https://www.last.fm/api) requires a paid Last.fm Pro
+subscription. Mashin currently supports recommendations only through my
+Last.fm Recommendations Enhanced provider for Music Assistant.
 
 ## Local Data
 
